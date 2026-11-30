@@ -1054,3 +1054,190 @@ kbd {
     grid-template-columns: 1fr;
   }
 }
+
+/* read by a screen reader, not shown */
+.sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* ── writing into the case: adding, a new file, the drop ── */
+
+.asset-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  margin: 8px 0;
+}
+
+.assets.drop-on {
+  outline: 2px dashed var(--accent);
+  outline-offset: -6px;
+  background: var(--hover);
+}
+
+.dialog.wide {
+  width: min(92vw, 1000px);
+}
+
+.dialog.full {
+  width: 96vw;
+  max-width: 96vw;
+  height: 92vh;
+  max-height: 92vh;
+}
+
+.new-file .row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+
+.new-file .row label {
+  display: inline;
+  margin: 0;
+}
+
+.new-file textarea {
+  width: 100%;
+  min-height: 40vh;
+  font-family: var(--mono);
+  font-size: max(16px, 0.95em);
+  color: inherit;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 6px 8px;
+  resize: vertical;
+}
+
+/* ── zoom of a picture ── */
+
+.zoom-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 6px 0;
+}
+
+.zoom-bar button {
+  min-width: 28px;
+  min-height: 28px;
+}
+
+.zoom-level {
+  min-width: 5ch;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.zoom-box {
+  position: relative;
+  overflow: hidden;
+  height: min(65vh, 720px);
+  border: 1px solid var(--line);
+  background: var(--panel);
+  cursor: grab;
+  touch-action: none;
+}
+
+.zoom-box:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.zoom-box .asset-image {
+  max-width: none;
+  border: 0;
+  transform-origin: 0 0;
+  user-select: none;
+}
+
+/* ── marking a picture, and the whiteboard ── */
+
+.mark-editor,
+.ink-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  height: calc(100% - 48px);
+}
+
+.mark-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+}
+
+.mark-choice {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 2px 8px;
+  margin: 0;
+}
+
+.dialog .mark-choice label,
+.dialog .mark-bar > label {
+  display: inline-flex;
+  align-items: center;
+  margin: 0;
+  min-height: 24px;
+}
+
+.mark-stage,
+.ink-stage {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  border: 1px solid var(--line);
+  background: var(--panel);
+}
+
+.mark-canvas,
+.ink-canvas {
+  display: block;
+  max-width: 100%;
+  max-height: 100%;
+  margin: 0 auto;
+  cursor: crosshair;
+  touch-action: none;
+  background: #fff;
+}
+
+.boards {
+  max-width: 1100px;
+  padding: 24px 32px;
+}
+
+.board-list {
+  list-style: none;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 12px;
+}
+
+.board-card {
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 8px;
+  background: var(--panel);
+}
+
+.board-thumb {
+  display: block;
+  width: 100%;
+  height: auto;
+  margin-top: 6px;
+  background: #fff;
+}

@@ -361,6 +361,7 @@ function caseMenu() {
     note('Fall'),
     item('Assets …', () => showAssets('assets'), { disabled: !f, title: 'Alle Ordner und Dateien unter assets/ ansehen' }),
     item('Diagramme …', () => showAssets('diagrams'), { disabled: !f, title: 'Die Zeichnungen unter Research/Diagrams/' }),
+    item('Whiteboard …', () => showBoards(), { disabled: !f, title: `Die Tafeln unter Research/${WHITEBOARD_DIR}/ (Format von tasks-desktop)` }),
     item('Activity Stream …', () => showStream(), {
       disabled: !list(f?.streams).length,
       title: 'Research/NN_ActivityStream.md als Kacheln, eine je Nachricht',
@@ -542,25 +543,40 @@ async function caseName(handle) {
   return displayName(handle.name);
 }
 
+/** What the page knows of a case folder: handles and names only, nothing is read yet. */
+async function scanCase(handle) {
+  const assets = await childFolder(handle, ASSETS);
+  const dir = assets ?? handle;
+  const logs = await listLogs(dir, await logExtensions());
+  // everything under assets/ and the drawings of Research/Diagrams/
+  const tree = assets ? await listTree(assets) : [];
+  // Research/ is extra: a folder there that cannot be read leaves the case readable, without drawings or stream
+  const research = await childFolder(handle, 'Research');
+  let diagrams = [];
+  let boards = [];
+  try {
+    const drawings = research ? await childFolder(research, DIAGRAMS_DIR) : null;
+    diagrams = drawings ? (await listTree(drawings)).filter((e) => e.kind === 'file') : [];
+    const wb = research ? await childFolder(research, WHITEBOARD_DIR) : null;
+    boards = wb ? (await listTree(wb, 0)).filter((e) => e.kind === 'file') : [];
+  } catch (e) {
+    console.warn(e);
+  }
+  const streams = research ? await findStreams(research) : [];
+  let trash = [];
+  try {
+    const bin = await childFolder(handle, await trashName());
+    trash = bin ? await listTree(bin) : [];
+  } catch (e) {
+    console.warn(e);
+  }
+  return { handle, name: displayName(handle.name), caseName: await caseName(handle), logs, assets: Boolean(assets), tree, diagrams, streams, boards, trash };
+}
+
 async function useFolder(handle) {
   await busy(async () => {
-    const assets = await childFolder(handle, ASSETS);
-    const dir = assets ?? handle;
-    const logs = await listLogs(dir, await logExtensions());
-    // everything under assets/ and the drawings of Research/Diagrams/: handles only, nothing is read yet
-    const tree = assets ? await listTree(assets) : [];
-    // Research/ is extra: a folder there that cannot be read leaves the case readable, without drawings or stream
-    const research = await childFolder(handle, 'Research');
-    let diagrams = [];
-    try {
-      const drawings = research ? await childFolder(research, DIAGRAMS_DIR) : null;
-      diagrams = drawings ? (await listTree(drawings)).filter((e) => e.kind === 'file') : [];
-    } catch (e) {
-      console.warn(e);
-    }
-    const streams = research ? await findStreams(research) : [];
     st.stream = null;
-    st.folder = { handle, name: displayName(handle.name), caseName: await caseName(handle), logs, assets: Boolean(assets), tree, diagrams, streams };
+    st.folder = await scanCase(handle);
     closeLog(true);
     renderWhere();
     showLogPicker();
@@ -671,7 +687,7 @@ function showAssets(section = 'assets') {
   closeLog(true);
   dropPreview();
   previewSeq++;
-  const entries = section === 'diagrams' ? f.diagrams : f.tree;
+  const entries = section === 'diagrams' ? f.diagrams : section === 'trash' ? f.trash : f.tree;
   const files = entries.filter((e) => e.kind === 'file');
   const tab = (id, label, n) =>
     h('button', { type: 'button', class: 'tab', id: `tab-${id}`, role: 'tab', 'aria-selected': String(id === section), onclick: () => showAssets(id) }, `${label} (${num(n)})`);
@@ -686,7 +702,7 @@ function showAssets(section = 'assets') {
     const cell = h('span', { class: 'size' });
     const button = h('button', { type: 'button', class: 'link', translate: 'no', onclick: () => previewAsset(e, section, button) }, e.name);
     buttons.set(e, button);
-    list.append(h('li', { class: 'file', style }, button, cell));
+    list.append(h('li', { class: 'file', style, dataset: { path: e.path } }, button, cell));
     e.handle
       .getFile()
       .then((file) => {
@@ -701,20 +717,59 @@ function showAssets(section = 'assets') {
     empty =
       section === 'diagrams'
         ? h('p', { class: 'hint' }, 'Keine Zeichnungen: ', nt(`Research/${DIAGRAMS_DIR}/`), ' fehlt oder ist leer (in Neovim: ', nt(':Case diagrams'), ').')
-        : h('p', { class: 'hint' }, f.assets ? 'Der Ordner assets/ ist leer.' : ['Kein Ordner ', nt(`${ASSETS}/`), ' in ', nt(f.name), '.']);
+        : section === 'trash'
+          ? h('p', { class: 'hint' }, 'Der Papierkorb des Falls ist leer.')
+          : h('p', { class: 'hint' }, f.assets ? 'Der Ordner assets/ ist leer.' : ['Kein Ordner ', nt(`${ASSETS}/`), ' in ', nt(f.name), '.']);
   }
-  $('log').replaceChildren(
+  // adding to the case: a target folder, files from the picker or a drop, a new file written here
+  let tools = null;
+  if (section === 'assets' && canWrite()) {
+    const target = h('select', { id: 'add-target', 'aria-label': 'Zielordner' }, assetFolders().map((p) => h('option', { value: p }, `${p}/`)));
+    const input = h('input', { type: 'file', multiple: true, hidden: true, id: 'add-input', onchange: (ev) => addFiles([...ev.target.files], target.value) });
+    tools = h(
+      'div',
+      { class: 'asset-tools' },
+      h('label', { for: 'add-target' }, 'Ziel'),
+      target,
+      h('button', { type: 'button', id: 'add-files', onclick: () => input.click() }, 'Dateien hinzufügen …'),
+      input,
+      h('button', { type: 'button', id: 'new-file', onclick: () => createFileDialog(target.value) }, 'Datei erstellen …'),
+      h('span', { class: 'hint small' }, 'oder Dateien hierher ziehen'),
+    );
+  }
+  const view = h(
+    'div',
+    { class: 'assets' },
+    h('h1', {}, 'Fall ', nt(f.caseName)),
     h(
       'div',
-      { class: 'assets' },
-      h('h1', {}, 'Fall ', nt(f.caseName)),
-      h('div', { class: 'tabs', role: 'tablist' }, tab('assets', 'Assets', f.tree.filter((e) => e.kind === 'file').length), tab('diagrams', 'Diagramme', f.diagrams.length)),
-      empty,
-      files.length
-        ? h('div', { class: 'assets-body' }, list, h('section', { class: 'assets-preview', id: 'asset-preview', 'aria-live': 'polite' }, h('p', { class: 'hint' }, 'Eine Datei anklicken.')))
-        : null,
+      { class: 'tabs', role: 'tablist' },
+      tab('assets', 'Assets', f.tree.filter((e) => e.kind === 'file').length),
+      tab('diagrams', 'Diagramme', f.diagrams.length),
+      f.trash.length ? tab('trash', 'Papierkorb', f.trash.filter((e) => e.kind === 'file').length) : null,
     ),
+    tools,
+    empty,
+    files.length
+      ? h('div', { class: 'assets-body' }, list, h('section', { class: 'assets-preview', id: 'asset-preview', 'aria-live': 'polite' }, h('p', { class: 'hint' }, 'Eine Datei anklicken.')))
+      : null,
   );
+  if (tools) {
+    view.addEventListener('dragover', (ev) => {
+      if (![...(ev.dataTransfer?.types ?? [])].includes('Files')) return;
+      ev.preventDefault();
+      view.classList.add('drop-on');
+    });
+    view.addEventListener('dragleave', (ev) => {
+      if (!view.contains(ev.relatedTarget)) view.classList.remove('drop-on');
+    });
+    view.addEventListener('drop', (ev) => {
+      ev.preventDefault();
+      view.classList.remove('drop-on');
+      addFiles([...(ev.dataTransfer?.files ?? [])], $('add-target').value);
+    });
+  }
+  $('log').replaceChildren(view);
   renderSidebar();
   renderStatus();
   // the drawings are what one came for: the first one is shown at once
@@ -772,6 +827,14 @@ async function previewAsset(e, section, button) {
     );
   }
   actions.append(h('button', { type: 'button', id: 'as-copy', onclick: () => saveCopy(file, e.name) }, 'Kopie speichern (zum Öffnen mit der System-App)'));
+  if (canWrite() && kind === 'image' && file.size <= MAX_IMAGE_BYTES) {
+    actions.append(h('button', { type: 'button', id: 'as-mark', onclick: () => openMarkup(e, section, file) }, 'Markieren …'));
+  }
+  if (canWrite() && section === 'trash') {
+    actions.append(h('button', { type: 'button', id: 'as-restore', onclick: () => restoreFile(e) }, 'Zurückholen'));
+  } else if (canWrite()) {
+    actions.append(h('button', { type: 'button', id: 'as-remove', onclick: () => askRemove(e, section, file) }, 'Entfernen …'));
+  }
   const out = [h('h2', { translate: 'no' }, e.path), h('p', { class: 'hint' }, size(file.size)), actions];
   if (kind === 'image') {
     if (file.size > MAX_IMAGE_BYTES) {
@@ -779,7 +842,7 @@ async function previewAsset(e, section, button) {
     } else {
       // an <img> only: a picture, an SVG too, runs no script of the page
       previewUrl = URL.createObjectURL(new Blob([file], { type: mime }));
-      out.push(h('img', { class: 'asset-image', src: previewUrl, alt: e.name }));
+      out.push(...zoomView(h('img', { class: 'asset-image', src: previewUrl, alt: e.name, draggable: 'false' }), e.name));
     }
   } else if (kind === 'text' && /\.(md|markdown)$/i.test(e.name) && file.size <= MAX_PREVIEW_TEXT) {
     // Markdown: drawn from the core's reader, the source on the switch
@@ -1448,6 +1511,854 @@ function renderStream() {
   renderWhere();
   renderSidebar();
   renderStatus();
+}
+
+// ── writing into the case ────────────────────────────────────────────────────────────────────────────────────────
+//
+// The page writes into a case folder only within the rules of `casedesk.web.files` (door `file_rule`): new files only,
+// a name that is taken gets a number and is never written over, and what is removed moves to the case's trash with its
+// path, from where it goes back. Chrome asks once for the permission to write (a click comes first). The one file the
+// page writes again is a whiteboard's own (its `.ink.json` and its preview).
+
+let trashNameCache = null;
+
+/** The name of the case's trash folder (from the core). */
+async function trashName() {
+  if (!trashNameCache) {
+    st.engine ??= await st.engineStart;
+    trashNameCache = (await door('file_rule', { op: 'json', text: '{}' })).trash;
+  }
+  return trashNameCache;
+}
+
+/** Whether the open case can be written at all (a folder chosen through the file input cannot). */
+const canWrite = () => typeof st.folder?.handle?.getFileHandle === 'function';
+
+/** Ask for the permission to write the case; the first thing a click that writes does. */
+async function caseWritable() {
+  if (!canWrite()) return say('Dieser Ordner lässt sich nicht beschreiben (kein Ordner-Zugriff des Browsers).'), false;
+  const p = await grantAccess(st.folder.handle, 'readwrite');
+  if (p === 'granted') return true;
+  say(p === 'gone' ? 'Der Fallordner ist nicht mehr da.' : 'Kein Schreibrecht für den Fall: Chrome hat es nicht erlaubt.');
+  return false;
+}
+
+/** The folder at `path` (relative to the case, `/`-separated), made when `create`. */
+async function folderAt(path, create = false) {
+  let dir = st.folder.handle;
+  for (const part of String(path).split('/').filter(Boolean)) dir = await dir.getDirectoryHandle(part, { create });
+  return dir;
+}
+
+async function namesIn(dir) {
+  const out = [];
+  for await (const h of dir.values()) out.push(h.name);
+  return out;
+}
+
+async function exists(dir, name) {
+  try {
+    await dir.getFileHandle(name);
+    return true;
+  } catch {
+    try {
+      await dir.getDirectoryHandle(name);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+}
+
+/**
+ * Write `data` (a Blob or text) as a new file in the folder `dirPath`; `rule` names it (`{ op, name, kind? }`, the core
+ * makes the name safe and free). Never writes over a file: a name taken meanwhile is chosen again. The case path of the
+ * file written.
+ */
+async function writeNewFile(dirPath, rule, data) {
+  const dir = await folderAt(dirPath, true);
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const { name } = await door('file_rule', { ...rule, taken: await namesIn(dir) });
+    if (await exists(dir, name)) continue;
+    const fh = await dir.getFileHandle(name, { create: true });
+    const w = await fh.createWritable();
+    await w.write(data);
+    await w.close();
+    return joinPath(dirPath, name);
+  }
+  throw new Error('kein freier Dateiname gefunden');
+}
+
+/** Write a file of the page's own again (a whiteboard and its preview). */
+async function writeOwnFile(dirPath, name, data) {
+  const dir = await folderAt(dirPath, true);
+  const fh = await dir.getFileHandle(name, { create: true });
+  const w = await fh.createWritable();
+  await w.write(data);
+  await w.close();
+}
+
+/** Move a file of the case to `toPath` (its name made free there). The case path it has now. */
+async function moveFile(fromPath, toPath) {
+  const fromDir = await folderAt(parentOf(fromPath));
+  const name = baseOf(fromPath);
+  const fh = await fromDir.getFileHandle(name);
+  const toDirPath = parentOf(toPath);
+  const toDir = await folderAt(toDirPath, true);
+  const { name: free } = await door('file_rule', { op: 'free', name: baseOf(toPath), taken: await namesIn(toDir) });
+  if (typeof fh.move === 'function') {
+    try {
+      await fh.move(toDir, free);
+      return joinPath(toDirPath, free);
+    } catch (err) {
+      // a browser that cannot move in this folder: the copy below, but only while the file is still whole where it was
+      if (!(await exists(fromDir, name)) || (await exists(toDir, free))) throw err;
+      console.warn('move failed, copying instead:', err);
+    }
+  }
+  // without `move`: a copy first, the original only removed once the copy is whole
+  const file = await fh.getFile();
+  const nh = await toDir.getFileHandle(free, { create: true });
+  const w = await nh.createWritable();
+  await w.write(file);
+  await w.close();
+  await fromDir.removeEntry(name);
+  return joinPath(toDirPath, free);
+}
+
+/** The case path of an entry of a section: `assets/…`, `Research/Diagrams/…`, the trash's `_Papierkorb/…`. */
+async function casePath(e, section) {
+  if (section === 'diagrams') return joinPath('Research', DIAGRAMS_DIR, e.path);
+  if (section === 'trash') return joinPath(await trashName(), e.path);
+  return joinPath(ASSETS, e.path);
+}
+
+/** Read the case again and show `section`, with the file at the case path `select` previewed. */
+async function rescan(section, select) {
+  st.folder = await scanCase(st.folder.handle);
+  showAssets(section);
+  if (!select) return;
+  const entries = section === 'diagrams' ? st.folder.diagrams : section === 'trash' ? st.folder.trash : st.folder.tree;
+  for (const e of entries) {
+    if (e.kind === 'file' && (await casePath(e, section)) === select) {
+      const button = [...document.querySelectorAll('#tree .link')].find((b) => b.textContent === e.name && b.closest('li')?.dataset.path === e.path);
+      return previewAsset(e, section, button);
+    }
+  }
+}
+
+/** Remove a file: ask, then move it to the trash with its path. */
+function askRemove(e, section, file) {
+  const go = h(
+    'button',
+    {
+      type: 'button',
+      class: 'primary',
+      id: 'remove-go',
+      onclick: async () => {
+        if (!(await caseWritable())) return;
+        await busy(async () => {
+          const from = await casePath(e, section);
+          const to = (await door('file_rule', { op: 'trash', path: from })).path;
+          const now = await moveFile(from, to);
+          $('dialog').close();
+          say(`${e.name} liegt jetzt in ${parentOf(now)}/ (zurückholen: Reiter Papierkorb).`);
+          await rescan(section);
+        });
+      },
+    },
+    'In den Papierkorb',
+  );
+  dialog(
+    'Datei entfernen',
+    h(
+      'div',
+      {},
+      h('p', {}, nt(e.path), ` (${size(file.size)}) wandert in den Papierkorb des Falls. Von dort lässt sie sich zurückholen; endgültig löschen nur im Explorer.`),
+      h('div', { class: 'buttons' }, go, h('button', { type: 'button', onclick: () => $('dialog').close() }, 'Abbrechen')),
+    ),
+  );
+  go.focus();
+}
+
+async function restoreFile(e) {
+  if (!(await caseWritable())) return;
+  await busy(async () => {
+    const from = await casePath(e, 'trash');
+    const to = (await door('file_rule', { op: 'restore', path: from })).path;
+    const now = await moveFile(from, to);
+    say(`${e.name} ist zurück: ${now}`);
+    await rescan(now.startsWith(`${ASSETS}/`) ? 'assets' : 'trash', now);
+  });
+}
+
+/** The folders of `assets/` a file can go into, as case paths. */
+function assetFolders() {
+  const out = [ASSETS];
+  for (const e of st.folder?.tree ?? []) if (e.kind === 'directory') out.push(joinPath(ASSETS, e.path));
+  return out;
+}
+
+/**
+ * Run `then` with the permission to write the case: at once when the browser still has it, else after a click on a
+ * button that asks (Chrome grants it only inside a click; a drop or the end of a file picker is none).
+ */
+async function withWritable(then, what) {
+  if (!canWrite()) return say('Dieser Ordner lässt sich nicht beschreiben (kein Ordner-Zugriff des Browsers).');
+  if ((await permissionOf(st.folder.handle, 'readwrite')) === 'granted') return then();
+  const go = h(
+    'button',
+    {
+      type: 'button',
+      class: 'primary',
+      id: 'allow-write',
+      onclick: async () => {
+        $('dialog').close();
+        if (await caseWritable()) await then();
+      },
+    },
+    `Schreiben erlauben und ${what}`,
+  );
+  dialog('Schreibrecht für den Fall', h('div', {}, h('p', {}, 'Chrome fragt einmal, ob die Seite in diesen Fallordner schreiben darf.'), h('div', { class: 'buttons' }, go)));
+  go.focus();
+}
+
+/** Take files (from a drop or the picker) into the folder `dirPath` of the case. */
+async function addFiles(files, dirPath) {
+  if (!files.length) return;
+  await withWritable(() => storeFiles(files, dirPath), 'ablegen');
+}
+
+async function storeFiles(files, dirPath) {
+  await busy(async () => {
+    let last = null;
+    for (const file of files) last = await writeNewFile(dirPath, { op: 'free', name: file.name }, file);
+    say(`${num(files.length)} Datei(en) abgelegt in ${dirPath}/`);
+    await rescan('assets', last);
+  });
+}
+
+/** "Datei erstellen": a name, a kind, a large text field; saved as a new file. */
+function createFileDialog(dirPath) {
+  const name = h('input', { type: 'text', id: 'new-name', required: true, autocomplete: 'off', spellcheck: 'false', placeholder: 'Notiz' });
+  const kind = h('select', { id: 'new-kind' }, h('option', { value: 'markdown' }, 'Markdown (.md)'), h('option', { value: 'text' }, 'Text (.txt)'), h('option', { value: 'json' }, 'JSON (.json)'));
+  const text = h('textarea', { id: 'new-text', rows: '18', spellcheck: 'true' });
+  const problem = h('p', { class: 'field-error', id: 'new-problem', role: 'status' });
+  let timer = null;
+  const check = () => {
+    clearTimeout(timer);
+    timer = setTimeout(async () => {
+      const json = kind.value === 'json' || /\.json$/i.test(name.value);
+      if (!json || !text.value.trim()) return (problem.textContent = '');
+      const r = await door('file_rule', { op: 'json', text: text.value }).catch(() => null);
+      problem.textContent = r?.problem ? `Kein gültiges JSON: ${r.problem} (speichern geht trotzdem)` : '';
+      text.setAttribute('aria-invalid', r?.problem ? 'true' : 'false');
+    }, 300);
+  };
+  text.addEventListener('input', check);
+  kind.addEventListener('change', check);
+  const where = h('select', { id: 'new-where' }, assetFolders().map((p) => h('option', { value: p, selected: p === dirPath }, `${p}/`)));
+  const save = h(
+    'button',
+    {
+      type: 'submit',
+      class: 'primary',
+      id: 'new-save',
+    },
+    'Speichern',
+  );
+  const form = h(
+    'form',
+    {
+      class: 'new-file',
+      onsubmit: async (ev) => {
+        ev.preventDefault();
+        if (!name.value.trim()) return name.focus();
+        if (!(await caseWritable())) return;
+        await busy(async () => {
+          const path = await writeNewFile(where.value, { op: 'new', name: name.value, kind: kind.value }, text.value);
+          dialogDirty = null;
+          $('dialog').close();
+          say(`${path} angelegt`);
+          await rescan('assets', path);
+        }, (err) => (problem.textContent = 'Nicht gespeichert: ' + errText(err)));
+      },
+    },
+    h('div', { class: 'row' }, h('label', { for: 'new-name' }, 'Name'), name, h('label', { for: 'new-kind' }, 'Art'), kind),
+    h('div', { class: 'row' }, h('label', { for: 'new-where' }, 'Ordner'), where),
+    h('label', { for: 'new-text', class: 'sr' }, 'Inhalt'),
+    text,
+    problem,
+    h('div', { class: 'buttons' }, save),
+  );
+  dialog('Datei erstellen', form, () => name.value !== '' || text.value !== '');
+  $('dialog').classList.add('wide');
+  name.focus();
+}
+
+// ── zoom of a picture ────────────────────────────────────────────────────────────────────────────────────────────
+
+/** A picture in a box that zooms (buttons, Ctrl and the wheel, keys, two fingers) and moves (dragging, arrows). */
+function zoomView(img, label) {
+  const box = h('div', { class: 'zoom-box', tabindex: '0', role: 'group', 'aria-label': `${label}: Zoom mit + und -, 0 passt ein, Pfeile verschieben` }, img);
+  const level = h('span', { class: 'zoom-level', role: 'status', 'aria-live': 'polite' });
+  let scale = 1;
+  let x = 0;
+  let y = 0;
+  const apply = () => {
+    img.style.transform = `translate(${x}px, ${y}px) scale(${scale})`;
+    level.textContent = `${Math.round(scale * 100)} %`;
+  };
+  const fit = () => {
+    scale = fitScale(img.naturalWidth, img.naturalHeight, box.clientWidth, box.clientHeight || 480);
+    x = 0;
+    y = 0;
+    apply();
+  };
+  const zoom = (dir, cx, cy) => {
+    const old = scale;
+    scale = zoomStep(scale, dir);
+    // keep the point under the pointer where it is
+    if (cx !== undefined) {
+      x = cx - ((cx - x) * scale) / old;
+      y = cy - ((cy - y) * scale) / old;
+    }
+    apply();
+  };
+  img.addEventListener('load', fit, { once: true });
+  box.addEventListener(
+    'wheel',
+    (ev) => {
+      if (!ev.ctrlKey) return;
+      ev.preventDefault();
+      const r = box.getBoundingClientRect();
+      zoom(ev.deltaY < 0 ? 1 : -1, ev.clientX - r.left, ev.clientY - r.top);
+    },
+    { passive: false },
+  );
+  const pointers = new Map();
+  let pinch = 0;
+  box.addEventListener('pointerdown', (ev) => {
+    box.setPointerCapture(ev.pointerId);
+    pointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+  });
+  box.addEventListener('pointermove', (ev) => {
+    const prev = pointers.get(ev.pointerId);
+    if (!prev) return;
+    if (pointers.size === 2) {
+      const [a, b] = [...pointers.values()];
+      const d = Math.hypot(a.x - b.x, a.y - b.y);
+      pointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+      const [c, e] = [...pointers.values()];
+      const d2 = Math.hypot(c.x - e.x, c.y - e.y);
+      pinch += d2 - d;
+      if (Math.abs(pinch) > 30) {
+        zoom(pinch > 0 ? 1 : -1);
+        pinch = 0;
+      }
+      return;
+    }
+    x += ev.clientX - prev.x;
+    y += ev.clientY - prev.y;
+    pointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+    apply();
+  });
+  const up = (ev) => pointers.delete(ev.pointerId);
+  box.addEventListener('pointerup', up);
+  box.addEventListener('pointercancel', up);
+  box.addEventListener('keydown', (ev) => {
+    const step = 40;
+    const k = { '+': () => zoom(1), '=': () => zoom(1), '-': () => zoom(-1), '0': () => fit(), ArrowLeft: () => ((x += step), apply()), ArrowRight: () => ((x -= step), apply()), ArrowUp: () => ((y += step), apply()), ArrowDown: () => ((y -= step), apply()) }[ev.key];
+    if (!k) return;
+    ev.preventDefault();
+    k();
+  });
+  const bar = h(
+    'div',
+    { class: 'zoom-bar' },
+    h('button', { type: 'button', id: 'zoom-out', 'aria-label': 'Verkleinern', onclick: () => zoom(-1) }, '−'),
+    level,
+    h('button', { type: 'button', id: 'zoom-in', 'aria-label': 'Vergrößern', onclick: () => zoom(1) }, '+'),
+    h('button', { type: 'button', id: 'zoom-fit', onclick: fit }, 'Einpassen'),
+    h(
+      'button',
+      {
+        type: 'button',
+        id: 'zoom-100',
+        onclick: () => {
+          scale = 1;
+          x = 0;
+          y = 0;
+          apply();
+        },
+      },
+      '100 %',
+    ),
+  );
+  apply();
+  return [bar, box];
+}
+
+// ── marking a picture ────────────────────────────────────────────────────────────────────────────────────────────
+
+const MARK_COLORS = [
+  ['#d1242f', 'Rot'],
+  ['#bf8700', 'Gelb'],
+  ['#1a7f37', 'Grün'],
+  ['#0969da', 'Blau'],
+  ['#000000', 'Schwarz'],
+  ['#ffffff', 'Weiß'],
+];
+const MARK_TOOLS = [
+  ['pen', 'Stift'],
+  ['marker', 'Markieren'],
+  ['rect', 'Rahmen'],
+  ['arrow', 'Pfeil'],
+  ['text', 'Text'],
+  ['redact', 'Schwärzen'],
+];
+
+/** Draw one mark on a canvas context (the units are the picture's pixels). */
+function drawMark(ctx, m) {
+  ctx.save();
+  ctx.strokeStyle = m.color;
+  ctx.fillStyle = m.color;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.lineWidth = m.width;
+  if (m.tool === 'pen' || m.tool === 'marker') {
+    if (m.tool === 'marker') {
+      ctx.globalAlpha = 0.35;
+      ctx.lineWidth = m.width * 4;
+    }
+    ctx.beginPath();
+    m.points.forEach(([px, py], i) => (i ? ctx.lineTo(px, py) : ctx.moveTo(px, py)));
+    if (m.points.length === 1) ctx.lineTo(m.points[0][0] + 0.1, m.points[0][1]);
+    ctx.stroke();
+  } else if (m.tool === 'rect' || m.tool === 'redact') {
+    const [a, b] = [m.points[0], m.points.at(-1)];
+    if (m.tool === 'redact') {
+      ctx.fillStyle = '#000';
+      ctx.fillRect(Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.abs(b[0] - a[0]), Math.abs(b[1] - a[1]));
+    } else ctx.strokeRect(Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.abs(b[0] - a[0]), Math.abs(b[1] - a[1]));
+  } else if (m.tool === 'arrow') {
+    const [a, b] = [m.points[0], m.points.at(-1)];
+    const ang = Math.atan2(b[1] - a[1], b[0] - a[0]);
+    const head = Math.max(12, m.width * 4);
+    ctx.beginPath();
+    ctx.moveTo(a[0], a[1]);
+    ctx.lineTo(b[0], b[1]);
+    ctx.moveTo(b[0], b[1]);
+    ctx.lineTo(b[0] - head * Math.cos(ang - 0.45), b[1] - head * Math.sin(ang - 0.45));
+    ctx.moveTo(b[0], b[1]);
+    ctx.lineTo(b[0] - head * Math.cos(ang + 0.45), b[1] - head * Math.sin(ang + 0.45));
+    ctx.stroke();
+  } else if (m.tool === 'text') {
+    ctx.font = `${Math.max(14, m.width * 6)}px system-ui, sans-serif`;
+    ctx.textBaseline = 'top';
+    ctx.fillText(m.text, m.points[0][0], m.points[0][1]);
+  }
+  ctx.restore();
+}
+
+/** The editor of marks on a picture; saving writes a PNG beside the original (`name.markiert.png`). */
+async function openMarkup(e, section, file) {
+  const url = URL.createObjectURL(new Blob([file], { type: fileKind(e.name).mime ?? 'image/png' }));
+  const img = new Image();
+  img.src = url;
+  try {
+    await img.decode();
+  } catch {
+    URL.revokeObjectURL(url);
+    return say(`${e.name}: das Bild lässt sich nicht öffnen.`);
+  }
+  const canvas = h('canvas', { class: 'mark-canvas', width: String(img.naturalWidth), height: String(img.naturalHeight), 'aria-label': `Markieren auf ${e.name}` });
+  const ctx = canvas.getContext('2d');
+  const marks = [];
+  const undone = [];
+  let tool = 'pen';
+  let color = MARK_COLORS[0][0];
+  let width = Math.max(3, Math.round(Math.max(img.naturalWidth, img.naturalHeight) / 400));
+  let current = null;
+  const redraw = () => {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(img, 0, 0);
+    for (const m of marks) drawMark(ctx, m);
+    if (current) drawMark(ctx, current);
+    undoBtn.disabled = !marks.length;
+    redoBtn.disabled = !undone.length;
+  };
+  const at = (ev) => {
+    const r = canvas.getBoundingClientRect();
+    return [((ev.clientX - r.left) * canvas.width) / r.width, ((ev.clientY - r.top) * canvas.height) / r.height];
+  };
+  const textField = h('input', { type: 'text', id: 'mark-text', placeholder: 'Text für das Text-Werkzeug', spellcheck: 'true' });
+  canvas.addEventListener('pointerdown', (ev) => {
+    canvas.setPointerCapture(ev.pointerId);
+    const p = at(ev);
+    if (tool === 'text') {
+      if (!textField.value.trim()) return textField.focus();
+      marks.push({ tool, color, width, points: [p], text: textField.value });
+      undone.length = 0;
+      return redraw();
+    }
+    current = { tool, color, width, points: [p] };
+    redraw();
+  });
+  canvas.addEventListener('pointermove', (ev) => {
+    if (!current) return;
+    const p = at(ev);
+    if (current.tool === 'pen' || current.tool === 'marker') current.points.push(p);
+    else current.points[1] = p;
+    redraw();
+  });
+  const finish = () => {
+    if (!current) return;
+    marks.push(current);
+    undone.length = 0;
+    current = null;
+    redraw();
+  };
+  canvas.addEventListener('pointerup', finish);
+  canvas.addEventListener('pointercancel', finish);
+  const undoBtn = h('button', { type: 'button', id: 'mark-undo', onclick: () => (undone.push(marks.pop()), redraw()) }, 'Rückgängig');
+  const redoBtn = h('button', { type: 'button', id: 'mark-redo', onclick: () => (marks.push(undone.pop()), redraw()) }, 'Wiederholen');
+  const radios = (name, items, value, set) =>
+    h(
+      'fieldset',
+      { class: 'mark-choice' },
+      h('legend', { class: 'sr' }, name),
+      items.map(([v, label]) =>
+        h('label', {}, h('input', { type: 'radio', name, value: v, checked: v === value, onchange: () => set(v) }), ' ', label),
+      ),
+    );
+  const save = h(
+    'button',
+    {
+      type: 'button',
+      class: 'primary',
+      id: 'mark-save',
+      onclick: async () => {
+        const blob = await new Promise((r) => canvas.toBlob(r, 'image/png'));
+        if (!blob) return say('Das Bild ließ sich nicht erzeugen.');
+        if (!canWrite() || !(await caseWritable())) {
+          const { name } = await door('file_rule', { op: 'marked', name: e.name, taken: [] });
+          return saveCopy(blob, name);
+        }
+        await busy(async () => {
+          const from = await casePath(e, section);
+          const path = await writeNewFile(parentOf(from), { op: 'marked', name: e.name }, blob);
+          dialogDirty = null;
+          $('dialog').close();
+          say(`${path} gespeichert (das Original bleibt).`);
+          await rescan(section, path);
+        });
+      },
+    },
+    'Als Kopie speichern',
+  );
+  const body = h(
+    'div',
+    { class: 'mark-editor' },
+    h(
+      'div',
+      { class: 'mark-bar' },
+      radios('Werkzeug', MARK_TOOLS, tool, (v) => (tool = v)),
+      radios('Farbe', MARK_COLORS, color, (v) => (color = v)),
+      h('label', {}, 'Stärke ', h('input', { type: 'range', min: '1', max: '30', value: String(width), oninput: (ev) => (width = Number(ev.target.value)) })),
+      textField,
+      undoBtn,
+      redoBtn,
+      save,
+    ),
+    h('p', { class: 'hint small' }, 'Schwärzen deckt ab, das gespeicherte Bild enthält darunter nichts mehr. Das Original bleibt unverändert.'),
+    h('div', { class: 'mark-stage' }, canvas),
+  );
+  dialog(['Markieren: ', nt(e.name)], body, () => marks.length > 0);
+  const d = $('dialog');
+  d.classList.add('wide', 'full');
+  d.addEventListener('close', () => URL.revokeObjectURL(url), { once: true });
+  redraw();
+}
+
+// ── whiteboards ──────────────────────────────────────────────────────────────────────────────────────────────────
+//
+// A case's whiteboards lie in `Research/Whiteboard/` as `board-….ink.json` with a `.svg` preview beside it: the format
+// of tasks-desktop (`tasks-ink/1`), read and drawn by the core (`casedesk.web.ink`, door `ink`), so that both show a
+// board alike. The page holds the pointer; every outline of a stroke comes from the core.
+
+const INK_TOKENS = { text: '--fg', bad: '--error', 'chart-2': '--key', ok: '--value', 'chart-5': '--known', 'chart-3': '--gap' };
+const INK_WIDTHS = [3, 6, 12];
+
+/** The colours of the tokens as this page shows them (resolved, for the canvas and the saved preview). */
+function inkPalette() {
+  const probe = h('span', { hidden: true });
+  document.body.append(probe);
+  const colors = {};
+  for (const [token, v] of Object.entries(INK_TOKENS)) {
+    probe.style.color = `var(${v})`;
+    colors[token] = getComputedStyle(probe).color;
+  }
+  probe.remove();
+  return { colors, paper: 'rgb(255, 255, 255)', rule: 'rgb(208, 215, 222)' };
+}
+
+function showBoards() {
+  const f = st.folder;
+  if (!f) return;
+  closeLog(true);
+  dropPreview();
+  const boards = f.boards.filter((b) => /\.ink\.json$/.test(b.name));
+  const svgs = new Map(f.boards.filter((b) => /\.svg$/.test(b.name)).map((b) => [b.name.replace(/\.svg$/, ''), b]));
+  const cards = boards.map((b) => {
+    const base = b.name.replace(/\.ink\.json$/, '');
+    const img = h('img', { class: 'board-thumb', alt: `Vorschau ${base}` });
+    const svg = svgs.get(base);
+    if (svg)
+      svg.handle.getFile().then((file) => {
+        const u = URL.createObjectURL(new Blob([file], { type: 'image/svg+xml' }));
+        previewUrls.push(u);
+        img.src = u;
+      });
+    return h('li', { class: 'board-card' }, h('button', { type: 'button', class: 'link', translate: 'no', onclick: () => openBoard(b) }, base), img);
+  });
+  $('log').replaceChildren(
+    h(
+      'div',
+      { class: 'boards' },
+      h('h1', {}, 'Whiteboards ', nt(f.caseName)),
+      h('p', { class: 'hint' }, 'Liegen in ', nt(`Research/${WHITEBOARD_DIR}/`), ' im Format von tasks-desktop.'),
+      canWrite() ? h('button', { type: 'button', class: 'primary', id: 'board-new', onclick: () => openBoard(null) }, 'Neue Tafel') : null,
+      cards.length ? h('ul', { class: 'board-list' }, cards) : h('p', { class: 'hint' }, 'Noch keine Tafel.'),
+    ),
+  );
+  renderSidebar();
+  renderStatus();
+}
+
+/** `board-YYYY-MM-DD-HHMM` of the wall clock, as tasks-desktop names a new board. */
+function boardName(ms = Date.now()) {
+  const d = new Date(ms);
+  const two = (n) => String(n).padStart(2, '0');
+  return `board-${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}-${two(d.getHours())}${two(d.getMinutes())}`;
+}
+
+async function openBoard(entry) {
+  let opened;
+  try {
+    if (entry) {
+      const bytes = new Uint8Array(await (await entry.handle.getFile()).arrayBuffer());
+      opened = await door('ink', { op: 'open', blob: 1 }, [bytes]);
+    } else opened = await door('ink', { op: 'open' });
+  } catch (err) {
+    return say('Tafel nicht lesbar: ' + errText(err));
+  }
+  const doc = opened.doc;
+  const paths = list(opened.paths).map((p) => list(p));
+  doc.pages = list(doc.pages).map((p) => ({ ...p, strokes: list(p.strokes) }));
+  let name = entry ? entry.name.replace(/\.ink\.json$/, '') : null;
+  const caseHandle = st.folder.handle;
+  let page = 0;
+  let tool = 'pen';
+  let color = 'text';
+  let width = 6;
+  const past = [];
+  const future = [];
+  let dirty = false;
+  const palette = inkPalette();
+  const canvas = h('canvas', { class: 'ink-canvas', width: '1600', height: '1000', 'aria-label': 'Zeichenfläche' });
+  const ctx = canvas.getContext('2d');
+  const snapshot = () => JSON.stringify({ doc, paths });
+  const record = () => {
+    past.push(snapshot());
+    if (past.length > 100) past.shift();
+    future.length = 0;
+    dirty = true;
+  };
+  const restore = (s) => {
+    const o = JSON.parse(s);
+    doc.pages = o.doc.pages;
+    paths.splice(0, paths.length, ...o.paths);
+    page = Math.min(page, doc.pages.length - 1);
+  };
+  const draw = (live) => {
+    const pg = doc.pages[page];
+    ctx.fillStyle = palette.paper;
+    ctx.fillRect(0, 0, 1600, 1000);
+    if (pg.background !== 'none') {
+      ctx.strokeStyle = palette.rule;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      for (let y = 40; y < 1000; y += 40) (ctx.moveTo(0, y), ctx.lineTo(1600, y));
+      if (pg.background === 'grid') for (let x = 40; x < 1600; x += 40) (ctx.moveTo(x, 0), ctx.lineTo(x, 1000));
+      ctx.stroke();
+    }
+    pg.strokes.forEach((s, i) => {
+      const d = paths[page]?.[i];
+      if (!d) return;
+      ctx.globalAlpha = s.tool === 'marker' ? 0.35 : 1;
+      ctx.fillStyle = palette.colors[s.color] ?? '#000';
+      ctx.fill(new Path2D(d));
+    });
+    ctx.globalAlpha = 1;
+    if (live && live.points.length >= 3) {
+      ctx.strokeStyle = tool === 'eraser' ? 'rgba(128,128,128,0.6)' : palette.colors[color];
+      ctx.globalAlpha = tool === 'marker' ? 0.35 : 1;
+      ctx.lineWidth = tool === 'eraser' ? 20 : tool === 'marker' ? width * 4 : width;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      for (let i = 0; i < live.points.length; i += 3) (i ? ctx.lineTo : ctx.moveTo).call(ctx, live.points[i], live.points[i + 1]);
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+    }
+    pageInfo.textContent = `Seite ${page + 1} von ${doc.pages.length}`;
+    undoBtn.disabled = !past.length;
+    redoBtn.disabled = !future.length;
+  };
+  const at = (ev) => {
+    const r = canvas.getBoundingClientRect();
+    return [((ev.clientX - r.left) * 1600) / r.width, ((ev.clientY - r.top) * 1000) / r.height];
+  };
+  let live = null;
+  let penSeen = false;
+  canvas.addEventListener('pointerdown', (ev) => {
+    if (ev.pointerType === 'pen') penSeen = true;
+    if (ev.pointerType === 'touch' && penSeen) return;
+    canvas.setPointerCapture(ev.pointerId);
+    const [x, y] = at(ev);
+    const eraser = tool === 'eraser' || (ev.pointerType === 'pen' && (ev.button === 5 || (ev.buttons & 32) !== 0));
+    live = { eraser, points: [x, y, ev.pointerType === 'pen' && ev.pressure > 0 ? Math.min(1, ev.pressure) : 0.5] };
+  });
+  canvas.addEventListener('pointermove', (ev) => {
+    if (!live) return;
+    const [x, y] = at(ev);
+    live.points.push(x, y, ev.pointerType === 'pen' && ev.pressure > 0 ? Math.min(1, ev.pressure) : 0.5);
+    draw(live);
+  });
+  const finish = async () => {
+    const done = live;
+    live = null;
+    if (!done) return;
+    const pg = doc.pages[page];
+    if (done.eraser) {
+      const trail = [];
+      for (let i = 0; i < done.points.length; i += 3) trail.push(done.points[i], done.points[i + 1]);
+      const r = await door('ink', { op: 'erase', strokes: pg.strokes, trail, radius: 10 });
+      const kept = list(r.kept);
+      if (kept.length !== pg.strokes.length) {
+        record();
+        pg.strokes = kept.map((k) => pg.strokes[k - 1]);
+        paths[page] = kept.map((k) => paths[page][k - 1]);
+      }
+      return draw();
+    }
+    const stroke = { tool, color, width, points: done.points.slice(0, 12000 * 3) };
+    const r = await door('ink', { op: 'path', stroke });
+    record();
+    pg.strokes.push(stroke);
+    (paths[page] ??= []).push(r.d);
+    draw();
+  };
+  canvas.addEventListener('pointerup', finish);
+  canvas.addEventListener('pointercancel', finish);
+  const pageInfo = h('span', { class: 'dim', role: 'status' });
+  const undoBtn = h('button', { type: 'button', id: 'ink-undo', onclick: () => (future.push(snapshot()), restore(past.pop()), draw()) }, 'Rückgängig');
+  const redoBtn = h('button', { type: 'button', id: 'ink-redo', onclick: () => (past.push(snapshot()), restore(future.pop()), draw()) }, 'Wiederholen');
+  const choice = (label, items, value, set) =>
+    h(
+      'fieldset',
+      { class: 'mark-choice' },
+      h('legend', { class: 'sr' }, label),
+      items.map(([v, text, style]) =>
+        h('label', { style }, h('input', { type: 'radio', name: label, value: String(v), checked: v === value, onchange: () => set(v) }), ' ', text),
+      ),
+    );
+  const save = h(
+    'button',
+    {
+      type: 'button',
+      class: 'primary',
+      id: 'ink-save',
+      onclick: async () => {
+        if (!(await caseWritable())) return;
+        await busy(async () => {
+          const dir = joinPath('Research', WHITEBOARD_DIR);
+          if (!name) {
+            const taken = await namesIn(await folderAt(dir, true));
+            name = (await door('file_rule', { op: 'free', name: `${boardName()}.ink.json`, taken })).name.replace(/\.ink\.json$/, '');
+          }
+          const r = await door('ink', { op: 'save', doc, palette, title: `${name} (${st.folder.caseName})` });
+          await writeOwnFile(dir, `${name}.ink.json`, r.json);
+          await writeOwnFile(dir, `${name}.svg`, r.svg);
+          dirty = false;
+          say(`${dir}/${name}.ink.json gespeichert`);
+        });
+      },
+    },
+    'Speichern',
+  );
+  const body = h(
+    'div',
+    { class: 'ink-editor' },
+    h(
+      'div',
+      { class: 'mark-bar' },
+      choice('Werkzeug', [['pen', 'Stift'], ['marker', 'Marker'], ['eraser', 'Radierer']], tool, (v) => (tool = v)),
+      choice('Farbe', Object.keys(INK_TOKENS).map((t) => [t, '●', `color: ${palette.colors[t]}`]), color, (v) => (color = v)),
+      choice('Breite', INK_WIDTHS.map((w) => [w, `${w}`]), width, (v) => (width = Number(v))),
+      h(
+        'select',
+        {
+          id: 'ink-bg',
+          'aria-label': 'Hintergrund',
+          onchange: (ev) => {
+            record();
+            doc.pages[page].background = ev.target.value;
+            draw();
+          },
+        },
+        [['none', 'Leer'], ['lines', 'Linien'], ['grid', 'Raster']].map(([v, t]) => h('option', { value: v, selected: doc.pages[0].background === v }, t)),
+      ),
+      h('button', { type: 'button', 'aria-label': 'Vorige Seite', onclick: () => ((page = Math.max(0, page - 1)), draw()) }, '◀'),
+      pageInfo,
+      h('button', { type: 'button', 'aria-label': 'Nächste Seite', onclick: () => ((page = Math.min(doc.pages.length - 1, page + 1)), draw()) }, '▶'),
+      h(
+        'button',
+        {
+          type: 'button',
+          id: 'ink-page',
+          onclick: () => {
+            if (doc.pages.length >= 50) return;
+            record();
+            doc.pages.splice(page + 1, 0, { background: doc.pages[page].background, strokes: [] });
+            paths.splice(page + 1, 0, []);
+            page++;
+            draw();
+          },
+        },
+        'Neue Seite',
+      ),
+      undoBtn,
+      redoBtn,
+      save,
+    ),
+    h('div', { class: 'ink-stage' }, canvas),
+  );
+  dialog(['Whiteboard ', nt(name ?? 'neu')], body, () => dirty);
+  const d = $('dialog');
+  d.classList.add('wide', 'full');
+  d.addEventListener(
+    'close',
+    async () => {
+      // the case may be another one by now (or none): read again only the one the board belongs to
+      const handle = caseHandle;
+      if (!st.folder || st.folder.handle !== handle) return;
+      st.folder = await scanCase(handle);
+      if ($('log').querySelector(':scope > .boards')) showBoards();
+    },
+    { once: true },
+  );
+  draw();
 }
 
 // ── catalog ──────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -2169,6 +3080,7 @@ function requestClose() {
 /** Show a dialog. `title` is text or nodes; `dirty` (a dialog with input) says whether the input would be lost. */
 function dialog(title, body, dirty) {
   const d = $('dialog');
+  d.className = 'dialog';
   dialogDirty = dirty ?? null;
   // closedby is new: a browser without it sends `cancel` for Esc, which the handler of layout() turns into the same question
   if (dirty) d.setAttribute('closedby', 'none');

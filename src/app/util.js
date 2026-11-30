@@ -9,6 +9,32 @@ export const ASSETS = 'assets';
 /** The folder of a case's drawings, below `Research/` (casedesk.nvim: `Research/Diagrams/Diagrams.md`). */
 export const DIAGRAMS_DIR = 'Diagrams';
 
+/** The folder of a case's whiteboards, below `Research/` (the format is tasks-desktop's, `casedesk.web.ink`). */
+export const WHITEBOARD_DIR = 'Whiteboard';
+
+/** `a/b/c.txt` -> `a/b`, `c.txt` -> ``. */
+export const parentOf = (path) => String(path).split('/').slice(0, -1).join('/');
+
+/** `a/b/c.txt` -> `c.txt`. */
+export const baseOf = (path) => String(path).split('/').at(-1) ?? '';
+
+/** Parts joined with `/`, empty ones left out. */
+export const joinPath = (...parts) => parts.filter((p) => p !== '' && p !== undefined && p !== null).join('/');
+
+/**
+ * Zoom of a picture: the next scale for `+`/`-` (steps of a fifth, between 5 % and 800 %), and the scale that fits a
+ * picture of `w` x `h` into a box of `bw` x `bh` without making it larger than it is.
+ */
+export function zoomStep(scale, dir) {
+  const next = dir > 0 ? scale * 1.25 : scale / 1.25;
+  return Math.min(8, Math.max(0.05, Math.round(next * 1000) / 1000));
+}
+
+export function fitScale(w, h, bw, bh) {
+  if (!(w > 0 && h > 0 && bw > 0 && bh > 0)) return 1;
+  return Math.min(1, bw / w, bh / h);
+}
+
 /** Largest file the page reads (`casedesk.web.api.MAX_TEXT`). */
 export const MAX_LOG_BYTES = 64 * 1024 * 1024;
 

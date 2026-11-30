@@ -1,0 +1,238 @@
+// casedesk.html writing into a case folder (in memory, `fakeCase` with `writable`): a picture zoomed, a new file,
+// files added and dropped (never written over), a file removed to the case's trash and back, a picture marked and saved
+// as a copy, a whiteboard in the format of tasks-desktop. Throughout: no request, no violation of the policy, nothing
+// of a file in the browser's storage. Every name and text is invented.
+
+import { expect, test, type Page } from '@playwright/test';
+import { fakeCase, idbWrites, OWN_DB, pageUrl, spyOnIndexedDb, violations, watchPage } from './page';
+// @ts-expect-error a plain JavaScript module of this repository
+import { asTree, pngOf } from '../test/office-fixtures.mjs';
+
+/** A white picture of 40 x 30, large enough to draw on. */
+const SHOT = pngOf(40, 30);
+
+const CASE = {
+  '.case.json': JSON.stringify({ case: '300001' }),
+  'assets/a.txt': 'the first text',
+  'assets/sub/b.txt': 'in a subfolder',
+  'assets/shot.png': asTree(SHOT),
+};
+
+const SECRETS = ['the first text', 'in a subfolder', 'Hallo', 'dropped text', 'added'];
+
+async function openAssets(page: Page, opts: { noMove?: boolean; moveFails?: boolean } = {}) {
+  await spyOnIndexedDb(page);
+  await fakeCase(page, { name: '300001-folder', tree: CASE, writable: true, ...opts });
+  const watch = await watchPage(page, 'casedesk.html');
+  await page.goto(pageUrl('casedesk.html'));
+  await expect(page.locator('body')).toHaveAttribute('data-state', 'ready', { timeout: 30_000 });
+  await page.locator('#pick').click();
+  await page.locator('#menubutton-case').click();
+  await page.getByRole('menuitem', { name: /Assets/ }).click();
+  return watch;
+}
+
+async function clean(page: Page, watch: Awaited<ReturnType<typeof watchPage>>) {
+  expect(watch.requests, 'requests that left the page').toEqual([]);
+  expect(watch.errors, 'errors of the page').toEqual([]);
+  expect(await violations(page), 'violations of the policy').toEqual([]);
+  for (const w of await idbWrites(page)) {
+    expect(w.db).toBe(OWN_DB);
+    for (const s of SECRETS) expect(w.json).not.toContain(s);
+  }
+}
+
+const preview = (page: Page, name: string) => page.locator('#tree').getByRole('button', { name, exact: true }).click();
+const caseFiles = (page: Page) => page.evaluate(() => (window as unknown as { __caseFiles(): Record<string, string> }).__caseFiles());
+const caseBytes = (page: Page, path: string) => page.evaluate((p) => (window as unknown as { __caseBytes(p: string): number[] }).__caseBytes(p), path);
+
+test('a picture zooms: buttons, keys, fit', async ({ page }) => {
+  const watch = await openAssets(page);
+  await preview(page, 'shot.png');
+  await expect(page.locator('.zoom-level')).toHaveText('100 %');
+  await page.locator('#zoom-in').click();
+  await expect(page.locator('.zoom-level')).toHaveText('125 %');
+  await page.locator('.zoom-box').focus();
+  await page.keyboard.press('+');
+  await expect(page.locator('.zoom-level')).toHaveText('156 %');
+  await page.keyboard.press('-');
+  await page.keyboard.press('-');
+  await expect(page.locator('.zoom-level')).toHaveText('100 %');
+  await page.locator('#zoom-in').click();
+  await page.locator('.zoom-box').focus();
+  await page.keyboard.press('0');
+  await expect(page.locator('.zoom-level')).toHaveText('100 %');
+  await clean(page, watch);
+});
+
+test('a new file, files added and dropped, never written over; removed to the trash and back', async ({ page }) => {
+  const watch = await openAssets(page);
+
+  // a new Markdown file, written and shown
+  await page.locator('#new-file').click();
+  await page.locator('#new-name').fill('Notiz');
+  await page.locator('#new-text').fill('# Hallo\n\n- [ ] eins\n- [x] zwei');
+  await page.locator('#new-save').click();
+  await expect.poll(async () => (await caseFiles(page))['assets/Notiz.md']).toBe('# Hallo\n\n- [ ] eins\n- [x] zwei');
+  await expect(page.locator('#doc-body h3')).toHaveText('Hallo');
+
+  // the same name again: a new file beside it, the first one unchanged
+  await page.locator('#new-file').click();
+  await page.locator('#new-name').fill('Notiz');
+  await page.locator('#new-text').fill('second');
+  await page.locator('#new-save').click();
+  await expect.poll(async () => (await caseFiles(page))['assets/Notiz-2.md']).toBe('second');
+  expect((await caseFiles(page))['assets/Notiz.md']).toBe('# Hallo\n\n- [ ] eins\n- [x] zwei');
+
+  // JSON is checked, and saved all the same; into a subfolder
+  await page.locator('#new-file').click();
+  await page.locator('#new-name').fill('data');
+  await page.locator('#new-kind').selectOption('json');
+  await page.locator('#new-where').selectOption('assets/sub');
+  await page.locator('#new-text').fill('{"a": }');
+  await expect(page.locator('#new-problem')).toContainText('Kein gültiges JSON');
+  await page.locator('#new-save').click();
+  await expect.poll(async () => (await caseFiles(page))['assets/sub/data.json']).toBe('{"a": }');
+
+  // a dialog with typing asks before it drops it
+  await page.locator('#new-file').click();
+  await page.locator('#new-text').fill('draft');
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.discard')).toBeVisible();
+  await page.getByRole('button', { name: 'Verwerfen' }).click();
+  await expect(page.locator('#dialog')).not.toBeVisible();
+
+  // files from the picker: a taken name gets a number
+  await page.locator('#add-input').setInputFiles([{ name: 'a.txt', mimeType: 'text/plain', buffer: Buffer.from('added') }]);
+  await expect.poll(async () => (await caseFiles(page))['assets/a-2.txt']).toBe('added');
+  expect((await caseFiles(page))['assets/a.txt']).toBe('the first text');
+
+  // a drop
+  await page.evaluate(() => {
+    const dt = new DataTransfer();
+    dt.items.add(new File(['dropped text'], 'dropped.txt', { type: 'text/plain' }));
+    const target = document.querySelector('.assets')!;
+    target.dispatchEvent(new DragEvent('dragover', { dataTransfer: dt, bubbles: true, cancelable: true }));
+    target.dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true }));
+  });
+  await expect.poll(async () => (await caseFiles(page))['assets/dropped.txt']).toBe('dropped text');
+
+  // removed: asked first, then in the trash with its path
+  await preview(page, 'a.txt');
+  await page.locator('#as-remove').click();
+  await expect(page.locator('#dialog')).toContainText('Papierkorb');
+  await page.locator('#remove-go').click();
+  await expect.poll(async () => Object.keys(await caseFiles(page)).filter((p) => p.endsWith('/a.txt'))).toEqual(['_Papierkorb/assets/a.txt']);
+  await page.locator('#tab-trash').click();
+  await preview(page, 'a.txt');
+  await page.locator('#as-restore').click();
+  await expect.poll(async () => (await caseFiles(page))['assets/a.txt']).toBe('the first text');
+  expect(Object.keys(await caseFiles(page)).some((p) => p.startsWith('_Papierkorb/assets/a.txt'))).toBe(false);
+
+  await clean(page, watch);
+});
+
+test('without move a file is copied to the trash first and then removed', async ({ page }) => {
+  const watch = await openAssets(page, { noMove: true });
+  await preview(page, 'b.txt');
+  await page.locator('#as-remove').click();
+  await page.locator('#remove-go').click();
+  await expect.poll(async () => Object.keys(await caseFiles(page)).filter((p) => p.endsWith('b.txt'))).toEqual(['_Papierkorb/assets/sub/b.txt']);
+  expect((await caseFiles(page))['_Papierkorb/assets/sub/b.txt']).toBe('in a subfolder');
+  await clean(page, watch);
+});
+
+test('a picture is marked and saved as a copy beside it; what is blacked out is gone in the copy', async ({ page }) => {
+  const watch = await openAssets(page);
+  await preview(page, 'shot.png');
+  await page.locator('#as-mark').click();
+  await page.getByLabel('Schwärzen').check();
+  const canvas = page.locator('.mark-canvas');
+  const box = (await canvas.boundingBox())!;
+  await page.mouse.move(box.x + 0.1, box.y + 0.1);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width - 0.1, box.y + box.height - 0.1);
+  await page.mouse.up();
+  await page.locator('#mark-save').click();
+  await expect.poll(async () => Object.keys(await caseFiles(page))).toContain('assets/shot.markiert.png');
+  expect(await caseBytes(page, 'assets/shot.png')).toEqual(Array.from(SHOT));
+  const pixel = await page.evaluate(async () => {
+    const bytes = (window as unknown as { __caseBytes(p: string): number[] }).__caseBytes('assets/shot.markiert.png');
+    const bmp = await createImageBitmap(new Blob([new Uint8Array(bytes)], { type: 'image/png' }));
+    const c = new OffscreenCanvas(bmp.width, bmp.height);
+    const ctx = c.getContext('2d')!;
+    ctx.drawImage(bmp, 0, 0);
+    return Array.from(ctx.getImageData(20, 15, 1, 1).data);
+  });
+  expect(pixel).toEqual([0, 0, 0, 255]);
+  await clean(page, watch);
+});
+
+test('a whiteboard: drawn, saved in the format of tasks-desktop with its preview, opened again, erased', async ({ page }) => {
+  const watch = await openAssets(page);
+  await page.locator('#menubutton-case').click();
+  await page.getByRole('menuitem', { name: 'Whiteboard …' }).click();
+  await page.locator('#board-new').click();
+  const canvas = page.locator('.ink-canvas');
+  let box = (await canvas.boundingBox())!;
+  await page.mouse.move(box.x + box.width * 0.2, box.y + box.height * 0.3);
+  await page.mouse.down();
+  for (let i = 1; i <= 10; i++) await page.mouse.move(box.x + box.width * (0.2 + i * 0.04), box.y + box.height * (0.3 + i * 0.02));
+  await page.mouse.up();
+  await page.locator('#ink-save').click();
+  const boardFile = async () => Object.keys(await caseFiles(page)).find((p) => /^Research\/Whiteboard\/board-[\d-]+\.ink\.json$/.test(p));
+  await expect.poll(boardFile).toBeTruthy();
+  const name = (await boardFile())!;
+  const files = await caseFiles(page);
+  const board = JSON.parse(files[name]);
+  expect(board.schema).toBe('tasks-ink/1');
+  expect(board.pages[0].strokes).toHaveLength(1);
+  expect(board.pages[0].strokes[0]).toMatchObject({ tool: 'pen', color: 'text', width: 6 });
+  expect(files[name.replace('.ink.json', '.svg')]).toMatch(/^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg"[\s\S]*<path d="M/);
+  await page.locator('#dialog .close').click();
+  await expect(page.locator('.board-card')).toHaveCount(1);
+  await expect(page.locator('.board-card img')).toHaveAttribute('src', /^blob:/);
+
+  // opened again: the eraser takes the stroke away
+  await page.locator('.board-card .link').click();
+  await page.getByLabel('Radierer').check();
+  box = (await canvas.boundingBox())!;
+  await page.mouse.move(box.x + box.width * 0.2, box.y + box.height * 0.3);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width * 0.4, box.y + box.height * 0.4);
+  await page.mouse.move(box.x + box.width * 0.6, box.y + box.height * 0.5);
+  await page.mouse.up();
+  await page.locator('#ink-save').click();
+  await expect.poll(async () => JSON.parse((await caseFiles(page))[name]).pages[0].strokes.length).toBe(0);
+  await clean(page, watch);
+});
+
+test('writing is allowed by a click: a drop asks first, then the file lands', async ({ page }) => {
+  await spyOnIndexedDb(page);
+  await fakeCase(page, { name: '300001-folder', tree: CASE, writable: true, askWrite: true });
+  const watch = await watchPage(page, 'casedesk.html');
+  await page.goto(pageUrl('casedesk.html'));
+  await expect(page.locator('body')).toHaveAttribute('data-state', 'ready', { timeout: 30_000 });
+  await page.locator('#pick').click();
+  await page.locator('#menubutton-case').click();
+  await page.getByRole('menuitem', { name: /Assets/ }).click();
+  await page.evaluate(() => {
+    const dt = new DataTransfer();
+    dt.items.add(new File(['dropped text'], 'dropped.txt', { type: 'text/plain' }));
+    document.querySelector('.assets')!.dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true }));
+  });
+  await expect(page.locator('#allow-write')).toBeVisible();
+  expect(Object.keys(await caseFiles(page))).not.toContain('assets/dropped.txt');
+  await page.locator('#allow-write').click();
+  await expect.poll(async () => (await caseFiles(page))['assets/dropped.txt']).toBe('dropped text');
+  await clean(page, watch);
+});
+
+test('a browser whose move fails: the file is copied to the trash and the original removed', async ({ page }) => {
+  const watch = await openAssets(page, { moveFails: true });
+  await preview(page, 'b.txt');
+  await page.locator('#as-remove').click();
+  await page.locator('#remove-go').click();
+  await expect.poll(async () => Object.keys(await caseFiles(page)).filter((p) => p.endsWith('b.txt'))).toEqual(['_Papierkorb/assets/sub/b.txt']);
+  await clean(page, watch);
+});

@@ -111,24 +111,43 @@ export type FakeCaseOpts = {
   times?: Record<string, number>;
   delayMs?: number;
   unreadable?: string[];
+  /**
+   * The folder can be written: folders and files are made, written (`createWritable`), moved (`move`, unless
+   * `noMove`: then the page copies and removes) and removed, all in memory; `window.__caseFiles()` lists every file as
+   * `path -> text` (a binary file as `bytes:<length>`), `window.__caseBytes(path)` gives a file's bytes.
+   */
+  writable?: boolean;
+  noMove?: boolean;
+  /** `move` exists but throws (a browser that cannot move in a local folder): the page copies instead. */
+  moveFails?: boolean;
+  /**
+   * Writing is not yet allowed: `queryPermission({ mode: 'readwrite' })` is `prompt`, and `requestPermission` grants it
+   * only while the page has a user activation (a click), as Chrome does; without one it throws.
+   */
+  askWrite?: boolean;
 };
 
 export async function fakeCase(page: Page, opts: FakeCaseOpts): Promise<void> {
   await page.addInitScript((o: FakeCaseOpts) => {
-    type Node = { kind: 'file'; name: string; text: string; time?: number } | { kind: 'directory'; name: string; children: Map<string, Node> };
+    type Node = { kind: 'file'; name: string; text: string; time?: number; bytes?: Uint8Array } | { kind: 'directory'; name: string; children: Map<string, Node> };
+    type Dir = Extract<Node, { kind: 'directory' }>;
     const root: Node = { kind: 'directory', name: o.name, children: new Map() };
+    const parent = new WeakMap<Node, Dir>();
     for (const [path, text] of Object.entries(o.tree)) {
       const parts = path.split('/');
-      let at = root as Extract<Node, { kind: 'directory' }>;
+      let at = root as Dir;
       for (const part of parts.slice(0, -1)) {
         let next = at.children.get(part);
         if (!next) {
           next = { kind: 'directory', name: part, children: new Map() };
           at.children.set(part, next);
+          parent.set(next, at);
         }
-        at = next as Extract<Node, { kind: 'directory' }>;
+        at = next as Dir;
       }
-      at.children.set(parts.at(-1)!, { kind: 'file', name: parts.at(-1)!, text, time: o.times?.[path] });
+      const file: Node = { kind: 'file', name: parts.at(-1)!, text, time: o.times?.[path] };
+      at.children.set(parts.at(-1)!, file);
+      parent.set(file, at);
     }
     // Classes, so that the methods live on the prototypes and a handle can be stored (a structured clone keeps `kind`
     // and `name`); what a handle stands for is kept in a WeakMap, never on the handle, so no text reaches IndexedDB.
@@ -146,8 +165,8 @@ export async function fakeCase(page: Page, opts: FakeCaseOpts): Promise<void> {
         const n = of.get(this) as Extract<Node, { kind: 'file' }>;
         if (o.delayMs) await new Promise((r) => setTimeout(r, o.delayMs));
         if (o.unreadable?.includes(n.name)) throw Object.assign(new Error(`${n.name} cannot be read`), { name: 'NotReadableError' });
-        // `base64:...` is a binary file (a docx, a picture), anything else its text
-        const content = n.text.startsWith('base64:') ? Uint8Array.from(atob(n.text.slice(7)), (ch) => ch.charCodeAt(0)) : n.text;
+        // `base64:...` is a binary file (a docx, a picture), anything else its text; a file the page wrote has bytes
+        const content = n.bytes ?? (n.text.startsWith('base64:') ? Uint8Array.from(atob(n.text.slice(7)), (ch) => ch.charCodeAt(0)) : n.text);
         return new File([content], n.name, n.time === undefined ? undefined : { lastModified: n.time });
       }
     }
@@ -182,6 +201,109 @@ export async function fakeCase(page: Page, opts: FakeCaseOpts): Promise<void> {
     const rootHandle = dirHandle(root);
     const catalogHandle = o.catalog ? fileHandle({ kind: 'file', ...o.catalog }) : null;
     const w = window as unknown as Record<string, unknown>;
+    if (o.writable) {
+      const notFound = (name: string) => Object.assign(new Error(`${name} not found`), { name: 'NotFoundError' });
+      const dirProto = FakeDir.prototype as unknown as Record<string, unknown>;
+      dirProto.getDirectoryHandle = async function (this: FakeDir, name: string, opt?: { create?: boolean }) {
+        const n = of.get(this) as Dir;
+        let c = n.children.get(name);
+        if (!c) {
+          if (!opt?.create) throw notFound(name);
+          c = { kind: 'directory', name, children: new Map() };
+          n.children.set(name, c);
+          parent.set(c, n);
+        }
+        if (c.kind !== 'directory') throw Object.assign(new Error(`${name} is a file`), { name: 'TypeMismatchError' });
+        return dirHandle(c);
+      };
+      dirProto.getFileHandle = async function (this: FakeDir, name: string, opt?: { create?: boolean }) {
+        const n = of.get(this) as Dir;
+        let c = n.children.get(name);
+        if (!c) {
+          if (!opt?.create) throw notFound(name);
+          c = { kind: 'file', name, text: '' };
+          n.children.set(name, c);
+          parent.set(c, n);
+        }
+        if (c.kind !== 'file') throw Object.assign(new Error(`${name} is a folder`), { name: 'TypeMismatchError' });
+        return fileHandle(c);
+      };
+      dirProto.removeEntry = async function (this: FakeDir, name: string) {
+        const n = of.get(this) as Dir;
+        if (!n.children.delete(name)) throw notFound(name);
+      };
+      const fileProto = FakeFile.prototype as unknown as Record<string, unknown>;
+      fileProto.createWritable = async function (this: FakeFile) {
+        const n = of.get(this) as Extract<Node, { kind: 'file' }>;
+        const chunks: BlobPart[] = [];
+        return {
+          async write(chunk: BlobPart) {
+            chunks.push(chunk);
+          },
+          async close() {
+            n.bytes = new Uint8Array(await new Blob(chunks).arrayBuffer());
+            n.text = '';
+          },
+        };
+      };
+      if (o.askWrite) {
+        let granted = false;
+        dirProto.queryPermission = async function (opt?: { mode?: string }) {
+          return opt?.mode === 'readwrite' && !granted ? 'prompt' : 'granted';
+        };
+        dirProto.requestPermission = async function (opt?: { mode?: string }) {
+          if (opt?.mode !== 'readwrite' || granted) return 'granted';
+          if (!navigator.userActivation?.isActive) throw Object.assign(new Error('needs a user gesture'), { name: 'SecurityError' });
+          granted = true;
+          return 'granted';
+        };
+      }
+      if (o.moveFails) {
+        fileProto.move = async function () {
+          throw Object.assign(new Error('cannot move here'), { name: 'NotSupportedError' });
+        };
+      } else if (!o.noMove) {
+        fileProto.move = async function (this: FakeFile, dir: FakeDir, name: string) {
+          const n = of.get(this) as Extract<Node, { kind: 'file' }>;
+          const to = of.get(dir) as Dir;
+          if (to.children.has(name)) throw Object.assign(new Error(`${name} is there`), { name: 'InvalidModificationError' });
+          parent.get(n)?.children.delete(n.name);
+          n.name = name;
+          to.children.set(name, n);
+          parent.set(n, to);
+          this.name = name;
+        };
+      }
+      const bytesOf = (n: Extract<Node, { kind: 'file' }>) =>
+        n.bytes ?? (n.text.startsWith('base64:') ? Uint8Array.from(atob(n.text.slice(7)), (ch) => ch.charCodeAt(0)) : new TextEncoder().encode(n.text));
+      const find = (path: string): Node | undefined => {
+        let at: Node | undefined = root;
+        for (const part of path.split('/')) at = at?.kind === 'directory' ? at.children.get(part) : undefined;
+        return at;
+      };
+      w.__caseFiles = () => {
+        const out: Record<string, string> = {};
+        const walk = (d: Dir, prefix: string) => {
+          for (const c of d.children.values()) {
+            const p = prefix ? `${prefix}/${c.name}` : c.name;
+            if (c.kind === 'directory') walk(c, p);
+            else out[p] = c.bytes ? (() => {
+              try {
+                return new TextDecoder('utf-8', { fatal: true }).decode(c.bytes);
+              } catch {
+                return `bytes:${c.bytes.length}`;
+              }
+            })() : c.text;
+          }
+        };
+        walk(root, '');
+        return out;
+      };
+      w.__caseBytes = (path: string) => {
+        const n = find(path);
+        return n && n.kind === 'file' ? Array.from(bytesOf(n)) : null;
+      };
+    }
     w.showDirectoryPicker = async () => rootHandle;
     if (catalogHandle) w.showOpenFilePicker = async () => [catalogHandle];
     const revive = (v: unknown): unknown => {

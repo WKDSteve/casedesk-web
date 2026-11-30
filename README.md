@@ -54,7 +54,7 @@ shown. *Einstellungen → Arbeits-Repo vergessen* drops the handle.
 | Menu | What |
 | --- | --- |
 | Datei | pick a case folder, the start page, the SAP and CS cases, the folders used before, pick a log, reload, close |
-| Fall | *Assets …* (every folder and file under `assets/`; Word, Excel, PowerPoint and Markdown shown in the page), *Diagramme …* (the drawings of `Research/Diagrams/`), *Activity Stream …* (one tile per entry, the plain text of the mapping on a switch), *Logs …* |
+| Fall | *Assets …* (every folder and file under `assets/`; Word, Excel, PowerPoint and Markdown shown in the page; add, create, mark and remove files), *Diagramme …* (the drawings of `Research/Diagrams/`), *Whiteboard …* (the boards of `Research/Whiteboard/`), *Activity Stream …* (one tile per entry, the plain text of the mapping on a switch), *Logs …* |
 | Ansicht | time as written / UTC / relative to the first entry; repeats folded; page source labelled / all / clickable; unfold or fold all; side bar; the original lines of a row; the keys |
 | Filter | add a filter (text, level, source, correlation id, direction: a substring, `/…/` a Lua pattern, `!` in front excludes), *only errors*, *errors and warnings*, drop the last, drop all |
 | Katalog | pick the catalog of known messages (`WKDBook-Tricentis/Workflow/log-patterns.conf`, format: casedesk.nvim `docs/log-patterns.md`), stop using it, next/previous known message, its problems |
@@ -68,8 +68,33 @@ drawings under `Research/Diagrams/` (the first picture is shown at once). A clic
 the reading copy. A PDF opens in a new tab (Chrome's viewer; the page's policy may stop it, then use the copy). Word, Excel
 and PowerPoint files and Markdown are shown as described below. Old binary Office files (`.doc`, `.xls`, `.ppt`), mails and
 archives are not: *Kopie speichern* hands a copy to the browser's download folder, from where the system app opens it (a page
-from `file://` cannot start a program, and it writes nothing into the case folder). A file is read only when it is clicked;
-nothing of it goes into the browser's storage.
+from `file://` cannot start a program). A file is read only when it is clicked; nothing of it goes into the browser's
+storage.
+
+A picture zooms: the buttons above it (also fit and 100 %), `+` `-` and `0` (fit), Ctrl and the mouse wheel, two fingers; drag or
+the arrow keys move it.
+
+### Writing into the case
+
+The page writes into the case folder only when you ask it to, and only new files. Chrome asks once per folder for the
+right to write (a click on *Schreiben erlauben* when the page needs it); without it the page reads as before.
+
+- **Add files**: *Dateien hinzufügen* in the asset view, or drag files onto it; they land in the folder chosen beside the
+  button (a delivery folder under `assets/`). A name that is taken gets `-2`, `-3`, … — nothing is overwritten.
+- **Create a file**: *Datei erstellen* asks for a name, a kind (Markdown, text, JSON) and the folder, and gives a large
+  field to write it in. A JSON text is checked as you type; closing with unsaved text asks first.
+- **Mark a picture**: *Markieren* on a picture opens it with pen, marker, rectangle, arrow, text and a black bar to hide
+  something, with undo. *Als Kopie speichern* writes `name.markiert.png` beside it; the picture itself stays as it was.
+  (A black bar hides on the copy only; the original keeps what it hid.)
+- **Remove a file**: *Entfernen* asks, then moves the file to `_Papierkorb/` in the case with its path kept. The tab
+  *Papierkorb* lists it, *Zurückholen* puts it back where it was (under a free name if that one is taken again). Only you
+  delete for good, in the file manager.
+- **Whiteboard**: *Fall → Whiteboard …* lists the boards of `Research/Whiteboard/` and makes a new one: pen, marker,
+  eraser, colours, pages, a background (none, lines, grid), undo. *Speichern* writes `name.ink.json` (the format of
+  tasks-desktop, `tasks-ink/1`, so a board opens in both) and `name.svg` beside it; a board saves back into its own file.
+
+The names (safe on every system, free, the path in the trash), the board format and its drawing come from casedesk.nvim's
+core (`casedesk.web.files`, `casedesk.web.ink`); the page only writes what it answers.
 
 ### Word, Excel, PowerPoint and Markdown
 
@@ -165,7 +190,9 @@ The Lua sources come from casedesk.nvim and lib.nvim at the commits of `engine.l
   folders, sidecars and file times the page found into the lists of the start page (`casedesk.web.cases`),
   `stream_files` names the Activity Streams of `Research/` and their mappings and `stream_view` gives a stream's tiles
   cut at the placeholders of its mapping (`casedesk.web.stream`), `doc_view` reads a Word, Excel, PowerPoint or Markdown
-  file into the document model or tables (`casedesk.office`, `casedesk.markdown`). The files go to the VM as they are, byte for byte, beside the request (not
+  file into the document model or tables (`casedesk.office`, `casedesk.markdown`), `file_rule` names what the page
+  writes (a safe and free name, the marked copy, the path in the trash and back, a new file's name and its JSON check:
+  `casedesk.web.files`) and `ink` reads, draws, erases and writes a whiteboard (`casedesk.web.ink`). The files go to the VM as they are, byte for byte, beside the request (not
   inside its JSON), and the core reads them as casedesk.nvim reads a log (`core.encoding.to_utf8`): UTF-8, UTF-16 (by
   BOM or zero bytes), else Windows-1252; a file of NUL bytes (UTF-32, binary) is refused.
 - The JavaScript (`src/app/`) only shows what the door answers: no parser, no decoding, no filter and no list of
@@ -179,6 +206,8 @@ The Lua sources come from casedesk.nvim and lib.nvim at the commits of `engine.l
 - The only exception is the probe's own test of that policy: it asks for `https://example.invalid/` and shows that
   the browser refused it.
 - No page starts a program, installs anything or changes a setting of the machine. Nothing here is a script to run.
+- The reading copy writes into a case folder only on a click, only with the right Chrome asked for, and only new files:
+  it never overwrites a file of the case (a board saves into its own file), and *Entfernen* moves to `_Papierkorb/`.
 - Every local HTML file in Chrome shares the origin `file://`, and with it the browser's storage: open no other local
   page you do not trust in the same Chrome profile.
 - Case data never go into the browser's storage. Only the handles of the folders used and of the catalog file, and

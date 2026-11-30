@@ -833,6 +833,113 @@ local function doc_view(p, blobs)
   }
 end
 
+--- The names and paths the page writes into a case by (`casedesk.web.files`): `op` is `new` (`name`, `kind`),
+--- `free` (`name`), `marked` (`name`), each free among `taken`; `trash` and `restore` (`path`); `json` (`text`).
+---@param p table
+---@return table
+local function file_rule(p)
+  if type(p) ~= "table" or type(p.op) ~= "string" then
+    bad("params.op is needed")
+  end
+  local files = require("casedesk.web.files")
+  local taken = type(p.taken) == "table" and p.taken or {}
+  local out = { kind = "casedesk-web.file_rule", schema = M.SCHEMA }
+  if p.op == "new" or p.op == "free" then
+    local name, err
+    if p.op == "new" then
+      name, err = files.new_name(p.name, p.kind)
+    else
+      name, err = files.safe_name(p.name)
+    end
+    if not name then
+      bad(err or "no name")
+    end
+    out.name = files.free_name(name, taken)
+  elseif p.op == "marked" then
+    if type(p.name) ~= "string" then
+      bad("params.name is needed")
+    end
+    out.name = files.marked_name(p.name, taken)
+  elseif p.op == "trash" or p.op == "restore" then
+    local path = p.op == "trash" and files.trash_path(p.path) or files.restore_path(p.path)
+    if not path then
+      bad("no " .. p.op .. " path for " .. tostring(p.path))
+    end
+    out.path = path
+  elseif p.op == "json" then
+    out.problem = files.json_problem(type(p.text) == "string" and p.text or "") or vim.NIL
+  else
+    bad("unknown op " .. p.op)
+  end
+  out.trash = files.TRASH
+  return out
+end
+
+--- The whiteboard (`casedesk.web.ink`, tasks-desktop's `tasks-ink/1`): `op` is `open` (a board file as `blob`, or a
+--- new board), `path` (the outline of one `stroke`), `erase` (`strokes`, the eraser's `trail`, `radius`: the strokes
+--- kept), `save` (`doc`, `palette`, `title`: the board file and its SVG preview).
+---@param p table
+---@param blobs string[]
+---@return table
+local function ink_call(p, blobs)
+  if type(p) ~= "table" or type(p.op) ~= "string" then
+    bad("params.op is needed")
+  end
+  local ink = require("casedesk.web.ink")
+  local out = { kind = "casedesk-web.ink", schema = M.SCHEMA }
+  local function paths(doc)
+    local pages = {}
+    for i, page in ipairs(doc.pages) do
+      local list = {}
+      for k, s in ipairs(page.strokes) do
+        list[k] = ink.stroke_path(s)
+      end
+      pages[i] = list
+    end
+    return pages
+  end
+  if p.op == "open" then
+    local doc
+    if p.blob ~= nil and p.blob ~= vim.NIL then
+      doc = ink.parse(blob(blobs, p.blob, "board"))
+      if not doc then
+        error({ code = "unreadable", message = "no board of tasks-ink/1" })
+      end
+    else
+      doc = ink.empty()
+    end
+    out.doc, out.paths = doc, paths(doc)
+  elseif p.op == "path" then
+    local doc = ink.from_data({ schema = ink.SCHEMA, pages = { { strokes = { p.stroke } } } })
+    local s = doc and doc.pages[1].strokes[1]
+    if not s then
+      bad("no stroke of tasks-ink/1")
+    end
+    out.d = ink.stroke_path(s)
+  elseif p.op == "erase" then
+    local doc = ink.from_data({ schema = ink.SCHEMA, pages = { { strokes = p.strokes } } })
+    if not doc or #doc.pages[1].strokes ~= #(type(p.strokes) == "table" and p.strokes or {}) then
+      bad("strokes that are not all of tasks-ink/1")
+    end
+    out.kept = ink.erase(
+      doc.pages[1].strokes,
+      type(p.trail) == "table" and p.trail or {},
+      tonumber(p.radius) or 10
+    )
+  elseif p.op == "save" then
+    local doc = ink.from_data(p.doc)
+    if not doc then
+      bad("no board of tasks-ink/1")
+    end
+    out.json = ink.serialize(doc)
+    out.svg =
+      ink.preview_svg(doc, type(p.palette) == "table" and p.palette or {}, tostring(p.title or ""))
+  else
+    bad("unknown op " .. p.op)
+  end
+  return out
+end
+
 --- The methods of the door. `params` is the decoded `params` of the request, `blobs` the texts handed in beside it.
 local METHODS = {
   hello = function()
@@ -866,6 +973,8 @@ local METHODS = {
   stream_files = stream_files,
   stream_view = stream_view,
   doc_view = doc_view,
+  file_rule = file_rule,
+  ink = ink_call,
   open = open,
   view = view,
   children = children,

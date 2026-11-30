@@ -3,7 +3,7 @@
 
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
-import { columnName, fileKind, fileTimes, findCaseFolders, formatNumber, formatSize, formatWhen, inPool, relativePath, isLogFile, listTree, pageLocale, KeyReader, keyName, knownRefs, linkKind, listLogs, pieces } from '../src/app/util.js';
+import { baseOf, columnName, fileKind, fitScale, joinPath, parentOf, zoomStep, fileTimes, findCaseFolders, formatNumber, formatSize, formatWhen, inPool, relativePath, isLogFile, listTree, pageLocale, KeyReader, keyName, knownRefs, linkKind, listLogs, pieces } from '../src/app/util.js';
 
 /** Extensions as the door's `logfiles` answers them (the list itself is the core's, checked in engine.test.mjs). */
 const EXT = ['csv', 'json', 'jsonl', 'log', 'ndjson', 'out', 'txt', 'xml'];
@@ -265,5 +265,24 @@ describe('documents in the preview', () => {
     for (const t of ['https://e.invalid/x.png', 'data:image/png;base64,AA', '//host/x.png', 'javascript:alert(1)', '', '../../x.png']) {
       assert.equal(relativePath('notes/a.md', t), null, t);
     }
+  });
+});
+
+describe('writing into the case and zoom', () => {
+  test('paths: parent, base, joined', () => {
+    assert.equal(parentOf('assets/sub/a.txt'), 'assets/sub');
+    assert.equal(parentOf('a.txt'), '');
+    assert.equal(baseOf('assets/sub/a.txt'), 'a.txt');
+    assert.equal(joinPath('assets', '', 'sub', 'a.txt'), 'assets/sub/a.txt');
+  });
+
+  test('zoom steps of a fifth between 5 % and 800 %; the fit never enlarges', () => {
+    assert.equal(zoomStep(1, 1), 1.25);
+    assert.equal(zoomStep(1, -1), 0.8);
+    assert.equal(zoomStep(8, 1), 8);
+    assert.equal(zoomStep(0.05, -1), 0.05);
+    assert.equal(fitScale(100, 50, 400, 400), 1);
+    assert.equal(fitScale(2000, 1000, 500, 500), 0.25);
+    assert.equal(fitScale(0, 0, 500, 500), 1);
   });
 });

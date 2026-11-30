@@ -2,7 +2,7 @@
 // Office writes them, deflated parts by zlib, CRCs 0 (the core's reader does not check them). Every name and text is
 // invented.
 
-import { deflateRawSync } from 'node:zlib';
+import { crc32, deflateRawSync, deflateSync } from 'node:zlib';
 
 /** A ZIP of `[name, content, deflate?]`. */
 export function zipOf(files) {
@@ -130,6 +130,31 @@ export function pptx() {
       true,
     ],
   ]);
+}
+
+/** A PNG of `w` x `h` pixels of one colour (`[r, g, b]`), so that a browser draws and reads it back. */
+export function pngOf(w, h, [r, g, b] = [255, 255, 255]) {
+  const chunk = (type, data) => {
+    const len = Buffer.alloc(4);
+    len.writeUInt32BE(data.length);
+    const td = Buffer.concat([Buffer.from(type), data]);
+    const crc = Buffer.alloc(4);
+    crc.writeUInt32BE(crc32(td) >>> 0);
+    return Buffer.concat([len, td, crc]);
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(w, 0);
+  ihdr.writeUInt32BE(h, 4);
+  ihdr[8] = 8; // bit depth
+  ihdr[9] = 2; // RGB
+  const raw = Buffer.alloc(h * (1 + w * 3));
+  for (let y = 0; y < h; y++) {
+    const row = y * (1 + w * 3);
+    for (let x = 0; x < w; x++) raw.set([r, g, b], row + 1 + x * 3);
+  }
+  return new Uint8Array(
+    Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', ihdr), chunk('IDAT', deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]),
+  );
 }
 
 /** Bytes as `fakeCase` takes a binary file. */

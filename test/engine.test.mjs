@@ -287,6 +287,41 @@ describe('the door in wasmoon', () => {
     console.log(`  large sheet (${big.length} B packed): ${Math.round(ms)} ms in wasmoon`);
   });
 
+  test('file_rule: safe and free names, the marked copy, the trash and back, JSON checked', () => {
+    assert.equal(ok('file_rule', { op: 'new', name: 'Notiz', kind: 'markdown', taken: ['notiz.md'] }).name, 'Notiz-2.md');
+    assert.equal(ok('file_rule', { op: 'free', name: 'a<b>.txt', taken: [] }).name, 'a_b_.txt');
+    assert.equal(ok('file_rule', { op: 'marked', name: 'shot.jpg', taken: ['shot.markiert.png'] }).name, 'shot.markiert-2.png');
+    const t = ok('file_rule', { op: 'trash', path: 'assets/x/a.docx' });
+    assert.equal(t.path, '_Papierkorb/assets/x/a.docx');
+    assert.equal(t.trash, '_Papierkorb');
+    assert.equal(ok('file_rule', { op: 'restore', path: t.path }).path, 'assets/x/a.docx');
+    assert.equal(ok('file_rule', { op: 'json', text: '{"a":1}' }).problem, null);
+    assert.equal(typeof ok('file_rule', { op: 'json', text: '{"a":' }).problem, 'string');
+    assert.equal(call('file_rule', { op: 'trash', path: '../x' }).code, 'bad_request');
+    assert.equal(call('file_rule', { op: 'new', name: '', kind: 'text' }).code, 'bad_request');
+    assert.equal(call('file_rule', { op: 'nope' }).code, 'bad_request');
+  });
+
+  test('ink: a new board, the outline of a stroke as tasks-desktop draws it, the eraser, the saved file and preview', () => {
+    const fresh = ok('ink', { op: 'open' });
+    assert.equal(fresh.doc.schema, 'tasks-ink/1');
+    assert.equal(fresh.doc.pages.length, 1);
+    const dot = { tool: 'pen', color: 'bad', width: 3, points: [500, 500, 0.5] };
+    assert.equal(ok('ink', { op: 'path', stroke: dot }).d, 'M499 500A1 1 0 1 0 501 500A1 1 0 1 0 499 500Z');
+    assert.equal(call('ink', { op: 'path', stroke: { tool: 'brush', color: 'bad', width: 3, points: [1, 2, 0.5] } }).code, 'bad_request');
+    const far = { tool: 'pen', color: 'text', width: 3, points: [900, 900, 0.5, 950, 950, 0.5] };
+    assert.deepEqual(ok('ink', { op: 'erase', strokes: [dot, far], trail: [499, 501], radius: 4 }).kept, [2]);
+    const doc = { schema: 'tasks-ink/1', pages: [{ background: 'grid', strokes: [dot] }] };
+    const saved = ok('ink', { op: 'save', doc, palette: { colors: { bad: 'rgb(200, 0, 0)' }, paper: '#fff', rule: '#ddd' }, title: 'Invented' });
+    const back = ok('ink', { op: 'open', blob: 1 }, [saved.json]);
+    assert.deepEqual(back.doc.pages[0].strokes[0].points, [500, 500, 0.5]);
+    assert.equal(back.paths[0][0], 'M499 500A1 1 0 1 0 501 500A1 1 0 1 0 499 500Z');
+    assert.match(saved.svg, /^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg"[^>]*><title>Invented<\/title>/);
+    assert.match(saved.svg, /fill="rgb\(200, 0, 0\)"/);
+    assert.equal(call('ink', { op: 'open', blob: 1 }, ['{"schema":"other"}']).code, 'unreadable');
+    assert.equal(call('ink', { op: 'save', doc: { schema: 'x' } }).code, 'bad_request');
+  });
+
   test('files of a call leave nothing behind: the Lua stack and the staging table stay empty', () => {
     const top = engine.lua.global.lua.lua_gettop(engine.lua.global.address);
     for (let i = 0; i < 100; i++) ok('reading_copy', { name: 'x.log', blob: 1 }, [new Uint8Array([0x61 + (i % 26)])]);
@@ -440,6 +475,11 @@ function scenario() {
   calls.push({ method: 'cases', params: { found: FOUND }, blobs: FOUND_BLOBS });
   calls.push({ method: 'stream_files', params: { names: ['01_ActivityStream.md', '01_ActivityStream.mapping.md'] } });
   calls.push({ method: 'stream_view', params: { stream: 1, mapping: 2 }, blobs: [STREAM, MAPPING] });
+  calls.push({ method: 'file_rule', params: { op: 'new', name: 'Notiz', kind: 'markdown', taken: ['Notiz.md', 'notiz-2.md'] } });
+  calls.push({ method: 'file_rule', params: { op: 'trash', path: 'assets/a b/c.txt' } });
+  const stroke = { tool: 'pen', color: 'text', width: 6, points: [10, 10, 0.2, 40, 25, 0.6, 80, 30, 0.9, 120, 80, 0.4, 200, 150, 1] };
+  calls.push({ method: 'ink', params: { op: 'path', stroke } });
+  calls.push({ method: 'ink', params: { op: 'save', doc: { schema: 'tasks-ink/1', pages: [{ background: 'lines', strokes: [stroke] }] }, palette: { colors: { text: '#111' } }, title: 't' } });
   return calls;
 }
 
