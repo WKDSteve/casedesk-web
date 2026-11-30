@@ -26,6 +26,41 @@ const FOUND = [
   { area: 'SAP', state: 'Open', name: '_archive', files: [['x.md', 1765000000000]] },
   { area: 'SAP', state: 'Gone', name: '1', files: [] },
 ];
+/** An invented Activity Stream as `:Case anonymize` files it, and its mapping (both invented). */
+const DIV = '-'.repeat(40);
+const STREAM = [
+  '# 100001 - `An invented problem` - 01_ActivityStream',
+  '',
+  DIV,
+  '',
+  '[Person 1]',
+  'Comment',
+  '2026-11-25 09:15:00',
+  '',
+  'Hello [Person 2], the host [Host] answers.',
+  '',
+  DIV,
+  '',
+  'Customer added a memo',
+  'at: 2026-11-24 21:27:42 GMT',
+  'from: [Person 2]',
+  '',
+  'Mail to [E-Mail], Grüße',
+].join('\r\n');
+const MAPPING = [
+  'Zuordnung der Platzhalter · Klartext: nie kopieren, senden oder weitergeben',
+  'Personen (2)',
+  '  [Person 1]  Erika Musterfrau · Erika',
+  '  [Person 2]  Max Beispiel',
+  'Firmen (0)',
+  '  (keine)',
+  'E-Mail-Adressen (2)',
+  '  erika@beispiel.example',
+  '  max@beispiel.example',
+  'Ersetzte Werte (1)',
+  '  [Host]  srv01.beispiel.example  (×2)',
+].join('\n');
+
 const FOUND_BLOBS = [
   JSON.stringify({ case: '1268054', title: 'Anmeldung schlägt fehl', company: 'ACME' }),
   '{ broken',
@@ -140,6 +175,48 @@ describe('the door in wasmoon', () => {
     assert.equal(call('cases', { found: [], n: -1 }).code, 'bad_request');
     assert.equal(call('cases', { found: ['x'] }).code, 'bad_request');
     assert.equal(call('cases', { found: [{ area: 'CS', state: 'Open', name: '7', meta: 9 }] }).code, 'bad_request');
+  });
+
+  test('stream_files: the streams of Research/, each with its mapping when it is there', () => {
+    const doc = ok('stream_files', {
+      names: ['02_ActivityStream.md', '01_ActivityStream.mapping.md', '00_Research.md', '01_ActivityStream.md', '01_ActivityStream.anonymized.md'],
+    });
+    assert.deepEqual(doc.streams, [
+      { name: '01_ActivityStream.md', mapping: '01_ActivityStream.mapping.md' },
+      { name: '02_ActivityStream.md', mapping: null },
+    ]);
+    assert.equal(call('stream_files', {}).code, 'bad_request');
+  });
+
+  test('stream_view: tiles with actor, kind, time; the text cut at the placeholders of the mapping', () => {
+    const doc = ok('stream_view', { stream: 1, mapping: 2 }, [STREAM, MAPPING]);
+    assert.equal(doc.kind, 'casedesk-web.stream_view');
+    assert.equal(doc.title, '100001 - `An invented problem` - 01_ActivityStream');
+    assert.equal(doc.format, 'entries');
+    assert.equal(doc.mapped, true);
+    assert.equal(doc.tiles.length, 2);
+    const [first, memo] = doc.tiles;
+    assert.deepEqual([first.kind, first.time], ['Comment', '2026-11-25 09:15:00']);
+    assert.deepEqual(first.actor, [{ placeholder: '[Person 1]', values: ['Erika Musterfrau'] }]);
+    assert.deepEqual(first.body, [
+      { text: 'Hello ' },
+      { placeholder: '[Person 2]', values: ['Max Beispiel'] },
+      { text: ', the host ' },
+      { placeholder: '[Host]', values: ['srv01.beispiel.example'] },
+      { text: ' answers.' },
+    ]);
+    assert.deepEqual([memo.kind, memo.time], ['Customer added a memo', '2026-11-24 21:27:42 GMT']);
+    // every address stands behind [E-Mail]: all of them, nothing guessed
+    assert.deepEqual(memo.body[1], { placeholder: '[E-Mail]', values: ['erika@beispiel.example', 'max@beispiel.example'] });
+    assert.equal(memo.body[2].text, ', Grüße');
+    // without a mapping: text only, no switch
+    const bare = ok('stream_view', { stream: 1 }, [STREAM]);
+    assert.equal(bare.mapped, false);
+    assert.deepEqual(bare.tiles[0].actor, [{ text: '[Person 1]' }]);
+    // a stream in UTF-16 is read as a log is
+    const utf16 = new Uint8Array([0xff, 0xfe, ...Buffer.from(STREAM, 'utf16le')]);
+    assert.equal(ok('stream_view', { stream: 1 }, [utf16]).tiles.length, 2);
+    assert.equal(call('stream_view', {}).code, 'bad_request');
   });
 
   test('files of a call leave nothing behind: the Lua stack and the staging table stay empty', () => {
@@ -293,6 +370,8 @@ function scenario() {
   calls.push({ method: 'original', params: { from: 1, to: 3, file: 2 } });
   calls.push({ method: 'case_layout', params: {} });
   calls.push({ method: 'cases', params: { found: FOUND }, blobs: FOUND_BLOBS });
+  calls.push({ method: 'stream_files', params: { names: ['01_ActivityStream.md', '01_ActivityStream.mapping.md'] } });
+  calls.push({ method: 'stream_view', params: { stream: 1, mapping: 2 }, blobs: [STREAM, MAPPING] });
   return calls;
 }
 

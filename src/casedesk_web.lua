@@ -703,6 +703,83 @@ local function cases_of(p, blobs)
   }
 end
 
+--- Which files of a case's `Research/` are Activity Streams, each with the name of its mapping when
+--- that is among the names too (`casedesk.web.stream`).
+---@param p table  `{ names = { ... } }`
+---@return table
+local function stream_files(p)
+  if type(p) ~= "table" or type(p.names) ~= "table" then
+    bad("params.names (a list) is needed")
+  end
+  local stream = require("casedesk.web.stream")
+  local present = {}
+  for _, n in ipairs(p.names) do
+    if type(n) == "string" then
+      present[n] = true
+    end
+  end
+  local out = {}
+  for _, n in ipairs(p.names) do
+    if stream.is_stream(n) then
+      local m = stream.mapping_name(n)
+      out[#out + 1] = { name = n, mapping = present[m] and m or vim.NIL }
+    end
+  end
+  table.sort(out, function(a, b)
+    return a.name < b.name
+  end)
+  return { kind = "casedesk-web.stream_files", schema = M.SCHEMA, streams = out }
+end
+
+--- A list of segments as the page gets them.
+---@param segs table[]|nil
+---@return table
+local function segments_out(segs)
+  if not segs then
+    return vim.NIL
+  end
+  local out = {}
+  for i, s in ipairs(segs) do
+    out[i] = s.placeholder and { placeholder = s.placeholder, values = s.values }
+      or { text = s.text }
+  end
+  return out
+end
+
+--- A stream as tiles, cut at the placeholders of its mapping when one is handed in. Both files come
+--- as blobs, read as a log is read.
+---@param p table  `{ stream = blob, mapping? = blob }`
+---@param blobs string[]
+---@return table
+local function stream_view(p, blobs)
+  if type(p) ~= "table" then
+    bad("params.stream (a blob) is needed")
+  end
+  local text = blob(blobs, p.stream, "stream")
+  local mapping
+  if p.mapping ~= nil and p.mapping ~= vim.NIL then
+    mapping = blob(blobs, p.mapping, "mapping", true)
+  end
+  local v = require("casedesk.web.stream").view(text, mapping)
+  local tiles = {}
+  for i, t in ipairs(v.tiles) do
+    tiles[i] = {
+      actor = segments_out(t.actor),
+      kind = t.kind or vim.NIL,
+      time = t.time or vim.NIL,
+      body = segments_out(t.body),
+    }
+  end
+  return {
+    kind = "casedesk-web.stream_view",
+    schema = M.SCHEMA,
+    title = v.title or vim.NIL,
+    format = v.format,
+    mapped = v.mapped,
+    tiles = tiles,
+  }
+end
+
 --- The methods of the door. `params` is the decoded `params` of the request, `blobs` the texts handed in beside it.
 local METHODS = {
   hello = function()
@@ -733,6 +810,8 @@ local METHODS = {
   end,
   case_layout = case_layout,
   cases = cases_of,
+  stream_files = stream_files,
+  stream_view = stream_view,
   open = open,
   view = view,
   children = children,

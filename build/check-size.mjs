@@ -14,10 +14,12 @@ import { root } from './bundle.mjs';
 /**
  * Measured 2026-11-24: casedesk.html 400,678 B, engine-check.html 321,165 B, probe.html 544,031 B (it carries a filler
  * the size of the Lua VM on purpose). Plus 10 %, rounded up to the next thousand.
+ * casedesk.html measured again 2026-11-30 at 448,935 B, after the cases of the work repo on the start page and the
+ * Activity Stream as tiles (its core module and view), plus 10 %.
  * @type {Record<string, number>}
  */
 export const BUDGET = {
-  'casedesk.html': 441_000,
+  'casedesk.html': 494_000,
   'engine-check.html': 354_000,
   'probe.html': 599_000,
 };

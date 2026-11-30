@@ -95,7 +95,8 @@ export async function fakePicker(page: Page, name = 'empty-test-folder'): Promis
 /**
  * A case folder in memory, handed out by `showDirectoryPicker`, read only: `tree` maps `/`-separated paths to texts,
  * `times` (when given) a path to the time its file was last changed (ms; else the time it is read), `delayMs` how long
- * reading a file takes (a slow disk). `showOpenFilePicker` hands out the file `catalog` (name and text), when given.
+ * reading a file takes (a slow disk), `unreadable` the names of files and folders whose reading fails (a lock, a
+ * permission taken away). `showOpenFilePicker` hands out the file `catalog` (name and text), when given.
  *
  * IndexedDB keeps a handle as a structured clone, which drops the methods of these fakes (Chrome keeps a real handle
  * whole). So that the folders used before and the catalog survive a reload as with real handles, a value read back from
@@ -108,6 +109,7 @@ export type FakeCaseOpts = {
   catalog?: { name: string; text: string };
   times?: Record<string, number>;
   delayMs?: number;
+  unreadable?: string[];
 };
 
 export async function fakeCase(page: Page, opts: FakeCaseOpts): Promise<void> {
@@ -142,6 +144,7 @@ export async function fakeCase(page: Page, opts: FakeCaseOpts): Promise<void> {
       async getFile() {
         const n = of.get(this) as Extract<Node, { kind: 'file' }>;
         if (o.delayMs) await new Promise((r) => setTimeout(r, o.delayMs));
+        if (o.unreadable?.includes(n.name)) throw Object.assign(new Error(`${n.name} cannot be read`), { name: 'NotReadableError' });
         return new File([n.text], n.name, n.time === undefined ? undefined : { lastModified: n.time });
       }
     }
@@ -159,6 +162,7 @@ export async function fakeCase(page: Page, opts: FakeCaseOpts): Promise<void> {
       }
       async *values() {
         const n = of.get(this) as Extract<Node, { kind: 'directory' }>;
+        if (o.unreadable?.includes(n.name)) throw Object.assign(new Error(`${n.name} cannot be read`), { name: 'NotReadableError' });
         for (const c of n.children.values()) yield c.kind === 'directory' ? dirHandle(c) : fileHandle(c);
       }
     }

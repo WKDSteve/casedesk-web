@@ -487,3 +487,148 @@ test('the work repo forgotten while its cases are read: no list of them turns up
   await expect(page.getByRole('menuitem', { name: 'SAP Cases …' })).toHaveCount(0);
   await clean(page, watch);
 });
+
+const DIVIDER = '-'.repeat(40);
+/** An invented case with a stream filed anonymized and its mapping. */
+const STREAM_CASE = {
+  '.case.json': JSON.stringify({ case: '100001' }),
+  'assets/browserstack-device.log': fx['browserstack-device.log'],
+  'Research/01_ActivityStream.md': [
+    '# 100001 - `An invented problem` - 01_ActivityStream',
+    '',
+    DIVIDER,
+    '',
+    '[Person 1]',
+    'Comment',
+    '2026-11-25 09:15:00',
+    '',
+    'Hello [Person 2],',
+    'the host [Host] answers again.',
+    '',
+    DIVIDER,
+    '',
+    'Customer added a memo',
+    'at: 2026-11-24 21:27:42 GMT',
+    'from: [Person 2]',
+    '',
+    'First message of the invented customer.',
+  ].join('\n'),
+  'Research/01_ActivityStream.mapping.md': [
+    'Zuordnung der Platzhalter · Klartext: nie kopieren, senden oder weitergeben',
+    'Personen (2)',
+    '  [Person 1]  Erika Musterfrau · Erika',
+    '  [Person 2]  Max Beispiel',
+    'Ersetzte Werte (1)',
+    '  [Host]  srv01.beispiel.example',
+  ].join('\n'),
+};
+
+async function openStream(page: Page) {
+  await page.locator('#menubutton-case').click();
+  await page.getByRole('menuitem', { name: 'Activity Stream …' }).click();
+  await expect(page.locator('#tiles')).toBeVisible();
+}
+
+test('the Activity Stream as tiles; the switch puts the plain text of the mapping in and takes it out again', async ({ page }) => {
+  await spyOnIndexedDb(page);
+  await fakeCase(page, { name: '100001-folder', tree: STREAM_CASE });
+  const watch = await watchPage(page, 'casedesk.html');
+  await page.goto(pageUrl('casedesk.html'));
+  await expect(page.locator('body')).toHaveAttribute('data-state', 'ready', { timeout: 30_000 });
+  await page.locator('#pick').click();
+  await openStream(page);
+
+  const tiles = page.locator('#tiles .tile');
+  await expect(tiles).toHaveCount(2);
+  // the newest first, as the ticket lists them
+  await expect(tiles.nth(0).locator('header')).toContainText('[Person 1]');
+  await expect(tiles.nth(0).locator('header')).toContainText('Comment');
+  await expect(tiles.nth(0).locator('header')).toContainText('2026-11-25 09:15:00');
+  await expect(tiles.nth(1).locator('header')).toContainText('Customer added a memo');
+  await expect(tiles.nth(0)).toContainText('Hello [Person 2],');
+  await expect(tiles.nth(0)).not.toContainText('Max Beispiel');
+
+  // the switch starts off; on: the plain text, marked, the placeholder in the tooltip
+  const plain = page.locator('#stream-plain');
+  await expect(plain).not.toBeChecked();
+  await plain.check();
+  await expect(plain).toBeFocused();
+  await expect(tiles.nth(0)).toContainText('Hello Max Beispiel,');
+  await expect(tiles.nth(0).locator('header')).toContainText('Erika Musterfrau');
+  await expect(tiles.nth(0).locator('mark.plain', { hasText: 'srv01.beispiel.example' })).toHaveAttribute('title', '[Host]');
+  await expect(page.locator('.plain-warning')).toContainText('nicht kopieren');
+  // off again: anonymous
+  await plain.uncheck();
+  await expect(tiles.nth(0)).toContainText('Hello [Person 2],');
+  await expect(page.locator('.plain-warning')).toHaveCount(0);
+
+  // the oldest first
+  await page.locator('#stream-oldest').check();
+  await expect(tiles.nth(0).locator('header')).toContainText('Customer added a memo');
+
+  // opened again: the switch is off again
+  await plain.check();
+  await openStream(page);
+  await expect(page.locator('#stream-plain')).not.toBeChecked();
+  await expect(tiles.nth(0)).toContainText('[Person 2]');
+
+  // nothing of the stream or the mapping in the browser's storage
+  const writes = await clean(page, watch);
+  for (const w of writes) for (const s of ['Max Beispiel', 'Erika', 'srv01', 'invented customer', 'Hello']) expect(w.json).not.toContain(s);
+});
+
+test('a stream without a mapping (an older case) shows its tiles and no switch; a case without a stream has the menu item off', async ({ page }) => {
+  await spyOnIndexedDb(page);
+  const tree: Record<string, string> = { ...STREAM_CASE };
+  delete tree['Research/01_ActivityStream.mapping.md'];
+  await fakeCase(page, { name: '100001-folder', tree });
+  const watch = await watchPage(page, 'casedesk.html');
+  await page.goto(pageUrl('casedesk.html'));
+  await expect(page.locator('body')).toHaveAttribute('data-state', 'ready', { timeout: 30_000 });
+  await page.locator('#pick').click();
+  // the case's overview links to the stream as it does to the assets
+  await page.locator('#to-stream').click();
+  await expect(page.locator('#tiles .tile')).toHaveCount(2);
+  await expect(page.locator('#stream-plain')).toHaveCount(0);
+  await clean(page, watch);
+});
+
+test('a case folder without Research/ has the Activity Stream item switched off', async ({ page }) => {
+  await spyOnIndexedDb(page);
+  await fakeCase(page, { name: '4711-folder', tree: { 'assets/a.log': 'one line' } });
+  const watch = await watchPage(page, 'casedesk.html');
+  await page.goto(pageUrl('casedesk.html'));
+  await expect(page.locator('body')).toHaveAttribute('data-state', 'ready', { timeout: 30_000 });
+  await page.locator('#pick').click();
+  await expect(page.locator('#to-stream')).toHaveCount(0);
+  await page.locator('#menubutton-case').click();
+  await expect(page.getByRole('menuitem', { name: 'Activity Stream …' })).toBeDisabled();
+  await clean(page, watch);
+});
+
+test('a mapping that cannot be read leaves the stream readable, without the switch', async ({ page }) => {
+  await spyOnIndexedDb(page);
+  await fakeCase(page, { name: '100001-folder', tree: STREAM_CASE, unreadable: ['01_ActivityStream.mapping.md'] });
+  const watch = await watchPage(page, 'casedesk.html');
+  await page.goto(pageUrl('casedesk.html'));
+  await expect(page.locator('body')).toHaveAttribute('data-state', 'ready', { timeout: 30_000 });
+  await page.locator('#pick').click();
+  await openStream(page);
+  await expect(page.locator('#tiles .tile')).toHaveCount(2);
+  await expect(page.locator('#stream-plain')).toHaveCount(0);
+  await expect(page.locator('#message')).toContainText('ist nicht lesbar');
+  await clean(page, watch);
+});
+
+test('a case whose Research/ cannot be read still opens, with its logs', async ({ page }) => {
+  await spyOnIndexedDb(page);
+  await fakeCase(page, { name: '100001-folder', tree: STREAM_CASE, unreadable: ['Research'] });
+  const watch = await watchPage(page, 'casedesk.html');
+  await page.goto(pageUrl('casedesk.html'));
+  await expect(page.locator('body')).toHaveAttribute('data-state', 'ready', { timeout: 30_000 });
+  await page.locator('#pick').click();
+  await expect(page.locator('#logs')).toContainText('browserstack-device.log');
+  await expect(page.locator('#to-stream')).toHaveCount(0);
+  const writes = await clean(page, watch);
+  expect(writes.length).toBeGreaterThan(0);
+});

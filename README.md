@@ -54,7 +54,7 @@ shown. *Einstellungen → Arbeits-Repo vergessen* drops the handle.
 | Menu | What |
 | --- | --- |
 | Datei | pick a case folder, the start page, the SAP and CS cases, the folders used before, pick a log, reload, close |
-| Fall | *Assets …* (every folder and file under `assets/`), *Diagramme …* (the drawings of `Research/Diagrams/`), *Logs …* |
+| Fall | *Assets …* (every folder and file under `assets/`), *Diagramme …* (the drawings of `Research/Diagrams/`), *Activity Stream …* (one tile per entry, the plain text of the mapping on a switch), *Logs …* |
 | Ansicht | time as written / UTC / relative to the first entry; repeats folded; page source labelled / all / clickable; unfold or fold all; side bar; the original lines of a row; the keys |
 | Filter | add a filter (text, level, source, correlation id, direction: a substring, `/…/` a Lua pattern, `!` in front excludes), *only errors*, *errors and warnings*, drop the last, drop all |
 | Katalog | pick the catalog of known messages (`WKDBook-Tricentis/Workflow/log-patterns.conf`, format: casedesk.nvim `docs/log-patterns.md`), stop using it, next/previous known message, its problems |
@@ -69,6 +69,20 @@ the reading copy. A PDF opens in a new tab (Chrome's viewer; the page's policy m
 PowerPoint, mails and archives are not shown: *Kopie speichern* hands a copy to the browser's download folder, from where the
 system app opens it (a page from `file://` cannot start a program, and it writes nothing into the case folder). A file is read
 only when it is clicked; nothing of it goes into the browser's storage.
+
+### The Activity Stream
+
+*Fall → Activity Stream …* (or *Activity Stream ansehen* on the case's page) shows `Research/NN_ActivityStream.md` as
+tiles, one per entry: actor, kind (`Comment`, `Work notes`, a memo) and time on top, the text below; the newest first
+as in the ticket, *Älteste zuerst* turns it round; a case with several streams has a choice. A stream without the
+dividing lines between its entries stands as one tile.
+
+A stream filed anonymized by `:Case anonymize` has its mapping next to it (`NN_ActivityStream.mapping.md`). Then a
+switch *Klartext (Mapping)* puts the plain text in for the placeholders (`[Person 1]` → the name, `[Host]` → the host,
+marked, the placeholder in the tooltip) and takes it out again. Where several values stand behind one placeholder (every
+address is `[E-Mail]`), all of them are shown. The switch is off each time the view opens; older cases have no mapping and
+show no switch. How a stream splits into entries and how the mapping is read come from casedesk.nvim's core
+(`casedesk.web.stream`). Both files are read when the view opens and stay in the page's memory only.
 
 The side bar on the right groups the rows of the view (after filters): **Fehler**, **Warnungen**, **Exceptions**,
 **Lücken**, **Wiederholungen** and, with a catalog, **Bekannt**, each known message with its explanation, its links
@@ -92,8 +106,8 @@ Keys as in Neovim (`g?` lists them):
 
 What is kept in the browser: in IndexedDB `casedesk-web` the handles of the folders used (with their names), of the
 work repo and of the catalog file; in `localStorage` the settings of the view (time mode, repeats, page source mode, distances, side bar).
-Never a log, a line of it, a case file, a case's title or company, or the catalog's text: the lists of cases live in
-the page's memory only. Exporting to `Research/` and writing catalog entries
+Never a log, a line of it, a case file, a case's title or company, a stream, its mapping or the catalog's text: the
+lists of cases and the stream live in the page's memory only. Exporting to `Research/` and writing catalog entries
 from the page come with a stage of their own.
 
 ## The probe
@@ -128,7 +142,9 @@ The Lua sources come from casedesk.nvim and lib.nvim at the commits of `engine.l
   `src/casedesk_web.lua`: `open` parses the logs (and the catalog), `view` gives the rows for the settings of the page
   and the groups of the side bar, `children` unfolds a row, `original` gives original lines, `logfiles` names the log
   extensions and the words of the levels, `case_layout` says where cases lie below the work repo and `cases` turns the
-  folders, sidecars and file times the page found into the lists of the start page (`casedesk.web.cases`). The files go to the VM as they are, byte for byte, beside the request (not
+  folders, sidecars and file times the page found into the lists of the start page (`casedesk.web.cases`),
+  `stream_files` names the Activity Streams of `Research/` and their mappings and `stream_view` gives a stream's tiles
+  cut at the placeholders of its mapping (`casedesk.web.stream`). The files go to the VM as they are, byte for byte, beside the request (not
   inside its JSON), and the core reads them as casedesk.nvim reads a log (`core.encoding.to_utf8`): UTF-8, UTF-16 (by
   BOM or zero bytes), else Windows-1252; a file of NUL bytes (UTF-32, binary) is refused.
 - The JavaScript (`src/app/`) only shows what the door answers: no parser, no decoding, no filter and no list of

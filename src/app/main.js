@@ -62,6 +62,7 @@ const st = {
   work: null, // the root of the work repo: { handle, name, permission }
   cases: null, // the door's `cases` answer, `handles` (case key -> folder handle) and `missing` (area folders not found)
   casesBusy: null, // { done, total } while the case folders are read
+  stream: null, // the Activity Stream shown: { index, view, plain, newestFirst }; memory only, gone with the case
   rows: [], // top-level nodes of the view
   flat: [], // visible nodes in order
   byId: new Map(),
@@ -360,6 +361,10 @@ function caseMenu() {
     note('Fall'),
     item('Assets …', () => showAssets('assets'), { disabled: !f, title: 'Alle Ordner und Dateien unter assets/ ansehen' }),
     item('Diagramme …', () => showAssets('diagrams'), { disabled: !f, title: 'Die Zeichnungen unter Research/Diagrams/' }),
+    item('Activity Stream …', () => showStream(), {
+      disabled: !list(f?.streams).length,
+      title: 'Research/NN_ActivityStream.md als Kacheln, eine je Nachricht',
+    }),
     sep(),
     item('Logs …', () => showLogPicker(), { disabled: !f }),
   ];
@@ -544,10 +549,18 @@ async function useFolder(handle) {
     const logs = await listLogs(dir, await logExtensions());
     // everything under assets/ and the drawings of Research/Diagrams/: handles only, nothing is read yet
     const tree = assets ? await listTree(assets) : [];
+    // Research/ is extra: a folder there that cannot be read leaves the case readable, without drawings or stream
     const research = await childFolder(handle, 'Research');
-    const drawings = research ? await childFolder(research, DIAGRAMS_DIR) : null;
-    const diagrams = drawings ? (await listTree(drawings)).filter((e) => e.kind === 'file') : [];
-    st.folder = { handle, name: displayName(handle.name), caseName: await caseName(handle), logs, assets: Boolean(assets), tree, diagrams };
+    let diagrams = [];
+    try {
+      const drawings = research ? await childFolder(research, DIAGRAMS_DIR) : null;
+      diagrams = drawings ? (await listTree(drawings)).filter((e) => e.kind === 'file') : [];
+    } catch (e) {
+      console.warn(e);
+    }
+    const streams = research ? await findStreams(research) : [];
+    st.stream = null;
+    st.folder = { handle, name: displayName(handle.name), caseName: await caseName(handle), logs, assets: Boolean(assets), tree, diagrams, streams };
     closeLog(true);
     renderWhere();
     showLogPicker();
@@ -613,6 +626,7 @@ function showLogPicker() {
         h('button', { type: 'button', class: 'link', id: 'to-assets', onclick: () => showAssets('assets') }, `Assets ansehen (${num(f.tree.filter((e) => e.kind === 'file').length)})`),
         ' · ',
         h('button', { type: 'button', class: 'link', id: 'to-diagrams', onclick: () => showAssets('diagrams') }, `Diagramme ansehen (${num(f.diagrams.length)})`),
+        list(f.streams).length ? [' · ', h('button', { type: 'button', class: 'link', id: 'to-stream', onclick: () => showStream() }, 'Activity Stream ansehen')] : null,
       ),
     ),
   );
@@ -1047,6 +1061,7 @@ function casesSection() {
 }
 
 function goStart() {
+  st.stream = null;
   closeLog(true);
   dropPreview();
   renderStart();
@@ -1069,6 +1084,140 @@ function showCaseList(name) {
       groups.flatMap((g) => [h('h2', {}, nt(g.state), ` (${num(list(g.cases).length)})`), h('ul', { class: 'case-list' }, list(g.cases).map((c) => caseItem(c)))]),
     ),
   );
+  renderSidebar();
+  renderStatus();
+}
+
+// ── the Activity Stream ──────────────────────────────────────────────────────────────────────────────────────────
+//
+// `Research/NN_ActivityStream.md` as tiles, one per entry. Which files are streams, the entries and -- for a stream
+// filed anonymized -- its mapping come from the core (door `stream_files`, `stream_view`); the switch *Klartext* only
+// picks which of the two the door already handed over is shown. Both files are read when the view opens and stay in
+// this page's memory only; the switch starts off every time.
+
+/**
+ * The streams of a case's `Research/` folder, each with the handle of its mapping when it has one. A folder that cannot
+ * be read has none: the case opens all the same.
+ */
+async function findStreams(research) {
+  try {
+    const files = new Map();
+    for await (const h of research.values()) if (h.kind === 'file') files.set(h.name, h);
+    if (!files.size) return [];
+    st.engine ??= await st.engineStart;
+    const r = await door('stream_files', { names: [...files.keys()] });
+    return list(r.streams).map((s) => ({ name: s.name, handle: files.get(s.name), mapping: s.mapping ? files.get(s.mapping) : null }));
+  } catch (e) {
+    console.warn(e);
+    return [];
+  }
+}
+
+const fileBytes = async (handle) => new Uint8Array(await (await handle.getFile()).arrayBuffer());
+
+async function showStream(index = 0) {
+  const f = st.folder;
+  const s = list(f?.streams)[index];
+  if (!s) return;
+  closeLog(true);
+  dropPreview();
+  await busy(async () => {
+    const blobs = [await fileBytes(s.handle)];
+    const params = { stream: 1 };
+    let unreadMapping = false;
+    if (s.mapping) {
+      // a mapping that cannot be read leaves the stream readable, without the switch
+      try {
+        blobs.push(await fileBytes(s.mapping));
+        params.mapping = 2;
+      } catch (e) {
+        console.warn(e);
+        unreadMapping = true;
+      }
+    }
+    const view = await door('stream_view', params, blobs);
+    st.stream = { index, view, plain: false, newestFirst: true };
+    renderStream();
+    if (unreadMapping) say(`${s.mapping.name} ist nicht lesbar: der Stream steht ohne Klartext-Schalter da.`);
+  });
+}
+
+/** Segments as nodes: a placeholder as it stands, or -- with the plain text on -- what it stands for, marked. */
+function segmentNodes(segs, plain) {
+  return list(segs).map((s) => {
+    if (typeof s.text === 'string') return s.text;
+    if (!plain) return h('span', { class: 'ph', translate: 'no' }, s.placeholder);
+    return h('mark', { class: 'plain', title: s.placeholder, translate: 'no' }, list(s.values).join(' / '));
+  });
+}
+
+function renderStream() {
+  const s = st.stream;
+  const f = st.folder;
+  if (!s || !f) return;
+  // a switch redraws the view: the focus goes back to the control that had it
+  const focused = document.activeElement?.id;
+  const v = s.view;
+  const stream = f.streams[s.index];
+  const tiles = list(v.tiles).map((t) =>
+    h(
+      'article',
+      { class: 'tile' },
+      t.actor || t.kind || t.time
+        ? h(
+            'header',
+            {},
+            t.actor ? h('strong', { class: 'actor' }, segmentNodes(t.actor, s.plain)) : null,
+            t.kind ? h('span', { class: 'dim' }, t.kind) : null,
+            t.time ? h('span', { class: 'dim', translate: 'no' }, t.time) : null,
+          )
+        : null,
+      h('div', { class: 'tile-body' }, segmentNodes(t.body, s.plain)),
+    ),
+  );
+  if (s.newestFirst === false) tiles.reverse();
+  const toggle = (label, id, checked, onchange) =>
+    // `switch` where the browser has it, a checkbox with role switch elsewhere (Chrome has none yet)
+    h('label', { class: 'switch' }, h('input', { type: 'checkbox', switch: true, role: 'switch', id, checked, onchange: (ev) => onchange(ev.target.checked) }), ' ', label);
+  const picker =
+    f.streams.length > 1
+      ? h(
+          'select',
+          { id: 'stream-pick', 'aria-label': 'Stream', onchange: (ev) => showStream(Number(ev.target.value)) },
+          f.streams.map((x, i) => h('option', { value: String(i), selected: i === s.index }, x.name)),
+        )
+      : null;
+  $('log').replaceChildren(
+    h(
+      'div',
+      { class: 'stream' },
+      h('h1', {}, 'Activity Stream ', nt(f.caseName)),
+      v.title ? h('p', { class: 'hint', translate: 'no' }, v.title) : null,
+      h(
+        'div',
+        { class: 'stream-bar' },
+        picker,
+        h('span', { class: 'dim', translate: 'no' }, stream.name),
+        h('span', { class: 'dim' }, `${num(list(v.tiles).length)} Einträge`),
+        // the ticket lists the newest entry first: that is the order of the file
+        toggle('Älteste zuerst', 'stream-oldest', !s.newestFirst, (on) => {
+          s.newestFirst = !on;
+          renderStream();
+        }),
+        v.mapped
+          ? toggle('Klartext (Mapping)', 'stream-plain', s.plain, (on) => {
+              s.plain = on;
+              renderStream();
+            })
+          : null,
+      ),
+      v.mapped && s.plain ? h('p', { class: 'plain-warning', role: 'status' }, 'Klartext aus ', nt(stream.mapping?.name ?? ''), ': nur hier ansehen, nicht kopieren oder weitergeben.') : null,
+      v.format === 'whole' ? h('p', { class: 'hint' }, 'Dieser Stream hat keine Trennlinien zwischen den Einträgen: er steht als Ganzes da.') : null,
+      tiles.length ? h('div', { class: 'tiles', id: 'tiles' }, tiles) : h('p', { class: 'hint' }, 'Der Stream ist leer.'),
+    ),
+  );
+  if (focused) $(focused)?.focus();
+  renderWhere();
   renderSidebar();
   renderStatus();
 }
