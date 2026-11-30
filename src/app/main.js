@@ -2978,7 +2978,8 @@ function onContextMenu(ev) {
     }
   };
   document.addEventListener('keydown', onEsc, true);
-  panel.addEventListener('click', () => close());
+  // capture: an item stops the click from bubbling (item()), and the menu must go before its dialog opens
+  panel.addEventListener('click', () => close(), true);
   // a click elsewhere closes it (closeMenus hides the panel; the wrapper goes with the next menu)
   setTimeout(() => document.addEventListener('click', close, { once: true }), 0);
   panel.querySelector('button:not([disabled])')?.focus();

@@ -180,5 +180,14 @@ test('without tasks-web the page says so and offers to open it; nothing is sent'
   await expect(d.locator('#tasks-url')).toHaveValue('../tasks-web/tasks.html');
   await d.locator('.close').click();
   await expect(d).not.toBeVisible();
+
+  // from the context menu: the menu is gone once an item is chosen, and Esc closes the dialog that opened
+  await page.locator('#tree li.file').first().click({ button: 'right' });
+  await page.locator('#context-menu').getByRole('menuitem', { name: 'Neue Task zu diesem Fall …' }).click();
+  await expect(d).toContainText('tasks-web ist nicht offen');
+  await expect(page.locator('#context-menu')).toHaveCount(0);
+  await expect(page.locator('.context-wrap')).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(d).not.toBeVisible();
   expect(watch.requests).toEqual([]);
 });
