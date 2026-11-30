@@ -302,6 +302,39 @@ describe('the door in wasmoon', () => {
     assert.equal(call('file_rule', { op: 'nope' }).code, 'bad_request');
   });
 
+  test('tasklink: the task :Case task new makes, the checks of its texts, the lines and requests for tasks-web', () => {
+    const enc = (s) => new TextEncoder().encode(s);
+    const c = { area: 'SAP', short: '1268054' };
+    const choices = ok('tasklink', { op: 'choices' }).choices;
+    assert.equal(choices.vault_areas.SAP, 'SAP-Support');
+    assert.ok(choices.kinds.some((k) => k.tag === 'antwort-senden'));
+    const sidecar = enc(JSON.stringify({ case: '1268054', title: 'Login fails', company: 'Müller Maschinenbau GmbH', name: 'Rick Roe', priority: 'P3' }));
+    const notes = enc('see TOSCA-12345');
+    const t = ok(
+      'tasklink',
+      { op: 'case_task', case: c, title: 'Antwort senden', kind: 'antwort-senden', wait: 'wartet-kunde', acceptance: 'Erika bestätigt', today: '2026-11-30', sidecar: 1, mapping: 2, notes: 3, files: ['Notes.md'] },
+      [sidecar, MAPPING, notes],
+    );
+    assert.equal(t.problem, null);
+    assert.equal(t.tag, 'sap-1268054');
+    assert.deepEqual(t.request.ops[0].fields, { kind: 'task', tags: ['sap-1268054', 'antwort-senden', 'wartet-kunde', 'p3'], actor: 'pair' });
+    assert.match(t.request.ops[0].body, /## Verweise\n\n- TOSCA-12345/);
+    assert.equal(t.remind, '+5d');
+    assert.ok(t.check.hits.includes('erika'), 'a name of the mapping is seen');
+    assert.equal(ok('tasklink', { op: 'case_task', case: c, title: 'login fails', today: '2026-11-30', sidecar: 1 }, [sidecar]).problem.includes('Titel des Falls'), true);
+    const line = ok('tasklink', { op: 'ref_line', case: c, path: 'SAP/Open/1268054/assets/00_a/log.txt' }).line;
+    assert.equal(line, 'Datei im Fall `sap-1268054`: `SAP/Open/1268054/assets/00_a/log.txt`');
+    assert.equal(ok('tasklink', { op: 'ref_line', case: c, path: '../x' }).line, null);
+    assert.deepEqual(ok('tasklink', { op: 'note', id: 'SAP-Support/x', line, etag: 'e1' }).request.ops[0], { op: 'append_note', id: 'SAP-Support/x', text: line, if_match: 'e1' });
+    const e = ok('tasklink', { op: 'entry', list: '_list-support', case: c, title: 'Log prüfen', text: '', ref: line });
+    assert.deepEqual(e.request.ops[0], { op: 'entry_add', list: '_list-support', title: 'Log prüfen', tags: ['sap-1268054'], body: `- ${line}\n` });
+    assert.equal(ok('tasklink', { op: 'entry_ref', id: '_list-support/e', body: `- ${line}\n`, line }).request, null);
+    const tasks = ok('tasklink', { op: 'case_tasks', case: c, tasks: [{ id: 'A/a', title: 'A', tags: ['sap-1268054'] }, { id: 'A/b', tags: ['sap-1'] }] }).tasks;
+    assert.deepEqual(tasks.map((x) => x.id), ['A/a']);
+    assert.equal(call('tasklink', { op: 'case_task', case: c, title: 'x' }).code, 'bad_request');
+    assert.equal(call('tasklink', { op: 'nope' }).code, 'bad_request');
+  });
+
   test('ink: a new board, the outline of a stroke as tasks-desktop draws it, the eraser, the saved file and preview', () => {
     const fresh = ok('ink', { op: 'open' });
     assert.equal(fresh.doc.schema, 'tasks-ink/1');

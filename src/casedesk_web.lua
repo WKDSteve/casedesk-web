@@ -940,6 +940,120 @@ local function ink_call(p, blobs)
   return out
 end
 
+--- A sidecar handed in as a blob, decoded (in memory only), or nil.
+---@param blobs string[]
+---@param n any
+---@return table|nil
+local function sidecar_of(blobs, n)
+  if n == nil or n == vim.NIL then
+    return nil
+  end
+  local ok, m = pcall(vim.json.decode, blob(blobs, n, "sidecar"))
+  return ok and type(m) == "table" and m or nil
+end
+
+--- The plain values of an Activity Stream's mapping (the names and hosts behind its placeholders), or nil.
+---@param blobs string[]
+---@param n any
+---@return string[]|nil
+local function mapping_values(blobs, n)
+  if n == nil or n == vim.NIL then
+    return nil
+  end
+  local out = {}
+  for _, e in ipairs(require("casedesk.web.stream").mapping(blob(blobs, n, "mapping", true))) do
+    for _, v in ipairs(e.values or {}) do
+      out[#out + 1] = v
+    end
+    for _, v in ipairs(e.forms or {}) do
+      out[#out + 1] = v
+    end
+  end
+  return out
+end
+
+---@param v any
+---@return string|nil
+local function opt(v)
+  return type(v) == "string" and v or nil
+end
+
+--- What the page hands to tasks-web, built by the core (`casedesk.web.tasklink`): `op` is `choices` (kinds, waits,
+--- vault areas), `case_task` (a follow-up task of the case and the checks of its texts), `ref_line` (the line naming
+--- a file of the case), `note` (that line in a task's notes), `entry` (a new checklist entry), `entry_ref` (that line
+--- in an entry's text) or `case_tasks` (the open tasks of the case among those tasks-web sent).
+---@param p table
+---@param blobs string[]
+---@return table
+local function tasklink_call(p, blobs)
+  if type(p) ~= "table" or type(p.op) ~= "string" then
+    bad("params.op is needed")
+  end
+  local link = require("casedesk.web.tasklink")
+  local function case_of()
+    local c = p.case
+    if type(c) ~= "table" or type(c.area) ~= "string" or type(c.short) ~= "string" then
+      bad("params.case { area, short } is needed")
+    end
+    return { area = c.area, short = c.short }
+  end
+  local out = { kind = "casedesk-web.tasklink", schema = M.SCHEMA }
+  if p.op == "choices" then
+    out.choices = link.choices()
+  elseif p.op == "case_task" then
+    local r = link.case_task({
+      case = case_of(),
+      sidecar = sidecar_of(blobs, p.sidecar),
+      title = opt(p.title) or "",
+      kind = opt(p.kind),
+      wait = opt(p.wait),
+      waiting_for = opt(p.waiting_for),
+      acceptance = opt(p.acceptance),
+      followup = opt(p.followup),
+      vault_area = opt(p.vault_area),
+      notes = p.notes ~= nil and p.notes ~= vim.NIL and blob(blobs, p.notes, "notes", true) or nil,
+      files = type(p.files) == "table" and p.files or nil,
+      extra = mapping_values(blobs, p.mapping),
+      today = opt(p.today) or bad("params.today is needed"),
+    })
+    out.tag, out.area, out.problem, out.check =
+      r.tag, r.area or vim.NIL, r.problem or vim.NIL, r.check
+    out.request = r.request or vim.NIL
+    out.remind = r.after_new and r.after_new.patch.remind or vim.NIL
+  elseif p.op == "ref_line" then
+    out.line = link.ref_line(case_of(), opt(p.path) or "") or vim.NIL
+  elseif p.op == "note" then
+    out.request = link.note_request(
+      opt(p.id) or bad("params.id"),
+      opt(p.line) or bad("params.line"),
+      opt(p.etag)
+    )
+  elseif p.op == "entry" then
+    local r = link.entry({
+      list = opt(p.list) or "",
+      case = case_of(),
+      title = opt(p.title) or "",
+      text = opt(p.text),
+      ref = opt(p.ref),
+      sidecar = sidecar_of(blobs, p.sidecar),
+      extra = mapping_values(blobs, p.mapping),
+    })
+    out.problem, out.check, out.request = r.problem or vim.NIL, r.check, r.request or vim.NIL
+  elseif p.op == "entry_ref" then
+    out.request = link.entry_ref_request(
+      opt(p.id) or bad("params.id"),
+      opt(p.body),
+      opt(p.line) or bad("params.line"),
+      opt(p.etag)
+    ) or vim.NIL
+  elseif p.op == "case_tasks" then
+    out.tasks = link.case_tasks(type(p.tasks) == "table" and p.tasks or {}, case_of())
+  else
+    bad("unknown op " .. p.op)
+  end
+  return out
+end
+
 --- The methods of the door. `params` is the decoded `params` of the request, `blobs` the texts handed in beside it.
 local METHODS = {
   hello = function()
@@ -975,6 +1089,7 @@ local METHODS = {
   doc_view = doc_view,
   file_rule = file_rule,
   ink = ink_call,
+  tasklink = tasklink_call,
   open = open,
   view = view,
   children = children,

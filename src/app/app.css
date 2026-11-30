@@ -1241,3 +1241,51 @@ kbd {
   margin-top: 6px;
   background: #fff;
 }
+
+/* the context menu of the case (section Tasks): a menu panel at the pointer */
+.context-wrap {
+  position: static;
+}
+
+.menu-panel.context-menu {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 20;
+}
+
+/* the forms of the tasks of a case: one field per row, the control as wide as the dialog */
+.task-form .field {
+  display: grid;
+  gap: 4px;
+  margin-block: 8px;
+}
+
+.task-form .field input,
+.task-form .field select,
+.task-form .field textarea {
+  width: 100%;
+  font-size: max(16px, 1em);
+  color: inherit;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 4px 6px;
+}
+
+.task-form .field .hint {
+  font-size: 0.9em;
+}
+
+.task-pick {
+  display: grid;
+  gap: 4px;
+  margin-block: 8px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+}
+
+.task-line {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

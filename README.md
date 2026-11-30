@@ -54,7 +54,7 @@ shown. *Einstellungen → Arbeits-Repo vergessen* drops the handle.
 | Menu | What |
 | --- | --- |
 | Datei | pick a case folder, the start page, the SAP and CS cases, the folders used before, pick a log, reload, close |
-| Fall | *Assets …* (every folder and file under `assets/`; Word, Excel, PowerPoint and Markdown shown in the page; add, create, mark and remove files), *Diagramme …* (the drawings of `Research/Diagrams/`), *Whiteboard …* (the boards of `Research/Whiteboard/`), *Activity Stream …* (one tile per entry, the plain text of the mapping on a switch), *Logs …* |
+| Fall | *Assets …* (every folder and file under `assets/`; Word, Excel, PowerPoint and Markdown shown in the page; add, create, mark and remove files), *Diagramme …* (the drawings of `Research/Diagrams/`), *Whiteboard …* (the boards of `Research/Whiteboard/`), *Activity Stream …* (one tile per entry, the plain text of the mapping on a switch), *Logs …*; *Tasks*: a new task of the case, a file named in a task, a checklist entry, the tasks of the case |
 | Ansicht | time as written / UTC / relative to the first entry; repeats folded; page source labelled / all / clickable; unfold or fold all; side bar; the original lines of a row; the keys |
 | Filter | add a filter (text, level, source, correlation id, direction: a substring, `/…/` a Lua pattern, `!` in front excludes), *only errors*, *errors and warnings*, drop the last, drop all |
 | Katalog | pick the catalog of known messages (`WKDBook-Tricentis/Workflow/log-patterns.conf`, format: casedesk.nvim `docs/log-patterns.md`), stop using it, next/previous known message, its problems |
@@ -117,6 +117,33 @@ markup of a document reaches the page, and a link is kept only when it goes to `
 of a document is plain text). A picture is cut out of the file where the core says it lies and unpacked by the browser.
 A password-protected file or one in the old binary format says so; *Kopie speichern* stays.
 
+### Tasks of the case
+
+A right click (or `Shift+F10`, the menu key) on the case, a file of the asset view or a tile of the Activity Stream opens
+a menu with the section *Tasks*; the menu *Fall* has the same section:
+
+- *Neue Task zu diesem Fall …*: the form of `:Case task new` (title, kind, who it waits on, acceptance, follow-up). The
+  task is the one casedesk.nvim makes: the case only as its tag (`sap-<nr>`), never its title, company or contact; the
+  case's own title is refused; references (`TOSCA-…`, KB, SAP notes) come from `Notes.md`, `Summary.md`, `State.md`;
+  waiting on the customer sets a reminder.
+- *Datei an eine Task hängen …*: a line naming the file (its path below the work repo, a reference, never a copy) goes
+  into the notes of an open task of the case.
+- *An Checkliste senden …*: a new entry of a checklist of tasks.nvim (title, text, the case's tag, the file named below
+  it), or the file named in an open entry.
+- *Tasks des Falls zeigen*: the open tasks with the case's tag, each a link into tasks-web.
+
+Before anything goes out, the text is checked against the case's sidecar (company, contact), the names of its stream's
+mapping and mail addresses; a hit is shown, and only a second click sends it all the same. A folder picked by hand names no
+area: the page asks once (SAP or CS).
+
+The page writes no task itself. It hands the request (`tasks-ops/1`, built by casedesk.nvim's core:
+`casedesk.task_rules`, `casedesk.web.tasklink`) to [tasks-web](https://github.com/WKDSteve/tasks-web) (`tasks.html`,
+also a page from disk) over a channel of the browser (`BroadcastChannel`, no network). tasks-web shows the change and
+writes it with its engine only after a yes there, into the vault it has open (for cases: `tricentis-vault`); reading the
+case's tasks asks there once too. Is tasks-web not open, the page opens it (`../tasks-web/tasks.html` beside this
+folder, or the path typed there, kept as a setting) and goes on once a vault is open in it. tasks-web takes these requests
+from its release with `ui/src/web/handoff.ts` on.
+
 ### The Activity Stream
 
 *Fall → Activity Stream …* (or *Activity Stream ansehen* on the case's page) shows `Research/NN_ActivityStream.md` as
@@ -152,7 +179,7 @@ Keys as in Neovim (`g?` lists them):
 | `gO` | the original lines of the row |
 
 What is kept in the browser: in IndexedDB `casedesk-web` the handles of the folders used (with their names), of the
-work repo and of the catalog file; in `localStorage` the settings of the view (time mode, repeats, page source mode, distances, side bar).
+work repo and of the catalog file; in `localStorage` the settings of the view (time mode, repeats, page source mode, distances, side bar) and the path of tasks-web.
 Never a log, a line of it, a case file, a case's title or company, a stream, its mapping or the catalog's text: the
 lists of cases and the stream live in the page's memory only. Exporting to `Research/` and writing catalog entries
 from the page come with a stage of their own.
@@ -194,7 +221,8 @@ The Lua sources come from casedesk.nvim and lib.nvim at the commits of `engine.l
   cut at the placeholders of its mapping (`casedesk.web.stream`), `doc_view` reads a Word, Excel, PowerPoint or Markdown
   file into the document model or tables (`casedesk.office`, `casedesk.markdown`), `file_rule` names what the page
   writes (a safe and free name, the marked copy, the path in the trash and back, a new file's name and its JSON check:
-  `casedesk.web.files`) and `ink` reads, draws, erases and writes a whiteboard (`casedesk.web.ink`). The files go to the VM as they are, byte for byte, beside the request (not
+  `casedesk.web.files`) and `ink` reads, draws, erases and writes a whiteboard (`casedesk.web.ink`), `tasklink` builds what goes to tasks-web
+  (a case task, the line naming a file, a checklist entry) and checks its texts (`casedesk.task_rules`, `casedesk.web.tasklink`). The files go to the VM as they are, byte for byte, beside the request (not
   inside its JSON), and the core reads them as casedesk.nvim reads a log (`core.encoding.to_utf8`): UTF-8, UTF-16 (by
   BOM or zero bytes), else Windows-1252; a file of NUL bytes (UTF-32, binary) is refused.
 - The JavaScript (`src/app/`) only shows what the door answers: no parser, no decoding, no filter and no list of
@@ -208,6 +236,8 @@ The Lua sources come from casedesk.nvim and lib.nvim at the commits of `engine.l
 - The only exception is the probe's own test of that policy: it asks for `https://example.invalid/` and shows that
   the browser refused it.
 - No page starts a program, installs anything or changes a setting of the machine. Nothing here is a script to run.
+- Tasks go to tasks-web over a channel of the browser, never over the network; tasks-web writes them only after a yes
+  there. The page itself writes nothing into a vault.
 - The reading copy writes into a case folder only on a click, only with the right Chrome asked for, and only new files:
   it never overwrites a file of the case (a board saves into its own file), and *Entfernen* moves to `_Papierkorb/`.
 - Every local HTML file in Chrome shares the origin `file://`, and with it the browser's storage: open no other local

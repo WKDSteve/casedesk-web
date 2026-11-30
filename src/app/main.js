@@ -194,6 +194,8 @@ function layout() {
   applySidebar();
   splitter();
   document.addEventListener('keydown', onKey);
+  // the section Tasks of the case: a right click, Shift+F10 and the menu key all come as `contextmenu`
+  document.addEventListener('contextmenu', onContextMenu);
   document.addEventListener('click', (ev) => {
     if (!ev.target.closest('.menu')) closeMenus();
   });
@@ -368,6 +370,8 @@ function caseMenu() {
     }),
     sep(),
     item('Logs …', () => showLogPicker(), { disabled: !f }),
+    sep(),
+    ...taskItems({ kind: 'case' }),
   ];
 }
 
@@ -573,10 +577,15 @@ async function scanCase(handle) {
   return { handle, name: displayName(handle.name), caseName: await caseName(handle), logs, assets: Boolean(assets), tree, diagrams, streams, boards, trash };
 }
 
-async function useFolder(handle) {
+/**
+ * Open a case folder. `ident` (from the start page) is the case's area, short number and path below the work repo; a
+ * folder picked by hand has none, and the tasks of the case ask for the area then.
+ */
+async function useFolder(handle, ident = null) {
   await busy(async () => {
     st.stream = null;
     st.folder = await scanCase(handle);
+    st.folder.case = ident;
     closeLog(true);
     renderWhere();
     showLogPicker();
@@ -702,7 +711,7 @@ function showAssets(section = 'assets') {
     const cell = h('span', { class: 'size' });
     const button = h('button', { type: 'button', class: 'link', translate: 'no', onclick: () => previewAsset(e, section, button) }, e.name);
     buttons.set(e, button);
-    list.append(h('li', { class: 'file', style, dataset: { path: e.path } }, button, cell));
+    list.append(h('li', { class: 'file', style, dataset: { path: e.path, section } }, button, cell));
     e.handle
       .getFile()
       .then((file) => {
@@ -1255,7 +1264,10 @@ async function loadCases() {
       const answer = await door('cases', { found: params }, blobs);
       // another work repo chosen (or this one forgotten) while these were read: their cases are not the ones wanted
       if (st.work !== w) return;
-      st.cases = { ...answer, missing, handles: new Map(todo.map((f) => [caseKey(f), f.handle])) };
+      // where each case lies below the work repo: the path a task names a file of the case by
+      const dirOf = new Map(list(layout.areas).map((a) => [a.name, list(a.dir)]));
+      const paths = new Map(todo.map((f) => [caseKey(f), [...(dirOf.get(f.area) ?? []), f.state, f.name].join('/')]));
+      st.cases = { ...answer, missing, handles: new Map(todo.map((f) => [caseKey(f), f.handle])), paths };
       const counts = list(answer.areas).map((a) => `${a.name} ${num(a.count)}`).join(', ');
       say(`Fälle gelesen: ${counts}${missing.length ? ` (nicht gefunden: ${missing.join(', ')})` : ''}`);
     },
@@ -1293,7 +1305,7 @@ async function openCase(c) {
     await st.recent.remember(handle, Date.now());
     await refreshRecent();
   });
-  await useFolder(handle);
+  await useFolder(handle, { area: c.area, short: c.short, repoPath: st.cases?.paths?.get(caseKey(c)) ?? null });
 }
 
 /** One case in a list: its number (opens it), title, company, and where wanted its state and when it was touched. */
@@ -1453,7 +1465,7 @@ function renderStream() {
   const tiles = list(v.tiles).map((t) =>
     h(
       'article',
-      { class: 'tile' },
+      { class: 'tile', tabindex: '0' },
       t.actor || t.kind || t.time
         ? h(
             'header',
@@ -1635,7 +1647,7 @@ async function casePath(e, section) {
 
 /** Read the case again and show `section`, with the file at the case path `select` previewed. */
 async function rescan(section, select) {
-  st.folder = await scanCase(st.folder.handle);
+  st.folder = { ...(await scanCase(st.folder.handle)), case: st.folder.case ?? null };
   showAssets(section);
   if (!select) return;
   const entries = section === 'diagrams' ? st.folder.diagrams : section === 'trash' ? st.folder.trash : st.folder.tree;
@@ -2433,12 +2445,538 @@ async function openBoard(entry) {
       // the case may be another one by now (or none): read again only the one the board belongs to
       const handle = caseHandle;
       if (!st.folder || st.folder.handle !== handle) return;
-      st.folder = await scanCase(handle);
+      st.folder = { ...(await scanCase(handle)), case: st.folder.case ?? null };
       if ($('log').querySelector(':scope > .boards')) showBoards();
     },
     { once: true },
   );
   draw();
+}
+
+// ── tasks of the case ────────────────────────────────────────────────────────────────────────────────────────────
+// A follow-up task of the case, a file of the case named in a task or a checklist entry, a new entry, the tasks of the
+// case. The page writes no task: the core builds the request (door `tasklink`, the rules of `:Case task new`) and the
+// page hands it to tasks-web, the tasks page from disk, over a channel of the browser (`tasks-web.handoff`). tasks-web
+// asks the person and its engine writes into the vault. What goes out is shown first and checked against the case's
+// sidecar, the names of its mapping and mail addresses. Nothing of it is kept in this page's storage.
+
+const HANDOFF_CHANNEL = 'tasks-web.handoff';
+const HANDOFF_SCHEMA = 'tasks-handoff/1';
+/** Where tasks-web lies (a setting of the view, in localStorage): beside this page's folder by default. */
+const TASKS_URL_KEY = 'casedesk-web.tasks-url';
+const TASKS_URL_DEFAULT = '../tasks-web/tasks.html';
+let handoff = null;
+let handoffSeq = 0;
+
+function tasksUrl() {
+  try {
+    return window.localStorage.getItem(TASKS_URL_KEY) || TASKS_URL_DEFAULT;
+  } catch {
+    return TASKS_URL_DEFAULT;
+  }
+}
+
+/** The channel to tasks-web (made once); null where the browser has none. */
+function handoffChannel() {
+  if (handoff) return handoff;
+  if (typeof BroadcastChannel !== 'function') return null;
+  const channel = new BroadcastChannel(HANDOFF_CHANNEL);
+  handoff = { channel, here: null, answers: new Map(), hereWaiters: new Set() };
+  channel.addEventListener('message', (ev) => {
+    const d = ev.data;
+    if (!d || typeof d !== 'object' || d.schema !== HANDOFF_SCHEMA || d.to !== 'casedesk-web') return;
+    if (d.type === 'here') {
+      handoff.here = { vault: String(d.vault ?? ''), writable: d.writable === true };
+      for (const w of handoff.hereWaiters) w(handoff.here);
+      handoff.hereWaiters.clear();
+    } else if (d.type === 'answer' && handoff.answers.has(d.id)) {
+      const resolve = handoff.answers.get(d.id);
+      handoff.answers.delete(d.id);
+      resolve(d);
+    }
+  });
+  return handoff;
+}
+
+/** One request to tasks-web; its answer (`{ ok, data }` or `{ ok: false, error }`), however long the person takes. */
+function handoffAsk(body) {
+  const c = handoffChannel();
+  const id = `cw-${Date.now()}-${++handoffSeq}`;
+  return new Promise((resolve) => {
+    c.answers.set(id, resolve);
+    c.channel.postMessage({ schema: HANDOFF_SCHEMA, to: 'tasks-web', from: 'casedesk-web', id, ...body });
+  });
+}
+
+/** tasks-web, when it answers within `ms` (a page with an open vault says where it is). */
+function handoffHere(ms) {
+  const c = handoffChannel();
+  if (!c) return Promise.resolve(null);
+  return new Promise((resolve) => {
+    const done = (here) => {
+      clearTimeout(timer);
+      c.hereWaiters.delete(done);
+      resolve(here);
+    };
+    const timer = setTimeout(() => done(null), ms);
+    c.hereWaiters.add(done);
+    c.channel.postMessage({ schema: HANDOFF_SCHEMA, to: 'tasks-web', from: 'casedesk-web', id: `cw-hello-${++handoffSeq}`, type: 'hello' });
+  });
+}
+
+/**
+ * Run `then` with tasks-web there: at once when it answers; else a dialog that opens it (the person chooses the vault
+ * there) and goes on as soon as it says it is there.
+ */
+async function withTasksWeb(then) {
+  if (!handoffChannel()) return say('Dieser Browser kann nicht mit tasks-web sprechen (kein BroadcastChannel).');
+  const here = await handoffHere(800);
+  if (here) return then(here);
+  const url = h('input', { type: 'text', id: 'tasks-url', value: tasksUrl(), spellcheck: 'false', translate: 'no' });
+  const open = h(
+    'button',
+    {
+      type: 'button',
+      class: 'primary',
+      id: 'tasks-open',
+      onclick: () => {
+        try {
+          window.localStorage.setItem(TASKS_URL_KEY, url.value.trim() || TASKS_URL_DEFAULT);
+        } catch {
+          // the setting is not kept; the page opens what was typed
+        }
+        window.open(new URL(url.value.trim() || TASKS_URL_DEFAULT, window.location.href).href, 'tasks-web');
+        waiting.textContent = 'Warte auf tasks-web: dort den Vault wählen (Fälle: tricentis-vault).';
+      },
+    },
+    'tasks-web öffnen',
+  );
+  const waiting = h('p', { class: 'hint', role: 'status', id: 'tasks-waiting' });
+  dialog(
+    'tasks-web ist nicht offen',
+    h(
+      'div',
+      {},
+      h('p', {}, 'Tasks schreibt tasks-web (tasks.html) mit seiner Engine in den Vault; diese Seite übergibt nur den Auftrag. Ist tasks-web mit einem Vault offen, geht es hier weiter.'),
+      h('label', { class: 'field' }, 'tasks.html', url),
+      h('div', { class: 'buttons' }, open),
+      waiting,
+    ),
+  );
+  const c = handoffChannel();
+  const arrived = await new Promise((resolve) => {
+    const done = (h2) => {
+      $('dialog').removeEventListener('close', gone);
+      resolve(h2);
+    };
+    const gone = () => {
+      c.hereWaiters.delete(done);
+      resolve(null);
+    };
+    c.hereWaiters.add(done);
+    $('dialog').addEventListener('close', gone, { once: true });
+  });
+  if (!arrived) return;
+  if ($('dialog').open) $('dialog').close();
+  return then(arrived);
+}
+
+/** The case of the open folder as the tasks name it: area and short number, or null when the area is not known. */
+function taskCase(area) {
+  const f = st.folder;
+  if (!f) return null;
+  const known = f.case;
+  const a = known?.area ?? area ?? f.taskArea;
+  const short = known?.short ?? String(f.caseName).replace(/\D+/g, '');
+  return a && short ? { area: a, short } : null;
+}
+
+/**
+ * Run `then` with the case as the tasks name it. A folder picked by hand names no area: the page asks once (SAP or CS)
+ * and keeps the answer while the case is open.
+ */
+function withCase(then) {
+  const c = taskCase(null);
+  if (c) return then(c);
+  const area = areaChoice();
+  const go = h('button', { type: 'button', class: 'primary', id: 'area-go' }, 'Weiter');
+  go.addEventListener('click', () => {
+    st.folder.taskArea = area.value;
+    $('dialog').close();
+    const known = taskCase(null);
+    if (known) then(known);
+  });
+  dialog('Bereich des Falls', h('div', { class: 'task-form' }, h('p', {}, 'Der Ordner wurde von Hand gewählt: zu welchem Bereich gehört der Fall?'), field('Bereich', area), h('div', { class: 'buttons' }, go)));
+}
+
+/** The bytes of a file of the case folder (`path` below it), or null. */
+async function caseBytes(path) {
+  try {
+    const parts = path.split('/');
+    let dir = st.folder.handle;
+    for (const p of parts.slice(0, -1)) dir = dir && (await childFolder(dir, p));
+    const fh = dir && (await childFile(dir, parts.at(-1)));
+    return fh ? new Uint8Array(await (await fh.getFile()).arrayBuffer()) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** What the checks need of the case, as blobs for the door: the sidecar, the mappings of its streams, its notes. */
+async function caseCheckBlobs() {
+  const blobs = [];
+  const params = {};
+  const sidecar = await caseBytes('.case.json');
+  if (sidecar) params.sidecar = blobs.push(sidecar);
+  const maps = [];
+  for (const s of list(st.folder.streams)) if (s.mapping) maps.push(await fileBytes(s.mapping).catch(() => null));
+  const mapText = maps.filter(Boolean).map((b) => new TextDecoder().decode(b)).join('\n');
+  if (mapText) params.mapping = blobs.push(new TextEncoder().encode(mapText));
+  const notes = [];
+  const files = [];
+  for (const name of ['Notes.md', 'Summary.md', 'State.md']) {
+    const b = await caseBytes(name);
+    if (b) {
+      files.push(name);
+      notes.push(new TextDecoder().decode(b));
+    }
+  }
+  if (notes.length) params.notes = blobs.push(new TextEncoder().encode(notes.join('\n')));
+  params.files = files;
+  return { blobs, params };
+}
+
+/** The checks of a text in words: the case's own title, private words, mail addresses (null when it is clean). */
+function checkNote(check) {
+  if (!check) return null;
+  const hits = [...list(check.hits), ...list(check.mails)];
+  if (!hits.length) return null;
+  return h(
+    'p',
+    { class: 'field-error', role: 'status', id: 'task-hits' },
+    'Der Text nennt, was nach Kundendaten aussieht: ',
+    nt(hits.join(', ')),
+    '. Fälle gehören ohne Kundendaten in den Vault; erst ändern, oder bewusst trotzdem senden.',
+  );
+}
+
+const localToday = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
+
+/** Send a request and say how it went; `what` names it in the message. */
+async function sendToTasks(body, what) {
+  say(`${what}: wartet auf das Ja in tasks-web …`);
+  const answer = await handoffAsk(body);
+  if (answer.ok) {
+    const id = answer.data?.id;
+    say(`${what}: geschrieben${id ? ` (${id})` : ''}.${answer.data?.remind_error ? ` Erinnerung nicht gesetzt: ${answer.data.remind_error}` : ''}`);
+    return answer;
+  }
+  const e = answer.error ?? {};
+  const why = e.code === 'refused' ? 'in tasks-web abgelehnt' : e.code === 'read_only' ? 'tasks-web hat den Vault nur zum Lesen offen' : `${e.code ?? 'Fehler'}: ${e.message ?? ''}`;
+  say(`${what}: nicht geschrieben (${why}).`);
+  return answer;
+}
+
+/** A field of a form: label, control and an optional hint. */
+const field = (label, control, hint) => h('label', { class: 'field' }, label, control, hint ? h('span', { class: 'hint' }, hint) : null);
+
+/** The area of a case the page does not know (a folder picked by hand): a choice in the form. */
+function areaChoice() {
+  return h('select', { id: 'task-area-case' }, ['SAP', 'CS'].map((a) => h('option', { value: a }, a)));
+}
+
+/** *Neue Task zu diesem Fall …*: the form of `:Case task new`, the checks, then the request to tasks-web. */
+async function newCaseTask(target) {
+  if (!st.folder) return;
+  const choices = (await door('tasklink', { op: 'choices' })).choices;
+  await withTasksWeb(async (here) => {
+    const known = taskCase(null);
+    const area = known ? null : areaChoice();
+    const title = h('input', { type: 'text', id: 'task-title', maxlength: '300', value: target?.kind === 'file' ? `${target.name} prüfen` : '' });
+    const kind = h('select', { id: 'task-kind' }, h('option', { value: '' }, '—'), list(choices.kinds).map((k) => h('option', { value: k.tag }, k.label)));
+    const wait = h('select', { id: 'task-wait' }, h('option', { value: '' }, 'niemanden (es ist meins)'), list(choices.waits).map((w) => h('option', { value: w.tag }, w.label)));
+    const waitingFor = h('input', { type: 'text', id: 'task-waiting-for' });
+    const acceptance = h('input', { type: 'text', id: 'task-acceptance' });
+    const followup = h('input', { type: 'text', id: 'task-followup' });
+    const out = h('div', { id: 'task-out' });
+    let confirmed = false;
+    const go = h('button', { type: 'button', class: 'primary', id: 'task-send' }, 'An tasks-web senden');
+    go.addEventListener('click', async () => {
+      const c = taskCase(area?.value);
+      if (area) st.folder.taskArea = area.value;
+      const { blobs, params } = await caseCheckBlobs();
+      const r = await door(
+        'tasklink',
+        { op: 'case_task', case: c, title: title.value, kind: kind.value, wait: wait.value, waiting_for: waitingFor.value, acceptance: acceptance.value, followup: followup.value, today: localToday(), ...params },
+        blobs,
+      );
+      out.replaceChildren();
+      if (r.problem) return out.append(h('p', { class: 'field-error', role: 'status' }, r.problem));
+      const note = checkNote(r.check);
+      if (note && !confirmed) {
+        confirmed = true;
+        go.textContent = 'Trotzdem senden';
+        return out.append(note);
+      }
+      const op = r.request.ops[0];
+      $('dialog').close();
+      await sendToTasks({ type: 'ops', op, ...(r.remind ? { remind: r.remind } : {}) }, `Task in ${op.area}`);
+    });
+    // a change of a text after the warning asks again
+    for (const input of [title, waitingFor, acceptance, followup]) input.addEventListener('input', () => ((confirmed = false), (go.textContent = 'An tasks-web senden')));
+    dialog(
+      ['Neue Task zu Fall ', nt(st.folder.caseName)],
+      h(
+        'div',
+        { class: 'task-form' },
+        h('p', { class: 'hint' }, 'Der Fall steht nur als Tag in der Task, nie Titel, Firma oder Kontakt. tasks-web (', nt(here.vault), ') fragt vor dem Schreiben.'),
+        area ? field('Bereich des Falls', area) : null,
+        field('Titel (der nächste Schritt)', title),
+        field('Art', kind),
+        field('Wartet auf', wait),
+        field('Worauf genau', waitingFor),
+        field('Akzeptanz', acceptance),
+        field('Wenn erledigt', followup, 'wird beim Erledigen als neue Task angeboten'),
+        out,
+        h('div', { class: 'buttons' }, go),
+      ),
+      () => title.value.trim() !== '',
+    );
+    title.focus();
+  });
+}
+
+/** The line that names a file of the case: its path below the work repo (from the start page), else below the case. */
+async function fileRefLine(c, target) {
+  const path = st.folder.case?.repoPath ? joinPath(st.folder.case.repoPath, target.path) : target.path;
+  return (await door('tasklink', { op: 'ref_line', case: c, path })).line;
+}
+
+/** The open tasks of the case in the vault tasks-web has open (asks there once whether this page may read). */
+async function readCaseTasks(c) {
+  const tag = `${c.area.toLowerCase()}-${c.short}`;
+  const answer = await handoffAsk({ type: 'read', what: 'case_tasks', tag });
+  if (!answer.ok) {
+    say(`tasks-web hat nicht geantwortet: ${answer.error?.message ?? answer.error?.code ?? ''}`);
+    return null;
+  }
+  return list((await door('tasklink', { op: 'case_tasks', case: c, tasks: list(answer.data?.tasks) })).tasks);
+}
+
+/** A choice of one item as radio buttons; the value of the chosen one. */
+function radios(name, items, label) {
+  return h(
+    'fieldset',
+    { class: 'task-pick', id: `pick-${name}` },
+    h('legend', {}, label),
+    items.map((it, i) => h('label', {}, h('input', { type: 'radio', name, value: it.value, checked: i === 0 }), ' ', nt(it.label))),
+  );
+}
+const picked = (name) => document.querySelector(`input[name="${name}"]:checked`)?.value ?? null;
+
+/** *Datei an eine Task hängen …*: a line naming the file in the notes of a task of the case. */
+function attachToTask(target) {
+  withCase((c) => attachTo(c, target));
+}
+
+async function attachTo(c, target) {
+  await withTasksWeb(async () => {
+    const tasks = await readCaseTasks(c);
+    if (!tasks) return;
+    if (!tasks.length) return say(`Keine offene Task trägt ${c.area.toLowerCase()}-${c.short}: erst eine anlegen.`);
+    const line = await fileRefLine(c, target);
+    if (!line) return say('Dieser Pfad lässt sich nicht als Verweis schreiben.');
+    const go = h('button', { type: 'button', class: 'primary', id: 'attach-send' }, 'An tasks-web senden');
+    go.addEventListener('click', async () => {
+      const t = tasks.find((x) => x.id === picked('attach-task'));
+      if (!t) return;
+      const r = await door('tasklink', { op: 'note', id: t.id, line, etag: t.etag ?? null });
+      $('dialog').close();
+      await sendToTasks({ type: 'ops', op: r.request.ops[0] }, `Verweis an ${t.id}`);
+    });
+    dialog(
+      'Datei an eine Task hängen',
+      h(
+        'div',
+        { class: 'task-form' },
+        h('p', {}, 'Ein Verweis, keine Kopie: die Zeile kommt unter „Notizen“ der Task.'),
+        h('pre', { class: 'task-line', translate: 'no' }, line),
+        radios('attach-task', tasks.map((t) => ({ value: t.id, label: `${t.title} (${t.id})` })), 'Task'),
+        h('div', { class: 'buttons' }, go),
+      ),
+    );
+  });
+}
+
+/** *An Checkliste senden …*: a new entry (title, text, the case's tag, the file named) or the file named in an entry. */
+function sendToChecklist(target) {
+  withCase((c) => sendTo(c, target));
+}
+
+async function sendTo(c, target) {
+  await withTasksWeb(async () => {
+    const answer = await handoffAsk({ type: 'read', what: 'checklists' });
+    if (!answer.ok) return say(`tasks-web hat nicht geantwortet: ${answer.error?.message ?? answer.error?.code ?? ''}`);
+    const lists = list(answer.data?.lists);
+    if (!lists.length) return say('Der Vault in tasks-web hat keine Checkliste.');
+    const line = target?.kind === 'file' ? await fileRefLine(c, target) : null;
+    const listPick = h('select', { id: 'list-pick' }, lists.map((l) => h('option', { value: l.id }, `${l.title} (${l.open ?? 0} offen)`)));
+    const mode = h(
+      'select',
+      { id: 'list-mode' },
+      h('option', { value: 'new' }, 'als neuer Punkt'),
+      line ? h('option', { value: 'ref' }, 'als Verweis an einen Punkt') : null,
+    );
+    const first = target?.kind === 'tile' ? (target.text.split('\n').find((l) => l.trim()) ?? '').trim().slice(0, 120) : '';
+    const title = h('input', { type: 'text', id: 'entry-title', maxlength: '300', value: target?.kind === 'file' ? target.name : first || `Fall ${c.area.toLowerCase()}-${c.short}` });
+    const text = h('textarea', { id: 'entry-text', rows: '8' });
+    text.value = target?.kind === 'tile' ? target.text : '';
+    const entries = h('div', { id: 'entry-pick' });
+    const newPart = h('div', {}, field('Titel', title), field('Text', text, line ? 'Der Verweis auf die Datei kommt darunter.' : 'Vor dem Senden prüfen: keine Kundendaten.'));
+    const out = h('div', { id: 'entry-out' });
+    let confirmed = false;
+    const showMode = async () => {
+      newPart.hidden = mode.value !== 'new';
+      entries.replaceChildren();
+      if (mode.value !== 'ref') return;
+      const r = await handoffAsk({ type: 'read', what: 'checklist', list: listPick.value });
+      const open = list(r.data?.entries);
+      st.entryChoices = open;
+      entries.append(open.length ? radios('entry', open.map((e) => ({ value: e.id, label: e.title })), 'Punkt') : h('p', { class: 'hint' }, 'Die Liste hat keinen offenen Punkt.'));
+    };
+    mode.addEventListener('change', showMode);
+    listPick.addEventListener('change', showMode);
+    for (const input of [title, text]) input.addEventListener('input', () => (confirmed = false));
+    const go = h('button', { type: 'button', class: 'primary', id: 'entry-send' }, 'An tasks-web senden');
+    go.addEventListener('click', async () => {
+      out.replaceChildren();
+      if (mode.value === 'ref') {
+        const e = list(st.entryChoices).find((x) => x.id === picked('entry'));
+        if (!e) return;
+        const r = await door('tasklink', { op: 'entry_ref', id: e.id, body: e.text ?? '', line, etag: e.etag ?? null });
+        if (!r.request) return out.append(h('p', { class: 'hint', role: 'status' }, 'Der Punkt nennt die Datei schon.'));
+        $('dialog').close();
+        return void (await sendToTasks({ type: 'ops', op: r.request.ops[0] }, `Verweis an ${e.title}`));
+      }
+      const { blobs, params } = await caseCheckBlobs();
+      const r = await door('tasklink', { op: 'entry', list: listPick.value, case: c, title: title.value, text: text.value, ref: line ?? null, sidecar: params.sidecar ?? null, mapping: params.mapping ?? null }, blobs);
+      if (r.problem) return out.append(h('p', { class: 'field-error', role: 'status' }, r.problem));
+      const note = checkNote(r.check);
+      if (note && !confirmed) {
+        confirmed = true;
+        return out.append(note);
+      }
+      $('dialog').close();
+      await sendToTasks({ type: 'ops', op: r.request.ops[0] }, `Punkt in ${listPick.selectedOptions[0]?.textContent ?? listPick.value}`);
+    });
+    dialog(
+      'An eine Checkliste senden',
+      h('div', { class: 'task-form' }, field('Liste', listPick), field('Wie', mode), newPart, entries, out, h('div', { class: 'buttons' }, go)),
+      () => text.value.trim() !== '' && mode.value === 'new',
+    );
+  });
+}
+
+/** *Tasks des Falls zeigen*: the open tasks that carry the case's tag. */
+function showCaseTasks() {
+  withCase((c) => showTasksOf(c));
+}
+
+async function showTasksOf(c) {
+  await withTasksWeb(async (here) => {
+    const tasks = await readCaseTasks(c);
+    if (!tasks) return;
+    const base = new URL(tasksUrl(), window.location.href).href;
+    dialog(
+      ['Tasks von ', nt(`${c.area.toLowerCase()}-${c.short}`)],
+      h(
+        'div',
+        {},
+        h('p', { class: 'hint' }, 'Offene Tasks im Vault ', nt(here.vault), '.'),
+        tasks.length
+          ? h(
+              'ul',
+              { class: 'case-tasks', id: 'case-tasks' },
+              tasks.map((t) => h('li', {}, h('a', { href: `${base}#task=${encodeURIComponent(t.id)}`, target: 'tasks-web', translate: 'no' }, t.id), ' ', t.title, t.status ? h('span', { class: 'dim' }, ` · ${t.status}`) : null)),
+            )
+          : h('p', {}, 'Keine offene Task trägt das Tag des Falls.'),
+      ),
+    );
+  });
+}
+
+/** The section *Tasks* of a menu, for what was clicked: the case, a file of it, a tile of its stream. */
+function taskItems(target) {
+  const f = st.folder;
+  return [
+    note('Tasks'),
+    item('Neue Task zu diesem Fall …', () => newCaseTask(target), { disabled: !f }),
+    item('Datei an eine Task hängen …', () => attachToTask(target), { disabled: !f || target?.kind !== 'file', title: 'Ein Verweis auf die Datei in den Notizen einer Task des Falls' }),
+    item('An Checkliste senden …', () => sendToChecklist(target), { disabled: !f }),
+    item('Tasks des Falls zeigen', () => showCaseTasks(), { disabled: !f }),
+  ];
+}
+
+/** What a right click (or Shift+F10, the menu key) was on: a file of the asset view, a tile, else the case. */
+function contextTarget(el) {
+  const li = el.closest?.('li.file[data-path]');
+  if (li && li.dataset.section !== 'trash') {
+    const path = li.dataset.path;
+    return { kind: 'file', name: path.split('/').at(-1), path: li.dataset.section === 'diagrams' ? joinPath('Research', DIAGRAMS_DIR, path) : joinPath(ASSETS, path) };
+  }
+  const tile = el.closest?.('.tile');
+  if (tile) return { kind: 'tile', text: tile.querySelector('.tile-body')?.innerText ?? tile.innerText };
+  return { kind: 'case' };
+}
+
+/** The context menu of the case: its section *Tasks*, at the pointer or at the focused element. */
+function onContextMenu(ev) {
+  if (!st.folder || $('dialog').open) return;
+  if (ev.target.closest?.('input, textarea, select, .menubar')) return;
+  ev.preventDefault();
+  closeMenus();
+  document.getElementById('context-menu')?.remove();
+  const target = contextTarget(ev.target);
+  const panel = h('div', { class: 'menu-panel context-menu', role: 'menu', id: 'context-menu', 'aria-label': 'Kontextmenü' }, taskItems(target));
+  const wrap = h('div', { class: 'menu context-wrap', 'data-menu': 'context' }, panel);
+  document.body.append(wrap);
+  let x = ev.clientX;
+  let y = ev.clientY;
+  if (!x && !y) {
+    // from the keyboard: beside the element that has the focus
+    const r = ev.target.getBoundingClientRect?.() ?? { left: 16, bottom: 16 };
+    x = r.left + 8;
+    y = r.bottom;
+  }
+  const w = panel.offsetWidth;
+  const hgt = panel.offsetHeight;
+  panel.style.left = `${Math.max(4, Math.min(x, window.innerWidth - w - 4))}px`;
+  panel.style.top = `${Math.max(4, Math.min(y, window.innerHeight - hgt - 4))}px`;
+  const back = ev.target instanceof HTMLElement ? ev.target : null;
+  const close = () => {
+    wrap.remove();
+    document.removeEventListener('keydown', onEsc, true);
+  };
+  const onEsc = (e) => {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      close();
+      back?.focus?.();
+    } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      const items = [...panel.querySelectorAll('button:not([disabled])')];
+      const i = items.indexOf(document.activeElement);
+      items[(i + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length]?.focus();
+      e.preventDefault();
+    }
+  };
+  document.addEventListener('keydown', onEsc, true);
+  panel.addEventListener('click', () => close());
+  // a click elsewhere closes it (closeMenus hides the panel; the wrapper goes with the next menu)
+  setTimeout(() => document.addEventListener('click', close, { once: true }), 0);
+  panel.querySelector('button:not([disabled])')?.focus();
 }
 
 // ── catalog ──────────────────────────────────────────────────────────────────────────────────────────────────────
