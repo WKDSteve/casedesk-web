@@ -128,8 +128,9 @@ a menu with the section *Tasks*; the menu *Fall* has the same section:
   waiting on the customer sets a reminder.
 - *Datei an eine Task hängen …*: a line naming the file (its path below the work repo, a reference, never a copy) goes
   into the notes of an open task of the case.
-- *An Checkliste senden …*: a new entry of a checklist of tasks.nvim (title, text, the case's tag, the file named below
-  it), or the file named in an open entry.
+- *An Checkliste senden …*: a new entry of a checklist of tasks.nvim (title and text from the text selected in a tile, the
+  file's name or typed; the case's tag; the file named
+  below it), or the file named in an open entry.
 - *Tasks des Falls zeigen*: the open tasks with the case's tag, each a link into tasks-web.
 
 Before anything goes out, the text is checked against the case's sidecar (company, contact), the names of its stream's

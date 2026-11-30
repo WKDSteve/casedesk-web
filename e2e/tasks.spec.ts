@@ -119,6 +119,58 @@ test('a follow-up task: the area asked once, the case title refused, private wor
   }
 });
 
+test('text selected in a tile of the stream goes to a checklist as a new entry, a name of the mapping warned first', async ({ page, context }) => {
+  const got = await fakeTasksWeb(await context.newPage());
+  await spyOnIndexedDb(page);
+  const divider = '-'.repeat(40);
+  await fakeCase(page, {
+    name: '300002-folder',
+    tree: {
+      '.case.json': JSON.stringify({ case: '300002' }),
+      'Research/01_ActivityStream.md': ['# 300002 - x - 01_ActivityStream', '', divider, '', '[Person 1]', 'Comment', '2026-11-25 09:15:00', '', 'Please check the export job.', 'Erika will send the log.'].join('\n'),
+      'Research/01_ActivityStream.mapping.md': ['Zuordnung der Platzhalter · Klartext: nie kopieren, senden oder weitergeben', 'Personen (1)', '  [Person 1]  Erika Musterfrau · Erika'].join('\n'),
+    },
+  });
+  const watch = await watchPage(page, 'casedesk.html');
+  await page.goto(pageUrl('casedesk.html'));
+  await expect(page.locator('body')).toHaveAttribute('data-state', 'ready', { timeout: 30_000 });
+  await page.locator('#pick').click();
+  await page.locator('#menubutton-case').click();
+  await page.getByRole('menuitem', { name: /Activity Stream/ }).click();
+  const body = page.locator('.tile .tile-body').first();
+  await expect(body).toContainText('Please check the export job.');
+  // select the first line of the tile, then the context menu on it
+  await body.evaluate((el) => {
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    let node = walker.nextNode();
+    while (node && !node.textContent?.includes('Please check')) node = walker.nextNode();
+    const range = document.createRange();
+    const start = node!.textContent!.indexOf('Please check');
+    range.setStart(node!, start);
+    range.setEnd(node!, start + 'Please check the export job.'.length);
+    const sel = window.getSelection()!;
+    sel.removeAllRanges();
+    sel.addRange(range);
+  });
+  await body.click({ button: 'right' });
+  await page.locator('#context-menu').getByRole('menuitem', { name: 'An Checkliste senden …' }).click();
+  const d = page.locator('#dialog');
+  // a folder picked by hand: the area first
+  await d.locator('#area-go').click();
+  await expect(d.locator('#entry-text')).toHaveValue('Please check the export job.');
+  await expect(d.locator('#entry-title')).toHaveValue('Please check the export job.');
+  await d.locator('#entry-text').fill('Please check the export job. Erika knows.');
+  await d.locator('#entry-send').click();
+  await expect(d.locator('#task-hits')).toContainText('erika');
+  await d.locator('#entry-send').click();
+  await expect.poll(async () => (await got()).filter((m) => m['type'] === 'ops').length).toBe(1);
+  expect((await got()).find((m) => m['type'] === 'ops')).toMatchObject({
+    op: { op: 'entry_add', list: '_list-support', title: 'Please check the export job.', tags: ['sap-300002'], body: 'Please check the export job. Erika knows.\n' },
+  });
+  expect(watch.requests).toEqual([]);
+  expect(watch.errors).toEqual([]);
+});
+
 test('without tasks-web the page says so and offers to open it; nothing is sent', async ({ page }) => {
   const watch = await openCase(page);
   await page.locator('#menubutton-case').click();

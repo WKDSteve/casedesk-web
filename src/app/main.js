@@ -2928,7 +2928,12 @@ function contextTarget(el) {
     return { kind: 'file', name: path.split('/').at(-1), path: li.dataset.section === 'diagrams' ? joinPath('Research', DIAGRAMS_DIR, path) : joinPath(ASSETS, path) };
   }
   const tile = el.closest?.('.tile');
-  if (tile) return { kind: 'tile', text: tile.querySelector('.tile-body')?.innerText ?? tile.innerText };
+  if (tile) {
+    // text selected in the tile is what is sent; without a selection, the tile's text
+    const sel = window.getSelection();
+    const picked = sel && !sel.isCollapsed && tile.contains(sel.anchorNode) ? sel.toString().trim() : '';
+    return { kind: 'tile', text: picked || (tile.querySelector('.tile-body')?.innerText ?? tile.innerText) };
+  }
   return { kind: 'case' };
 }
 
