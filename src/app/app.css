@@ -241,6 +241,63 @@ button {
   padding: 0;
 }
 
+/* ── the cases of the work repo: on the start page, and all of an area ── */
+
+.cases {
+  margin: 20px 0;
+}
+
+.cases h2,
+.caselist h2 {
+  font-size: 16px;
+  margin: 16px 0 4px;
+}
+
+.cases h3 {
+  font-size: 14px;
+  margin: 12px 0 4px;
+}
+
+.cases progress {
+  inline-size: min(100%, 360px);
+  accent-color: var(--accent);
+}
+
+.cases .buttons {
+  flex-wrap: wrap;
+}
+
+.caselist {
+  max-width: 980px;
+  padding: 24px 32px;
+  overflow-wrap: anywhere;
+}
+
+.caselist h1 {
+  font-size: 20px;
+  margin: 0 0 8px;
+  text-wrap: balance;
+}
+
+.case-list {
+  padding: 0;
+  margin: 4px 0;
+  list-style: none;
+}
+
+.case-list li {
+  margin: 2px 0;
+}
+
+/* the cases touched last keep their order visible as a count */
+ol.case-list {
+  list-style: decimal inside;
+}
+
+.case-list .link {
+  font-variant-numeric: tabular-nums;
+}
+
 .recent li {
   margin: 4px 0;
 }

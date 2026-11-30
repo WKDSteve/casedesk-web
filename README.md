@@ -35,14 +35,30 @@ the case folder you pick and nothing else, and writes nothing.
 3. Click a log. Tick several and press *Angekreuzte zusammenlegen* to read them as one, merged by time (UTC, a column
    names the log of each row).
 
+### The cases of the work repo
+
+On the start page, *Arbeits-Repo wählen …* picks the root of the work repo (`WKDBook-Tricentis`) once. The page then
+lists:
+
+- **Zuletzt berührt**: the ten cases touched last, as `:Cases recent` does in Neovim (the newest file in the case
+  folder counts, `.json` files do not), with number, title and company from `.case.json`, state and time.
+- **SAP Cases** and **CS Cases**: every case of the area, open or closed (`Closed`, `Solved`, `T2`, ...), grouped by
+  state in casedesk.nvim's order (also in the *Datei* menu).
+
+A click on a number opens the case like a picked case folder (its logs under `assets/`). Which folders are areas,
+states and cases, what a sidecar shows and the order of *Zuletzt berührt* come from casedesk.nvim's core
+(`casedesk.web.cases`); the page only reads folders, sidecars and file times. After a reload the cases come at once;
+after a restart of Chrome, *Fälle laden* asks for the permission again. Without `showDirectoryPicker` this part is not
+shown. *Einstellungen → Arbeits-Repo vergessen* drops the handle.
+
 | Menu | What |
 | --- | --- |
-| Datei | pick a case folder, the folders used before, pick a log, reload, close |
+| Datei | pick a case folder, the start page, the SAP and CS cases, the folders used before, pick a log, reload, close |
 | Fall | *Assets …* (every folder and file under `assets/`), *Diagramme …* (the drawings of `Research/Diagrams/`), *Logs …* |
 | Ansicht | time as written / UTC / relative to the first entry; repeats folded; page source labelled / all / clickable; unfold or fold all; side bar; the original lines of a row; the keys |
 | Filter | add a filter (text, level, source, correlation id, direction: a substring, `/…/` a Lua pattern, `!` in front excludes), *only errors*, *errors and warnings*, drop the last, drop all |
 | Katalog | pick the catalog of known messages (`WKDBook-Tricentis/Workflow/log-patterns.conf`, format: casedesk.nvim `docs/log-patterns.md`), stop using it, next/previous known message, its problems |
-| Einstellungen | from when a distance between rows shows (`250 ms`) and a gap gets its own row (`5 min`), forget the folders used, the start line |
+| Einstellungen | from when a distance between rows shows (`250 ms`) and a gap gets its own row (`5 min`), forget the folders used, pick or forget the work repo, the start line |
 
 ### Assets and diagrams
 
@@ -74,9 +90,10 @@ Keys as in Neovim (`g?` lists them):
 | `gf` `gF` `g0` | add a filter, drop the last, drop all |
 | `gO` | the original lines of the row |
 
-What is kept in the browser: in IndexedDB `casedesk-web` the handles of the folders used (with their names) and of the
-catalog file; in `localStorage` the settings of the view (time mode, repeats, page source mode, distances, side bar).
-Never a log, a line of it, a case file or the catalog's text. Exporting to `Research/` and writing catalog entries
+What is kept in the browser: in IndexedDB `casedesk-web` the handles of the folders used (with their names), of the
+work repo and of the catalog file; in `localStorage` the settings of the view (time mode, repeats, page source mode, distances, side bar).
+Never a log, a line of it, a case file, a case's title or company, or the catalog's text: the lists of cases live in
+the page's memory only. Exporting to `Research/` and writing catalog entries
 from the page come with a stage of their own.
 
 ## The probe
@@ -110,7 +127,8 @@ The Lua sources come from casedesk.nvim and lib.nvim at the commits of `engine.l
   of its view: time column and gaps, filter stack, tree nodes) in wasmoon, in a worker. The door is
   `src/casedesk_web.lua`: `open` parses the logs (and the catalog), `view` gives the rows for the settings of the page
   and the groups of the side bar, `children` unfolds a row, `original` gives original lines, `logfiles` names the log
-  extensions and the words of the levels. The files go to the VM as they are, byte for byte, beside the request (not
+  extensions and the words of the levels, `case_layout` says where cases lie below the work repo and `cases` turns the
+  folders, sidecars and file times the page found into the lists of the start page (`casedesk.web.cases`). The files go to the VM as they are, byte for byte, beside the request (not
   inside its JSON), and the core reads them as casedesk.nvim reads a log (`core.encoding.to_utf8`): UTF-8, UTF-16 (by
   BOM or zero bytes), else Windows-1252; a file of NUL bytes (UTF-32, binary) is refused.
 - The JavaScript (`src/app/`) only shows what the door answers: no parser, no decoding, no filter and no list of

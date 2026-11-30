@@ -129,6 +129,94 @@ export async function childFile(dir, name) {
 }
 
 /**
+ * The folders below the root of the work repo where cases may be: for each area of the door's `case_layout` its state
+ * folders, and every folder in them with its handle. Which of them is a case the door decides (`cases`); nothing is
+ * read here. An area whose folder is not there is named in `missing` (`Cases/CS`); a state without a folder is no
+ * problem (no case is in that state).
+ * @param {{ values(): AsyncIterable<any> }} root
+ * @param {{ name: string, dir: string[], states: string[] }[]} areas
+ * @returns {Promise<{ found: { area: string, state: string, name: string, handle: any }[], missing: string[] }>}
+ */
+export async function findCaseFolders(root, areas) {
+  const found = [];
+  const missing = [];
+  for (const a of areas) {
+    let dir = root;
+    for (const part of a.dir) dir = dir && (await childFolder(dir, part));
+    if (!dir) {
+      missing.push(a.dir.join('/'));
+      continue;
+    }
+    for (const state of a.states) {
+      const sd = await childFolder(dir, state);
+      if (!sd) continue;
+      for await (const h of sd.values()) if (h.kind === 'directory') found.push({ area: a.name, state, name: h.name, handle: h });
+    }
+  }
+  return { found, missing };
+}
+
+/**
+ * Every file under a folder handle with the time it was last changed: `[path, ms]`, path relative to the folder. Which
+ * of them say when a case was worked on the door decides. A file that cannot be read (gone meanwhile) is left out;
+ * folders deeper than `maxDepth` are not walked.
+ * @param {{ values(): AsyncIterable<any> }} dir
+ * @returns {Promise<[string, number][]>}
+ */
+export async function fileTimes(dir, maxDepth = 8) {
+  const out = [];
+  const walk = async (d, prefix, depth) => {
+    for await (const h of d.values()) {
+      const path = prefix ? `${prefix}/${h.name}` : h.name;
+      if (h.kind === 'directory') {
+        if (depth < maxDepth) await walk(h, path, depth + 1);
+      } else {
+        try {
+          out.push([path, (await h.getFile()).lastModified]);
+        } catch {
+          // a file that went away says nothing about the case
+        }
+      }
+    }
+  };
+  await walk(dir, '', 0);
+  return out;
+}
+
+/**
+ * `fn` over `items`, at most `limit` at a time, the results in the order of `items`; `onDone(count)` after each one.
+ * @template T, R
+ * @param {T[]} items
+ * @param {number} limit
+ * @param {(item: T, index: number) => Promise<R>} fn
+ * @param {(done: number) => void} [onDone]
+ * @returns {Promise<R[]>}
+ */
+export async function inPool(items, limit, fn, onDone) {
+  const out = new Array(items.length);
+  let next = 0;
+  let done = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const i = next++;
+      out[i] = await fn(items[i], i);
+      onDone?.(++done);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.max(1, Math.min(limit, items.length)) }, worker));
+  return out;
+}
+
+const dateFormats = new Map();
+
+/** A point in time (ms) as people of `locale` write date and time: `30.11.2026, 17:45` in German. */
+export function formatWhen(ms, locale = 'de') {
+  let f = dateFormats.get(locale);
+  if (!f) dateFormats.set(locale, (f = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' })));
+  return f.format(ms);
+}
+
+/**
  * A label and its spans (byte ranges of its UTF-8 form, 0-based, end exclusive, with a group name, as casedesk.nvim's
  * view writes them) as pieces of text with the group of each: `[{ text, group }]`, `group` null where no span is. A
  * later span wins where two overlap; a span outside the label is cut to it.

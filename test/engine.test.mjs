@@ -13,6 +13,26 @@ import { WebEngine } from '../src/engine.js';
 
 const CATALOG = readFileSync(join(root, 'e2e', 'fixtures', 'log-patterns.conf'), 'utf8');
 
+/**
+ * What the page finds below an invented work repo: names, file times (ms) and sidecars (blobs by number, UTF-16 one
+ * among them, as a sidecar written by a Windows tool may be). `_archive` is no case, `Gone` no state.
+ */
+const FOUND = [
+  { area: 'SAP', state: 'Open', name: '1268054', meta: 1, files: [['Summary.md', 1764500000123], ['.case.json', 1764999999999]] },
+  { area: 'SAP', state: 'Open', name: '99', meta: 2, files: [['Research/Notes.md', 1764400000000]] },
+  { area: 'SAP', state: 'T2', name: '1100000', meta: 3, files: [['a.md', 1764600000000]] },
+  { area: 'SAP', state: 'Closed', name: '1000001', files: [] },
+  { area: 'CS', state: 'Solved', name: '42', meta: 4, files: [['assets/x.log', 1764600000000]] },
+  { area: 'SAP', state: 'Open', name: '_archive', files: [['x.md', 1765000000000]] },
+  { area: 'SAP', state: 'Gone', name: '1', files: [] },
+];
+const FOUND_BLOBS = [
+  JSON.stringify({ case: '1268054', title: 'Anmeldung schlägt fehl', company: 'ACME' }),
+  '{ broken',
+  new Uint8Array([0xff, 0xfe, ...Buffer.from(JSON.stringify({ title: 'Über UTF-16', company: 1234567890123456 }), 'utf16le')]),
+  JSON.stringify({ title: 'Ein CS-Fall' }),
+];
+
 let b;
 let fx;
 let engine;
@@ -71,6 +91,49 @@ describe('the door in wasmoon', () => {
     assert.equal(binaryCatalog.catalog, null);
     assert.match(binaryCatalog.catalog_error, /NUL/);
     assert.equal(ok('open', { logs: [{ name: 'x.log', blob: 1 }] }, ['one line']).catalog_error, null);
+  });
+
+  test('case_layout: the areas and states of casedesk.nvim, relative to the work repo', () => {
+    const doc = ok('case_layout');
+    assert.equal(doc.kind, 'casedesk-web.case_layout');
+    assert.equal(doc.meta, '.case.json');
+    assert.equal(doc.recent, 10);
+    assert.deepEqual(
+      doc.areas.map((a) => [a.name, a.dir.join('/'), a.states.join(',')]),
+      [
+        ['SAP', 'Cases/SAP_Support/Cases', 'Open,Closed,Reassigned,Solved,Assigned,Unassigned,OtherAgent,T2'],
+        ['CS', 'Cases/CS', 'Open,Closed,Solved'],
+      ],
+    );
+  });
+
+  test('cases: by state, newest number first, the ones touched last as :Cases recent, sidecars read as logs are', () => {
+    const doc = ok('cases', { found: FOUND }, FOUND_BLOBS);
+    assert.equal(doc.kind, 'casedesk-web.cases');
+    assert.equal(doc.skipped, 2, '_archive is no case, Gone no state');
+    const [sap, cs] = doc.areas;
+    assert.equal(sap.count, 4);
+    assert.deepEqual(sap.groups.map((g) => [g.state, g.cases.map((c) => c.short).join(',')]), [
+      ['Open', '1268054,99'],
+      ['Closed', '1000001'],
+      ['T2', '1100000'],
+    ]);
+    const first = sap.groups[0].cases[0];
+    assert.deepEqual([first.title, first.company, first.problem], ['Anmeldung schlägt fehl', 'ACME', null]);
+    assert.equal(sap.groups[0].cases[1].problem, 'not JSON');
+    assert.deepEqual([sap.groups[2].cases[0].title, sap.groups[2].cases[0].company], ['Über UTF-16', '1234567890123456']);
+    assert.equal(cs.count, 1);
+    // .case.json of 1268054 is the newest file, but a .json file does not count; 1000001 has no file
+    assert.deepEqual(doc.recent.map((c) => `${c.area}/${c.short}`), ['SAP/1100000', 'CS/42', 'SAP/1268054', 'SAP/99']);
+    assert.equal(doc.recent[2].touched, 1764500000123);
+    assert.equal(ok('cases', { found: FOUND, n: 1 }, FOUND_BLOBS).recent.length, 1);
+    // a sidecar that is no text shows nothing, the rest stays
+    const binary = ok('cases', { found: [{ area: 'CS', state: 'Open', name: '7', meta: 1, files: [] }] }, [new Uint8Array(8)]);
+    assert.equal(binary.areas[1].groups[0].cases[0].title, null);
+    assert.equal(call('cases', {}).code, 'bad_request');
+    assert.equal(call('cases', { found: [], n: -1 }).code, 'bad_request');
+    assert.equal(call('cases', { found: ['x'] }).code, 'bad_request');
+    assert.equal(call('cases', { found: [{ area: 'CS', state: 'Open', name: '7', meta: 9 }] }).code, 'bad_request');
   });
 
   test('files of a call leave nothing behind: the Lua stack and the staging table stay empty', () => {
@@ -222,6 +285,8 @@ function scenario() {
   });
   calls.push({ method: 'view', params: { time: 'utc' }, unfold: 1 });
   calls.push({ method: 'original', params: { from: 1, to: 3, file: 2 } });
+  calls.push({ method: 'case_layout', params: {} });
+  calls.push({ method: 'cases', params: { found: FOUND }, blobs: FOUND_BLOBS });
   return calls;
 }
 

@@ -618,6 +618,91 @@ function M.reading_copy(text, name)
   }
 end
 
+--- Where the page looks for cases below the root of the work repo (`casedesk.web.cases`).
+---@return table
+local function case_layout()
+  local cases = require("casedesk.web.cases")
+  return {
+    kind = "casedesk-web.case_layout",
+    schema = M.SCHEMA,
+    areas = cases.areas(),
+    meta = cases.META,
+    recent = cases.RECENT,
+  }
+end
+
+--- One case as the page gets it.
+---@param c Casedesk.Web.Case
+---@return table
+local function case_out(c)
+  return {
+    area = c.area,
+    state = c.state,
+    short = c.short,
+    title = c.title or vim.NIL,
+    company = c.company or vim.NIL,
+    touched = c.touched or vim.NIL,
+    problem = c.problem or vim.NIL,
+  }
+end
+
+--- What the page found below the root of the work repo, as cases: each area by state, and the ones
+--- touched last (`:Cases recent`). A sidecar comes as a blob (its bytes, read as a log is read); one
+--- that is no text shows nothing.
+---@param p table  `{ found = { { area, state, name, meta? = blob, files? = { { path, ms } } } }, n? }`
+---@param blobs string[]
+---@return table
+local function cases_of(p, blobs)
+  if type(p) ~= "table" or type(p.found) ~= "table" then
+    bad("params.found (a list) is needed")
+  end
+  local n = p.n
+  if n ~= nil and (type(n) ~= "number" or n < 0) then
+    bad("params.n must be a number of cases")
+  end
+  local found = {}
+  for i, f in ipairs(p.found) do
+    if type(f) ~= "table" then
+      bad(("found[%d] must be { area, state, name }"):format(i))
+    end
+    local meta
+    if f.meta ~= nil and f.meta ~= vim.NIL then
+      meta = blob(blobs, f.meta, "found[" .. i .. "].meta", true)
+    end
+    found[i] = {
+      area = f.area,
+      state = f.state,
+      name = f.name,
+      meta = meta,
+      files = type(f.files) == "table" and f.files or nil,
+    }
+  end
+  local r = require("casedesk.web.cases").scan(found, n and math.floor(n) or nil)
+  local areas = {}
+  for i, a in ipairs(r.areas) do
+    local groups = {}
+    for k, g in ipairs(a.groups) do
+      local list = {}
+      for j, c in ipairs(g.cases) do
+        list[j] = case_out(c)
+      end
+      groups[k] = { state = g.state, cases = list }
+    end
+    areas[i] = { name = a.name, count = a.count, groups = groups }
+  end
+  local recent = {}
+  for i, c in ipairs(r.recent) do
+    recent[i] = case_out(c)
+  end
+  return {
+    kind = "casedesk-web.cases",
+    schema = M.SCHEMA,
+    areas = areas,
+    recent = recent,
+    skipped = r.skipped,
+  }
+end
+
 --- The methods of the door. `params` is the decoded `params` of the request, `blobs` the texts handed in beside it.
 local METHODS = {
   hello = function()
@@ -646,6 +731,8 @@ local METHODS = {
     end
     return M.reading_copy(blob(blobs, params.blob, "reading_copy"), params.name)
   end,
+  case_layout = case_layout,
+  cases = cases_of,
   open = open,
   view = view,
   children = children,

@@ -93,8 +93,9 @@ export async function fakePicker(page: Page, name = 'empty-test-folder'): Promis
 }
 
 /**
- * A case folder in memory, handed out by `showDirectoryPicker`, read only: `tree` maps `/`-separated paths to texts.
- * `showOpenFilePicker` hands out the file `catalog` (name and text), when given.
+ * A case folder in memory, handed out by `showDirectoryPicker`, read only: `tree` maps `/`-separated paths to texts,
+ * `times` (when given) a path to the time its file was last changed (ms; else the time it is read). `showOpenFilePicker`
+ * hands out the file `catalog` (name and text), when given.
  *
  * IndexedDB keeps a handle as a structured clone, which drops the methods of these fakes (Chrome keeps a real handle
  * whole). So that the folders used before and the catalog survive a reload as with real handles, a value read back from
@@ -103,10 +104,10 @@ export async function fakePicker(page: Page, name = 'empty-test-folder'): Promis
  */
 export async function fakeCase(
   page: Page,
-  opts: { name: string; tree: Record<string, string>; catalog?: { name: string; text: string } },
+  opts: { name: string; tree: Record<string, string>; catalog?: { name: string; text: string }; times?: Record<string, number> },
 ): Promise<void> {
-  await page.addInitScript((o: { name: string; tree: Record<string, string>; catalog?: { name: string; text: string } }) => {
-    type Node = { kind: 'file'; name: string; text: string } | { kind: 'directory'; name: string; children: Map<string, Node> };
+  await page.addInitScript((o: { name: string; tree: Record<string, string>; catalog?: { name: string; text: string }; times?: Record<string, number> }) => {
+    type Node = { kind: 'file'; name: string; text: string; time?: number } | { kind: 'directory'; name: string; children: Map<string, Node> };
     const root: Node = { kind: 'directory', name: o.name, children: new Map() };
     for (const [path, text] of Object.entries(o.tree)) {
       const parts = path.split('/');
@@ -119,7 +120,7 @@ export async function fakeCase(
         }
         at = next as Extract<Node, { kind: 'directory' }>;
       }
-      at.children.set(parts.at(-1)!, { kind: 'file', name: parts.at(-1)!, text });
+      at.children.set(parts.at(-1)!, { kind: 'file', name: parts.at(-1)!, text, time: o.times?.[path] });
     }
     // Classes, so that the methods live on the prototypes and a handle can be stored (a structured clone keeps `kind`
     // and `name`); what a handle stands for is kept in a WeakMap, never on the handle, so no text reaches IndexedDB.
@@ -135,7 +136,7 @@ export async function fakeCase(
       }
       async getFile() {
         const n = of.get(this) as Extract<Node, { kind: 'file' }>;
-        return new File([n.text], n.name);
+        return new File([n.text], n.name, n.time === undefined ? undefined : { lastModified: n.time });
       }
     }
     class FakeDir {

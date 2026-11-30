@@ -3,7 +3,7 @@
 
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
-import { fileKind, formatNumber, formatSize, isLogFile, listTree, pageLocale, KeyReader, keyName, knownRefs, linkKind, listLogs, pieces } from '../src/app/util.js';
+import { fileKind, fileTimes, findCaseFolders, formatNumber, formatSize, formatWhen, inPool, isLogFile, listTree, pageLocale, KeyReader, keyName, knownRefs, linkKind, listLogs, pieces } from '../src/app/util.js';
 
 /** Extensions as the door's `logfiles` answers them (the list itself is the core's, checked in engine.test.mjs). */
 const EXT = ['csv', 'json', 'jsonl', 'log', 'ndjson', 'out', 'txt', 'xml'];
@@ -174,5 +174,77 @@ describe('the asset view', () => {
     // each folder is followed by its own file, never by the other's
     assert.equal(paths.indexOf('resume/x'), paths.indexOf('resume') + 1);
     assert.equal(paths.indexOf('résumé/y'), paths.indexOf('résumé') + 1);
+  });
+});
+
+describe('the cases of the work repo', () => {
+  const file = (name, lastModified = 0, fail = false) => ({
+    kind: 'file',
+    name,
+    async getFile() {
+      if (fail) throw Object.assign(new Error('gone'), { name: 'NotFoundError' });
+      return { lastModified };
+    },
+  });
+  const dir = (name, kids) => ({
+    kind: 'directory',
+    name,
+    async *values() {
+      yield* kids;
+    },
+  });
+  const AREAS = [
+    { name: 'SAP', dir: ['Cases', 'SAP_Support', 'Cases'], states: ['Open', 'Closed', 'T2'] },
+    { name: 'CS', dir: ['Cases', 'CS'], states: ['Open', 'Closed', 'Solved'] },
+  ];
+
+  test('findCaseFolders: every folder below a state folder of each area, a missing area named', async () => {
+    const root = dir('WKDBook-Tricentis', [
+      dir('Cases', [
+        dir('SAP_Support', [
+          dir('Notes', [dir('999', [])]),
+          dir('Cases', [dir('Open', [dir('1268054', []), file('README.md'), dir('_archive', [])]), dir('T2', [dir('1100000', [])]), dir('Elsewhere', [dir('5', [])])]),
+        ]),
+      ]),
+      dir('Workflow', []),
+    ]);
+    const { found, missing } = await findCaseFolders(root, AREAS);
+    assert.deepEqual(found.map((f) => `${f.area}/${f.state}/${f.name}`), ['SAP/Open/1268054', 'SAP/Open/_archive', 'SAP/T2/1100000']);
+    assert.equal(found[0].handle.name, '1268054');
+    assert.deepEqual(missing, ['Cases/CS']);
+  });
+
+  test('fileTimes: every file with its time, deep folders up to the limit, a file that went away left out', async () => {
+    const c = dir('1268054', [file('Summary.md', 5), file('.case.json', 9), dir('Research', [file('Notes.md', 7), dir('deep', [file('x.md', 8)])]), file('gone.md', 1, true)]);
+    assert.deepEqual(await fileTimes(c), [['Summary.md', 5], ['.case.json', 9], ['Research/Notes.md', 7], ['Research/deep/x.md', 8]]);
+    assert.deepEqual(await fileTimes(c, 1), [['Summary.md', 5], ['.case.json', 9], ['Research/Notes.md', 7]]);
+  });
+
+  test('inPool: results in order, never more than the limit at once, each one counted', async () => {
+    let running = 0;
+    let most = 0;
+    const counted = [];
+    const out = await inPool(
+      [5, 1, 4, 2, 3],
+      2,
+      async (n, i) => {
+        running++;
+        most = Math.max(most, running);
+        await new Promise((r) => setTimeout(r, n));
+        running--;
+        return `${i}:${n}`;
+      },
+      (done) => counted.push(done),
+    );
+    assert.deepEqual(out, ['0:5', '1:1', '2:4', '3:2', '4:3']);
+    assert.equal(most, 2);
+    assert.deepEqual(counted, [1, 2, 3, 4, 5]);
+    assert.deepEqual(await inPool([], 8, async () => 1), []);
+  });
+
+  test('formatWhen: date and time as the language of the page writes them', () => {
+    const t = Date.UTC(2026, 10, 30, 16, 45);
+    assert.match(formatWhen(t, 'de'), /^\d{2}\.\d{2}\.2026, \d{2}:45$/);
+    assert.match(formatWhen(t, 'en'), /Nov.*2026/);
   });
 });

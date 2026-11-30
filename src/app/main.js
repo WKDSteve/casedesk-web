@@ -12,6 +12,11 @@
 
 const SETTINGS_KEY = 'casedesk-web.view';
 const CATALOG_KEY = 'catalog';
+const WORK_KEY = 'work';
+/** How many case folders are read at the same time (their sidecar and file times). */
+const CASE_READERS = 8;
+/** Largest sidecar the page reads; a `.case.json` is a few hundred bytes. */
+const MAX_META_BYTES = 1024 * 1024;
 const DEFAULT_SETTINGS = {
   time: 'original',
   repeats: true,
@@ -54,6 +59,9 @@ const st = {
   filters: [],
   timeOverride: null, // 'utc' while a merged view shows UTC without the setting saying so
   catalog: null, // { handle, name, text?, permission }
+  work: null, // the root of the work repo: { handle, name, permission }
+  cases: null, // the door's `cases` answer, `handles` (case key -> folder handle) and `missing` (area folders not found)
+  casesBusy: null, // { done, total } while the case folders are read
   rows: [], // top-level nodes of the view
   flat: [], // visible nodes in order
   byId: new Map(),
@@ -325,7 +333,8 @@ const sep = () => h('div', { class: 'menu-sep', role: 'separator' });
 const note = (text) => h('div', { class: 'menu-note' }, text);
 
 function fileMenu() {
-  const out = [item('Fallordner wählen …', () => chooseFolder())];
+  const out = [item('Fallordner wählen …', () => chooseFolder()), item('Startseite', () => goStart())];
+  for (const a of list(st.cases?.areas)) out.push(item(`${a.name} Cases …`, () => showCaseList(a.name)));
   const recent = st.recentList ?? [];
   if (recent.length) {
     out.push(sep(), note('Zuletzt benutzt'));
@@ -423,6 +432,9 @@ function settingsMenu() {
   return [
     item('Abstände und Lücken …', () => showSettingsDialog()),
     item('Zuletzt benutzte Ordner vergessen', () => forgetRecent(), { disabled: !(st.recentList ?? []).length }),
+    ...(pickerSupport(window) === 'ok'
+      ? [item('Arbeits-Repo wählen …', () => chooseWork()), item('Arbeits-Repo vergessen', () => forgetWork(), { disabled: !st.work })]
+      : []),
     item('Startzeile für Chrome …', () => showStartLine()),
     sep(),
     note(`casedesk-web ${PAGE.build} · ${PAGE.engine}`),
@@ -841,6 +853,222 @@ function closeLog(quiet) {
   if (!quiet) showLogPicker();
 }
 
+// ── the cases of the work repo ───────────────────────────────────────────────────────────────────────────────────
+//
+// The person chooses the root of the work repo once (its handle is kept in IndexedDB, nothing else). The page lists
+// the folders where cases may be (door `case_layout`), the door says which are cases (`cases`), then the page reads
+// each case's sidecar and the times of its files, and the door groups them and picks the ones touched last. The
+// answer stays in this page's memory only.
+
+const caseKey = (c) => `${c.area}/${c.state}/${c.short ?? c.name}`;
+
+async function loadWorkHandle() {
+  try {
+    const handle = (await st.kv.get(WORK_KEY))?.handle;
+    if (handle && handle.kind === 'directory' && typeof handle.values === 'function') {
+      st.work = { handle, name: displayName(handle.name), permission: await permissionOf(handle, 'read') };
+    }
+  } catch {
+    // no work repo kept
+  }
+}
+
+async function chooseWork() {
+  const r = await pickFolder(window, { id: 'casedesk-web-work', mode: 'read' });
+  if (r.kind === 'cancelled') return;
+  if (r.kind !== 'picked') return say(`Arbeits-Repo nicht gewählt: ${r.message}`);
+  st.work = { handle: r.handle, name: displayName(r.handle.name), permission: 'granted' };
+  st.cases = null;
+  await busy(() => st.kv.put(WORK_KEY, { handle: r.handle }));
+  await loadCases();
+}
+
+async function forgetWork() {
+  st.work = null;
+  st.cases = null;
+  await busy(() => st.kv.put(WORK_KEY, null));
+  refreshCaseViews();
+  say('Das Arbeits-Repo ist vergessen.');
+}
+
+/** The bytes of a case's sidecar, null without one (or one too big or unreadable: the case shows no title then). */
+async function readMeta(dir, name) {
+  try {
+    const f = await childFile(dir, name);
+    if (!f) return null;
+    const file = await f.getFile();
+    if (file.size > MAX_META_BYTES) return null;
+    return new Uint8Array(await file.arrayBuffer());
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Read the cases below the work repo. From a click when the browser has to ask for the permission again (after a
+ * restart), at the start when it still has it.
+ */
+async function loadCases() {
+  const w = st.work;
+  if (!w || st.casesBusy) return;
+  if (w.permission !== 'granted') {
+    w.permission = await grantAccess(w.handle, 'read');
+    if (w.permission === 'gone') return say(`${w.name}: der Ordner ist nicht mehr da`);
+    if (w.permission !== 'granted') return say(`${w.name}: kein Zugriff erlaubt`);
+  }
+  st.casesBusy = { done: 0, total: 0 };
+  refreshCaseViews();
+  await busy(
+    async () => {
+      if (!st.engine) {
+        if (!st.engineStart) throw new Error('der Lua-Kern ist noch nicht gestartet');
+        st.engine = await st.engineStart;
+      }
+      const layout = await door('case_layout');
+      const { found, missing } = await findCaseFolders(w.handle, list(layout.areas));
+      // which of the folders are cases: the door's answer on the names alone
+      const named = await door('cases', { found: found.map(({ area, state, name }) => ({ area, state, name })) });
+      const keys = new Set(list(named.areas).flatMap((a) => list(a.groups).flatMap((g) => list(g.cases).map(caseKey))));
+      const todo = found.filter((f) => keys.has(caseKey(f)));
+      st.casesBusy.total = todo.length;
+      renderCasesProgress();
+      const read = await inPool(
+        todo,
+        CASE_READERS,
+        async (f) => ({ meta: await readMeta(f.handle, layout.meta), files: await fileTimes(f.handle) }),
+        (done) => {
+          st.casesBusy.done = done;
+          renderCasesProgress();
+        },
+      );
+      const blobs = [];
+      const params = todo.map((f, i) => {
+        let meta = null;
+        if (read[i].meta) meta = blobs.push(read[i].meta);
+        return { area: f.area, state: f.state, name: f.name, meta, files: read[i].files };
+      });
+      const answer = await door('cases', { found: params }, blobs);
+      st.cases = { ...answer, missing, handles: new Map(todo.map((f) => [caseKey(f), f.handle])) };
+      const counts = list(answer.areas).map((a) => `${a.name} ${num(a.count)}`).join(', ');
+      say(`Fälle gelesen: ${counts}${missing.length ? ` (nicht gefunden: ${missing.join(', ')})` : ''}`);
+    },
+    (e) => say('Fälle nicht gelesen: ' + errText(e)),
+  );
+  st.casesBusy = null;
+  refreshCaseViews();
+}
+
+/** The start page or the list of cases again, when one of them is shown (after reading the cases). */
+function refreshCaseViews() {
+  const log = $('log');
+  if (log.querySelector(':scope > .start')) renderStart();
+  const shown = log.querySelector(':scope > .caselist');
+  if (shown) showCaseList(shown.dataset.area);
+}
+
+function renderCasesProgress() {
+  const bar = $('cases-progress');
+  if (!bar || !st.casesBusy) return;
+  const { done, total } = st.casesBusy;
+  if (total) {
+    bar.max = total;
+    bar.value = done;
+  }
+  $('cases-progress-text').textContent = total ? `${num(done)} von ${num(total)} Fällen gelesen` : 'Ordner werden gesucht …';
+}
+
+async function openCase(c) {
+  const handle = st.cases?.handles.get(caseKey(c));
+  if (!handle) return;
+  await busy(async () => {
+    await st.recent.remember(handle, Date.now());
+    await refreshRecent();
+  });
+  await useFolder(handle);
+}
+
+/** One case in a list: its number (opens it), title, company, and where wanted its state and when it was touched. */
+function caseItem(c, { state = false } = {}) {
+  const dim = (text, attrs = {}) => h('span', { class: 'dim', ...attrs }, ` · ${text}`);
+  return h(
+    'li',
+    { class: 'case' },
+    h('button', { type: 'button', class: 'link', translate: 'no', onclick: () => openCase(c) }, c.short),
+    ' ',
+    h('span', { class: 'case-title' }, c.title ?? (c.problem ? `(${c.problem})` : '—')),
+    c.company ? dim(c.company, { translate: 'no' }) : null,
+    state ? dim(c.state, { translate: 'no' }) : null,
+    typeof c.touched === 'number' ? dim(formatWhen(c.touched, pageLocale())) : null,
+  );
+}
+
+/** The part of the start page about cases: the work repo, the ones touched last, the lists of each area. */
+function casesSection() {
+  if (pickerSupport(window) !== 'ok') return null;
+  const w = st.work;
+  const out = [h('h2', { id: 'cases-heading' }, 'Fälle')];
+  if (!w) {
+    out.push(
+      h('p', { class: 'hint' }, 'Einmal den Ordner des Arbeits-Repos (', nt('WKDBook-Tricentis'), ') wählen: dann stehen hier die zuletzt berührten Fälle und alle SAP- und CS-Fälle. Gemerkt wird nur der Verweis auf den Ordner.'),
+      h('button', { type: 'button', id: 'pick-work', onclick: () => chooseWork() }, 'Arbeits-Repo wählen …'),
+    );
+  } else if (st.casesBusy) {
+    out.push(
+      h('label', { for: 'cases-progress', class: 'hint' }, 'Fälle in ', nt(w.name), ' werden gelesen'),
+      h('progress', { id: 'cases-progress' }),
+      h('p', { id: 'cases-progress-text', class: 'hint small', role: 'status' }, 'Ordner werden gesucht …'),
+    );
+  } else if (!st.cases) {
+    out.push(
+      h('p', { class: 'hint' }, 'Arbeits-Repo ', nt(w.name), w.permission === 'granted' ? '' : ' (der Browser fragt einmal nach dem Zugriff)'),
+      h('button', { type: 'button', id: 'load-cases', class: 'primary', onclick: () => loadCases() }, 'Fälle laden'),
+    );
+  } else {
+    const c = st.cases;
+    const recent = list(c.recent);
+    out.push(
+      h('h3', {}, 'Zuletzt berührt'),
+      recent.length ? h('ol', { class: 'case-list', id: 'recent-cases' }, recent.map((r) => caseItem(r, { state: true }))) : h('p', { class: 'hint' }, 'Kein Fall mit Dateien gefunden.'),
+      h('p', { class: 'hint small' }, 'Wie ', nt(':Cases recent'), ' in Neovim: es zählt die jüngste Datei im Fallordner, ', nt('.json'), '-Dateien nicht.'),
+      h(
+        'div',
+        { class: 'buttons' },
+        list(c.areas).map((a) => h('button', { type: 'button', id: `cases-${a.name}`, onclick: () => showCaseList(a.name) }, `${a.name} Cases (${num(a.count)})`)),
+        h('button', { type: 'button', id: 'reload-cases', onclick: () => loadCases() }, 'Neu lesen'),
+      ),
+      list(c.missing).length ? h('p', { class: 'hint' }, 'Nicht gefunden in ', nt(w.name), ': ', list(c.missing).map((m) => nt(`${m}/`))) : null,
+    );
+  }
+  return h('section', { class: 'cases', 'aria-labelledby': 'cases-heading' }, out);
+}
+
+function goStart() {
+  closeLog(true);
+  dropPreview();
+  renderStart();
+}
+
+/** All cases of an area, by state (in the order of casedesk.nvim), each a link that opens it. */
+function showCaseList(name) {
+  const a = list(st.cases?.areas).find((x) => x.name === name);
+  if (!a) return goStart();
+  closeLog(true);
+  dropPreview();
+  const groups = list(a.groups);
+  $('log').replaceChildren(
+    h(
+      'div',
+      { class: 'caselist', dataset: { area: name } },
+      h('h1', {}, nt(name), ' Cases'),
+      h('p', { class: 'hint' }, `${num(a.count)} Fälle, alle Zustände. `, h('button', { type: 'button', class: 'link', onclick: () => goStart() }, 'Zur Startseite')),
+      groups.length ? null : h('p', { class: 'hint' }, 'Keine Fälle in diesem Bereich.'),
+      groups.flatMap((g) => [h('h2', {}, nt(g.state), ` (${num(list(g.cases).length)})`), h('ul', { class: 'case-list' }, list(g.cases).map((c) => caseItem(c)))]),
+    ),
+  );
+  renderSidebar();
+  renderStatus();
+}
+
 // ── catalog ──────────────────────────────────────────────────────────────────────────────────────────────────────
 
 async function loadCatalogHandle() {
@@ -996,6 +1224,7 @@ function renderStart() {
           'und speichert keine Inhalte im Browser (nur den Ordner-Verweis und Ansichtseinstellungen).',
       ),
       h('button', { type: 'button', id: 'pick', class: 'primary', onclick: () => chooseFolder() }, 'Fallordner wählen …'),
+      casesSection(),
       recent.length
         ? h(
             'div',
@@ -1679,6 +1908,7 @@ async function main() {
   st.recent = new RecentFolders(st.kv);
   await refreshRecent();
   await loadCatalogHandle();
+  if (pickerSupport(window) === 'ok') await loadWorkHandle();
   renderStart();
   say('Lua-Kern startet …');
   try {
@@ -1690,7 +1920,10 @@ async function main() {
   } catch (e) {
     say('Der Lua-Kern startet nicht: ' + errText(e));
     document.body.dataset.state = 'fail';
+    return;
   }
+  // the cases of the work repo, when the browser still allows reading it (a reload; after a restart it asks: a click)
+  if (st.work?.permission === 'granted') await loadCases();
 }
 
 main();

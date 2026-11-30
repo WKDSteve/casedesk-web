@@ -369,3 +369,102 @@ test('the Case menu: assets by folder, a picture, a text, a copy for the system 
 
   await clean(page, watch);
 });
+
+const SAP = 'Cases/SAP_Support/Cases';
+const T0 = Date.UTC(2026, 10, 30, 8, 0);
+const HOUR = 3_600_000;
+/** An invented work repo: three SAP cases in three states, one CS case, a folder that is no case, one that is no area. */
+const WORK = {
+  [`${SAP}/Open/1268054/.case.json`]: JSON.stringify({ title: 'Anmeldung schlägt fehl', company: 'Invented AG' }),
+  [`${SAP}/Open/1268054/Summary.md`]: '# Summary of an invented case',
+  [`${SAP}/Open/1268054/assets/browserstack-device.log`]: fx['browserstack-device.log'],
+  [`${SAP}/Open/_archive/old.md`]: 'not a case',
+  [`${SAP}/Closed/1100000/.case.json`]: JSON.stringify({ title: 'A closed invented case' }),
+  [`${SAP}/Closed/1100000/Notes.md`]: 'notes',
+  [`${SAP}/T2/1000001/Notes.md`]: 'notes',
+  'Cases/SAP_Support/Notes/n.md': 'not below a state',
+  'Cases/CS/Solved/42/.case.json': JSON.stringify({ title: 'Ein erfundener CS-Fall' }),
+  'Cases/CS/Solved/42/a.md': 'a',
+};
+const WORK_TIMES = {
+  [`${SAP}/Open/1268054/.case.json`]: T0 + 9 * HOUR, // the newest file, but a .json file does not count
+  [`${SAP}/Open/1268054/Summary.md`]: T0 + 3 * HOUR,
+  [`${SAP}/Open/1268054/assets/browserstack-device.log`]: T0,
+  [`${SAP}/Closed/1100000/Notes.md`]: T0 + 2 * HOUR,
+  [`${SAP}/T2/1000001/Notes.md`]: T0 + HOUR,
+  'Cases/CS/Solved/42/a.md': T0 + 4 * HOUR,
+};
+
+test('the cases of the work repo: touched last, all SAP and CS cases by state, one opened; a reload reads them again', async ({ page }) => {
+  await spyOnIndexedDb(page);
+  await fakeCase(page, { name: 'WKDBook-Tricentis', tree: WORK, times: WORK_TIMES });
+  const watch = await watchPage(page, 'casedesk.html');
+  await page.goto(pageUrl('casedesk.html'));
+  await expect(page.locator('body')).toHaveAttribute('data-state', 'ready', { timeout: 30_000 });
+
+  const cases = page.locator('.start .cases');
+  await expect(cases.getByRole('heading', { name: 'Fälle' })).toBeVisible();
+  await page.locator('#pick-work').click();
+  const recent = page.locator('#recent-cases > li');
+  await expect(recent).toHaveCount(4);
+  await expect(recent.locator('.link')).toHaveText(['42', '1268054', '1100000', '1000001']);
+  await expect(recent.nth(1)).toContainText('Anmeldung schlägt fehl');
+  await expect(recent.nth(1)).toContainText('Invented AG');
+  await expect(recent.nth(1)).toContainText('Open');
+  await expect(recent.nth(3)).toContainText('—');
+  await expect(cases).toContainText(':Cases recent');
+  await expect(page.locator('#message')).toHaveText('Fälle gelesen: SAP 3, CS 1');
+
+  // all SAP cases, by state in the order of casedesk.nvim
+  await expect(page.locator('#cases-SAP')).toHaveText('SAP Cases (3)');
+  await expect(page.locator('#cases-CS')).toHaveText('CS Cases (1)');
+  await page.locator('#cases-SAP').click();
+  const list = page.locator('.caselist');
+  await expect(list.getByRole('heading', { level: 1 })).toHaveText('SAP Cases');
+  await expect(list.getByRole('heading', { level: 2 })).toHaveText(['Open (1)', 'Closed (1)', 'T2 (1)']);
+  await expect(list).toContainText('A closed invented case');
+  await expect(list).not.toContainText('_archive');
+
+  // the CS cases from the File menu
+  await page.locator('#menubutton-file').click();
+  await page.getByRole('menuitem', { name: 'CS Cases …' }).click();
+  await expect(list.getByRole('heading', { level: 2 })).toHaveText(['Solved (1)']);
+  await expect(list).toContainText('Ein erfundener CS-Fall');
+
+  // a case opens as a case folder: its logs under assets/
+  await page.locator('#menubutton-file').click();
+  await page.getByRole('menuitem', { name: 'SAP Cases …' }).click();
+  await list.getByRole('button', { name: '1268054', exact: true }).click();
+  await expect(page.locator('#logs')).toContainText('browserstack-device.log');
+  await expect(page.locator('#where')).toHaveText('1268054');
+
+  // kept: the handle of the work repo (and of the case folder used), no title, no company, no text of a case
+  const writes = await clean(page, watch);
+  expect(writes.some((w) => w.json.includes('WKDBook-Tricentis'))).toBe(true);
+  for (const w of writes) for (const s of ['Anmeldung', 'Invented AG', 'closed invented', 'erfundener', 'Summary of']) expect(w.json).not.toContain(s);
+
+  // a reload: the browser still allows reading the work repo, the cases come without a click
+  await page.reload();
+  await expect(page.locator('body')).toHaveAttribute('data-state', 'ready', { timeout: 30_000 });
+  await expect(page.locator('#recent-cases > li .link')).toHaveText(['42', '1268054', '1100000', '1000001']);
+  await page.locator('#menubutton-settings').click();
+  await page.getByRole('menuitem', { name: 'Arbeits-Repo vergessen' }).click();
+  await expect(page.locator('#pick-work')).toBeVisible();
+  await expect(page.locator('#recent-cases')).toHaveCount(0);
+  await clean(page, watch);
+});
+
+test('without showDirectoryPicker the start page stays as it was: no cases part', async ({ page }) => {
+  await spyOnIndexedDb(page);
+  await page.addInitScript(() => {
+    delete (window as unknown as Record<string, unknown>).showDirectoryPicker;
+  });
+  const watch = await watchPage(page, 'casedesk.html');
+  await page.goto(pageUrl('casedesk.html'));
+  await expect(page.locator('body')).toHaveAttribute('data-state', 'ready', { timeout: 30_000 });
+  await expect(page.locator('#pick')).toBeVisible();
+  await expect(page.locator('.cases')).toHaveCount(0);
+  await page.locator('#menubutton-settings').click();
+  await expect(page.getByRole('menuitem', { name: 'Arbeits-Repo wählen …' })).toHaveCount(0);
+  await clean(page, watch);
+});
