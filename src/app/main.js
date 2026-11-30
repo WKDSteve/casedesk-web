@@ -2181,8 +2181,14 @@ async function openBoard(entry) {
     paths.splice(0, paths.length, ...o.paths);
     page = Math.min(page, doc.pages.length - 1);
   };
+  // the view onto the board: the corner it shows and the scale (1 = the whole board fits the canvas)
+  const view = { x: 0, y: 0, s: 1 };
   const draw = (live) => {
     const pg = doc.pages[page];
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.fillStyle = palette.rule;
+    ctx.fillRect(0, 0, 1600, 1000);
+    ctx.setTransform(view.s, 0, 0, view.s, -view.x * view.s, -view.y * view.s);
     ctx.fillStyle = palette.paper;
     ctx.fillRect(0, 0, 1600, 1000);
     if (pg.background !== 'none') {
@@ -2201,45 +2207,109 @@ async function openBoard(entry) {
       ctx.fill(new Path2D(d));
     });
     ctx.globalAlpha = 1;
-    if (live && live.points.length >= 3) {
-      ctx.strokeStyle = tool === 'eraser' ? 'rgba(128,128,128,0.6)' : palette.colors[color];
+    for (const pts of live?.pan ? [] : live?.shape ? live.shape : live ? [live.points] : []) {
+      if (pts.length < 3) continue;
+      ctx.strokeStyle = live.eraser ? 'rgba(128,128,128,0.6)' : palette.colors[color];
       ctx.globalAlpha = tool === 'marker' ? 0.35 : 1;
-      ctx.lineWidth = tool === 'eraser' ? 20 : tool === 'marker' ? width * 4 : width;
+      ctx.lineWidth = live.eraser ? 20 : tool === 'marker' ? width * 4 : width;
       ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
       ctx.beginPath();
-      for (let i = 0; i < live.points.length; i += 3) (i ? ctx.lineTo : ctx.moveTo).call(ctx, live.points[i], live.points[i + 1]);
+      for (let i = 0; i < pts.length; i += 3) (i ? ctx.lineTo : ctx.moveTo).call(ctx, pts[i], pts[i + 1]);
       ctx.stroke();
       ctx.globalAlpha = 1;
     }
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
     pageInfo.textContent = `Seite ${page + 1} von ${doc.pages.length}`;
+    zoomInfo.textContent = `${Math.round(view.s * 100)} %`;
     undoBtn.disabled = !past.length;
     redoBtn.disabled = !future.length;
   };
-  const at = (ev) => {
+  // a point of the canvas element (in its pixels) and of the board under it
+  const onCanvas = (ev) => {
     const r = canvas.getBoundingClientRect();
     return [((ev.clientX - r.left) * 1600) / r.width, ((ev.clientY - r.top) * 1000) / r.height];
   };
+  const at = (ev) => {
+    const [cx, cy] = onCanvas(ev);
+    return [view.x + cx / view.s, view.y + cy / view.s];
+  };
+  // keep the view on the board: never smaller than the whole of it, never past its edges
+  const clampView = () => {
+    view.s = Math.min(8, Math.max(1, view.s));
+    view.x = Math.min(1600 - 1600 / view.s, Math.max(0, view.x));
+    view.y = Math.min(1000 - 1000 / view.s, Math.max(0, view.y));
+  };
+  const zoomAt = (factor, cx = 800, cy = 500) => {
+    const bx = view.x + cx / view.s;
+    const by = view.y + cy / view.s;
+    view.s *= factor;
+    clampView();
+    view.x = bx - cx / view.s;
+    view.y = by - cy / view.s;
+    clampView();
+    draw();
+  };
+  canvas.addEventListener(
+    'wheel',
+    (ev) => {
+      ev.preventDefault();
+      if (ev.ctrlKey) {
+        const [cx, cy] = onCanvas(ev);
+        return zoomAt(ev.deltaY < 0 ? 1.15 : 1 / 1.15, cx, cy);
+      }
+      view.x += ev.deltaX / view.s;
+      view.y += ev.deltaY / view.s;
+      clampView();
+      draw();
+    },
+    { passive: false },
+  );
   let live = null;
   let penSeen = false;
+  const pressure = (ev) => (ev.pointerType === 'pen' && ev.pressure > 0 ? Math.min(1, ev.pressure) : 0.5);
   canvas.addEventListener('pointerdown', (ev) => {
     if (ev.pointerType === 'pen') penSeen = true;
-    if (ev.pointerType === 'touch' && penSeen) return;
     canvas.setPointerCapture(ev.pointerId);
+    // once a pen was seen a finger only moves the view (the palm rests on the screen), as in tasks-desktop
+    if (tool === 'hand' || ev.button === 1 || (ev.pointerType === 'touch' && penSeen)) {
+      const [cx, cy] = onCanvas(ev);
+      live = { pan: true, cx, cy, vx: view.x, vy: view.y };
+      return;
+    }
     const [x, y] = at(ev);
     const eraser = tool === 'eraser' || (ev.pointerType === 'pen' && (ev.button === 5 || (ev.buttons & 32) !== 0));
-    live = { eraser, points: [x, y, ev.pointerType === 'pen' && ev.pressure > 0 ? Math.min(1, ev.pressure) : 0.5] };
+    live = { eraser, x, y, shape: SHAPES.includes(tool) && !eraser ? [] : null, points: [x, y, pressure(ev)] };
   });
   canvas.addEventListener('pointermove', (ev) => {
     if (!live) return;
+    if (live.pan) {
+      const [cx, cy] = onCanvas(ev);
+      view.x = live.vx - (cx - live.cx) / view.s;
+      view.y = live.vy - (cy - live.cy) / view.s;
+      clampView();
+      return draw();
+    }
     const [x, y] = at(ev);
-    live.points.push(x, y, ev.pointerType === 'pen' && ev.pressure > 0 ? Math.min(1, ev.pressure) : 0.5);
+    if (live.shape) live.shape = shapeStrokes(tool, live.x, live.y, x, y);
+    else live.points.push(x, y, pressure(ev));
     draw(live);
   });
   const finish = async () => {
     const done = live;
     live = null;
-    if (!done) return;
+    if (!done || done.pan) return;
     const pg = doc.pages[page];
+    if (done.shape) {
+      const strokes = done.shape.filter((pts) => pts.length >= 6).map((points) => ({ tool: 'pen', color, width, points }));
+      if (!strokes.length) return draw();
+      const ds = [];
+      for (const stroke of strokes) ds.push((await door('ink', { op: 'path', stroke })).d);
+      record();
+      pg.strokes.push(...strokes);
+      (paths[page] ??= []).push(...ds);
+      return draw();
+    }
     if (done.eraser) {
       const trail = [];
       for (let i = 0; i < done.points.length; i += 3) trail.push(done.points[i], done.points[i + 1]);
@@ -2262,6 +2332,7 @@ async function openBoard(entry) {
   canvas.addEventListener('pointerup', finish);
   canvas.addEventListener('pointercancel', finish);
   const pageInfo = h('span', { class: 'dim', role: 'status' });
+  const zoomInfo = h('span', { class: 'dim', id: 'ink-zoom', role: 'status', 'aria-live': 'polite' });
   const undoBtn = h('button', { type: 'button', id: 'ink-undo', onclick: () => (future.push(snapshot()), restore(past.pop()), draw()) }, 'Rückgängig');
   const redoBtn = h('button', { type: 'button', id: 'ink-redo', onclick: () => (past.push(snapshot()), restore(future.pop()), draw()) }, 'Wiederholen');
   const choice = (label, items, value, set) =>
@@ -2303,7 +2374,12 @@ async function openBoard(entry) {
     h(
       'div',
       { class: 'mark-bar' },
-      choice('Werkzeug', [['pen', 'Stift'], ['marker', 'Marker'], ['eraser', 'Radierer']], tool, (v) => (tool = v)),
+      choice(
+        'Werkzeug',
+        [['pen', 'Stift'], ['marker', 'Marker'], ['line', 'Linie'], ['rect', 'Rechteck'], ['arrow', 'Pfeil'], ['eraser', 'Radierer'], ['hand', 'Verschieben']],
+        tool,
+        (v) => (tool = v),
+      ),
       choice('Farbe', Object.keys(INK_TOKENS).map((t) => [t, '●', `color: ${palette.colors[t]}`]), color, (v) => (color = v)),
       choice('Breite', INK_WIDTHS.map((w) => [w, `${w}`]), width, (v) => (width = Number(v))),
       h(
@@ -2338,6 +2414,10 @@ async function openBoard(entry) {
         },
         'Neue Seite',
       ),
+      h('button', { type: 'button', id: 'ink-zoom-out', 'aria-label': 'Verkleinern', onclick: () => zoomAt(1 / 1.25) }, '−'),
+      zoomInfo,
+      h('button', { type: 'button', id: 'ink-zoom-in', 'aria-label': 'Vergrößern', onclick: () => zoomAt(1.25) }, '+'),
+      h('button', { type: 'button', id: 'ink-fit', onclick: () => ((view.x = view.y = 0), (view.s = 1), draw()) }, 'Ganze Tafel'),
       undoBtn,
       redoBtn,
       save,

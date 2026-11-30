@@ -207,6 +207,49 @@ test('a whiteboard: drawn, saved in the format of tasks-desktop with its preview
   await clean(page, watch);
 });
 
+test('a whiteboard zooms and moves; a rectangle and an arrow are drawn as strokes where the board was', async ({ page }) => {
+  const watch = await openAssets(page);
+  await page.locator('#menubutton-case').click();
+  await page.getByRole('menuitem', { name: 'Whiteboard …' }).click();
+  await page.locator('#board-new').click();
+  const canvas = page.locator('.ink-canvas');
+  const box = (await canvas.boundingBox())!;
+  const drag = async (fx0: number, fy0: number, fx1: number, fy1: number) => {
+    await page.mouse.move(box.x + box.width * fx0, box.y + box.height * fy0);
+    await page.mouse.down();
+    for (let i = 1; i <= 5; i++) await page.mouse.move(box.x + box.width * (fx0 + ((fx1 - fx0) * i) / 5), box.y + box.height * (fy0 + ((fy1 - fy0) * i) / 5));
+    await page.mouse.up();
+  };
+  // zoomed in around the middle: the canvas shows the board from (160, 100) at 125 %
+  await page.locator('#ink-zoom-in').click();
+  await expect(page.locator('#ink-zoom')).toHaveText('125 %');
+  await page.getByLabel('Rechteck').check();
+  await drag(0.25, 0.25, 0.75, 0.75);
+  // moved by a tenth of the canvas to the left: the view starts 128 units further right, at x 288
+  await page.getByLabel('Verschieben').check();
+  await drag(0.55, 0.5, 0.45, 0.5);
+  await page.getByLabel('Pfeil').check();
+  await drag(0.25, 0.5, 0.5, 0.5);
+  await page.locator('#ink-save').click();
+  const boardFile = async () => Object.keys(await caseFiles(page)).find((p) => /^Research\/Whiteboard\/board-[\d-]+\.ink\.json$/.test(p));
+  await expect.poll(boardFile).toBeTruthy();
+  const strokes = JSON.parse((await caseFiles(page))[(await boardFile())!]).pages[0].strokes;
+  expect(strokes).toHaveLength(3);
+  for (const s of strokes) expect(s.tool).toBe('pen');
+  const near = (a: number, b: number) => expect(Math.abs(a - b)).toBeLessThan(4);
+  const [rect, shaft, head] = strokes.map((s: { points: number[] }) => s.points);
+  near(rect[0], 480), near(rect[1], 300);
+  near(rect.at(-3), 480), near(rect.at(-2), 300);
+  near(Math.max(...rect.filter((_: number, i: number) => i % 3 === 0)), 1120);
+  near(shaft[0], 288 + 320), near(shaft[1], 500);
+  near(shaft.at(-3), 288 + 640);
+  expect(head.length).toBeGreaterThan(6);
+  // the whole board again
+  await page.locator('#ink-fit').click();
+  await expect(page.locator('#ink-zoom')).toHaveText('100 %');
+  await clean(page, watch);
+});
+
 test('writing is allowed by a click: a drop asks first, then the file lands', async ({ page }) => {
   await spyOnIndexedDb(page);
   await fakeCase(page, { name: '300001-folder', tree: CASE, writable: true, askWrite: true });

@@ -90,7 +90,9 @@ right to write (a click on *Schreiben erlauben* when the page needs it); without
   *Papierkorb* lists it, *Zurückholen* puts it back where it was (under a free name if that one is taken again). Only you
   delete for good, in the file manager.
 - **Whiteboard**: *Fall → Whiteboard …* lists the boards of `Research/Whiteboard/` and makes a new one: pen, marker,
-  eraser, colours, pages, a background (none, lines, grid), undo. *Speichern* writes `name.ink.json` (the format of
+  line, rectangle and arrow (kept as strokes: the format holds nothing else, so no text), eraser, colours, pages, a
+  background (none, lines, grid), undo; *Verschieben*, the mouse wheel and Ctrl with it move and zoom the board (once a
+  pen was used, a finger only moves it, as in tasks-desktop). *Speichern* writes `name.ink.json` (the format of
   tasks-desktop, `tasks-ink/1`, so a board opens in both) and `name.svg` beside it; a board saves back into its own file.
 
 The names (safe on every system, free, the path in the trash), the board format and its drawing come from casedesk.nvim's

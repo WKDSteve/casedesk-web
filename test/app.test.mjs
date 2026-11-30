@@ -3,7 +3,7 @@
 
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
-import { baseOf, columnName, fileKind, fitScale, joinPath, parentOf, zoomStep, fileTimes, findCaseFolders, formatNumber, formatSize, formatWhen, inPool, relativePath, isLogFile, listTree, pageLocale, KeyReader, keyName, knownRefs, linkKind, listLogs, pieces } from '../src/app/util.js';
+import { baseOf, SHAPES, shapeStrokes, columnName, fileKind, fitScale, joinPath, parentOf, zoomStep, fileTimes, findCaseFolders, formatNumber, formatSize, formatWhen, inPool, relativePath, isLogFile, listTree, pageLocale, KeyReader, keyName, knownRefs, linkKind, listLogs, pieces } from '../src/app/util.js';
 
 /** Extensions as the door's `logfiles` answers them (the list itself is the core's, checked in engine.test.mjs). */
 const EXT = ['csv', 'json', 'jsonl', 'log', 'ndjson', 'out', 'txt', 'xml'];
@@ -284,5 +284,22 @@ describe('writing into the case and zoom', () => {
     assert.equal(fitScale(100, 50, 400, 400), 1);
     assert.equal(fitScale(2000, 1000, 500, 500), 0.25);
     assert.equal(fitScale(0, 0, 500, 500), 1);
+  });
+
+  test('whiteboard shapes are strokes: a line, a closed rectangle, an arrow as shaft and head', () => {
+    const [line] = shapeStrokes('line', 0, 0, 16, 0);
+    assert.deepEqual(line, [0, 0, 0.5, 8, 0, 0.5, 16, 0, 0.5]);
+    const rect = shapeStrokes('rect', 0, 0, 8, 8);
+    assert.equal(rect.length, 1);
+    assert.deepEqual(rect[0].slice(0, 3), rect[0].slice(-3), 'the rectangle closes');
+    assert.equal(rect[0].length / 3, 5);
+    const arrow = shapeStrokes('arrow', 0, 0, 120, 0);
+    assert.equal(arrow.length, 2);
+    const head = arrow[1];
+    assert.ok(head.some((v, i) => i % 3 === 0 && v === 120), 'the head meets the tip');
+    assert.ok(head[1] * head.at(-2) < 0, 'one barb on each side');
+    assert.deepEqual(shapeStrokes('line', 5, 5, 5, 5), [], 'a click draws no shape');
+    assert.deepEqual(shapeStrokes('circle', 0, 0, 9, 9), []);
+    assert.deepEqual(SHAPES, ['line', 'rect', 'arrow']);
   });
 });

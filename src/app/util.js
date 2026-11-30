@@ -35,6 +35,37 @@ export function fitScale(w, h, bw, bh) {
   return Math.min(1, bw / w, bh / h);
 }
 
+/** The shapes of the whiteboard: drawn as strokes, the only thing the board format (`tasks-ink/1`) holds. */
+export const SHAPES = ['line', 'rect', 'arrow'];
+
+/**
+ * The strokes (each a flat list of x, y, pressure) of a shape dragged from (x0, y0) to (x1, y1): a line, a rectangle
+ * or an arrow (its shaft and its head). The points lie 8 units apart, so that the outline keeps the corners.
+ */
+export function shapeStrokes(kind, x0, y0, x1, y1) {
+  const len = Math.hypot(x1 - x0, y1 - y0);
+  let lines;
+  if (kind === 'rect') lines = [[[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]]];
+  else if (kind === 'arrow') {
+    const a = Math.atan2(y1 - y0, x1 - x0);
+    const l = Math.min(40, len / 3);
+    const head = (turn) => [x1 - l * Math.cos(a + turn), y1 - l * Math.sin(a + turn)];
+    lines = [[[x0, y0], [x1, y1]], [head(0.5), [x1, y1], head(-0.5)]];
+  } else if (kind === 'line') lines = [[[x0, y0], [x1, y1]]];
+  else return [];
+  if (len < 1) return [];
+  return lines.map((corners) => {
+    const out = [corners[0][0], corners[0][1], 0.5];
+    for (let i = 1; i < corners.length; i++) {
+      const [px, py] = corners[i - 1];
+      const [x, y] = corners[i];
+      const n = Math.max(1, Math.ceil(Math.hypot(x - px, y - py) / 8));
+      for (let k = 1; k <= n; k++) out.push(px + ((x - px) * k) / n, py + ((y - py) * k) / n, 0.5);
+    }
+    return out;
+  });
+}
+
 /** Largest file the page reads (`casedesk.web.api.MAX_TEXT`). */
 export const MAX_LOG_BYTES = 64 * 1024 * 1024;
 
