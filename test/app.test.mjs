@@ -3,7 +3,7 @@
 
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
-import { fileKind, fileTimes, findCaseFolders, formatNumber, formatSize, formatWhen, inPool, isLogFile, listTree, pageLocale, KeyReader, keyName, knownRefs, linkKind, listLogs, pieces } from '../src/app/util.js';
+import { columnName, fileKind, fileTimes, findCaseFolders, formatNumber, formatSize, formatWhen, inPool, relativePath, isLogFile, listTree, pageLocale, KeyReader, keyName, knownRefs, linkKind, listLogs, pieces } from '../src/app/util.js';
 
 /** Extensions as the door's `logfiles` answers them (the list itself is the core's, checked in engine.test.mjs). */
 const EXT = ['csv', 'json', 'jsonl', 'log', 'ndjson', 'out', 'txt', 'xml'];
@@ -246,5 +246,24 @@ describe('the cases of the work repo', () => {
     const t = Date.UTC(2026, 10, 30, 16, 45);
     assert.match(formatWhen(t, 'de'), /^\d{2}\.\d{2}\.2026, \d{2}:45$/);
     assert.match(formatWhen(t, 'en'), /Nov.*2026/);
+  });
+});
+
+describe('documents in the preview', () => {
+  test('columnName: A, Z, AA, AZ, BA, XFD', () => {
+    assert.deepEqual([1, 26, 27, 52, 53, 16384].map(columnName), ['A', 'Z', 'AA', 'AZ', 'BA', 'XFD']);
+  });
+
+  test('relativePath: a picture a Markdown file names, seen from its folder; no address, no way out of the root', () => {
+    assert.equal(relativePath('notes/a.md', 'img/x.png'), 'notes/img/x.png');
+    assert.equal(relativePath('notes/a.md', './img/x.png'), 'notes/img/x.png');
+    assert.equal(relativePath('notes/sub/a.md', '../x.png'), 'notes/x.png');
+    assert.equal(relativePath('a.md', 'my%20shot.png'), 'my shot.png');
+    assert.equal(relativePath('a.md', 'bad%zz.png'), 'bad%zz.png', 'a % that starts no escape stays');
+    assert.equal(relativePath('a.md', 'x.png?v=1#top'), 'x.png');
+    assert.equal(relativePath('notes/a.md', '/root.png'), 'root.png');
+    for (const t of ['https://e.invalid/x.png', 'data:image/png;base64,AA', '//host/x.png', 'javascript:alert(1)', '', '../../x.png']) {
+      assert.equal(relativePath('notes/a.md', t), null, t);
+    }
   });
 });

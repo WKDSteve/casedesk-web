@@ -207,6 +207,42 @@ export async function inPool(items, limit, fn, onDone) {
   return out;
 }
 
+/** The name of a spreadsheet column: 1 -> `A`, 27 -> `AA`. */
+export function columnName(n) {
+  let s = '';
+  for (let x = n; x > 0; x = Math.floor((x - 1) / 26)) s = String.fromCharCode(65 + ((x - 1) % 26)) + s;
+  return s;
+}
+
+/**
+ * A path a document names (`img/a.png`, `../b.svg`), seen from the folder of the document `from` (both `/`-separated,
+ * relative to the same root); null for an address (`https:`, `data:`) or one that leaves the root.
+ * @param {string} from
+ * @param {string} target
+ * @returns {string | null}
+ */
+export function relativePath(from, target) {
+  const t = String(target).trim();
+  if (!t || /^[a-z][a-z0-9+.-]*:/i.test(t) || t.startsWith('//')) return null;
+  const parts = t.startsWith('/') ? [] : String(from).split('/').slice(0, -1);
+  for (const p of t.split(/[?#]/)[0].split('/')) {
+    if (p === '' || p === '.') continue;
+    if (p === '..') {
+      if (!parts.length) return null;
+      parts.pop();
+    } else {
+      let name = p;
+      try {
+        name = decodeURIComponent(p);
+      } catch {
+        // a `%` that starts no escape stays as written
+      }
+      parts.push(name);
+    }
+  }
+  return parts.join('/');
+}
+
 const dateFormats = new Map();
 
 /** A point in time (ms) as people of `locale` write date and time: `30.11.2026, 17:45` in German. */

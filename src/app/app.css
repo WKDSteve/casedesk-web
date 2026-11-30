@@ -907,6 +907,148 @@ kbd {
   font-size: 12px;
 }
 
+/* ── documents in the preview: Word, PowerPoint, Markdown, Excel ── */
+
+.doc-body {
+  max-height: 70vh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  line-height: 1.45;
+}
+
+.doc-body p,
+.doc-body li {
+  white-space: pre-wrap;
+  tab-size: 4;
+}
+
+.doc-body p {
+  margin: 0 0 6px;
+}
+
+.doc-body .doc-empty {
+  margin: 0;
+}
+
+.doc-body li > p {
+  margin: 0;
+}
+
+.doc-body .doc-h {
+  margin: 14px 0 6px;
+  text-wrap: balance;
+}
+
+.doc-body blockquote {
+  margin: 6px 0;
+  padding-left: 10px;
+  border-left: 3px solid var(--line);
+  color: var(--dim);
+}
+
+.doc-body code,
+.doc-code {
+  font-family: var(--mono);
+  font-size: 0.92em;
+}
+
+.doc-code {
+  white-space: pre-wrap;
+  background: var(--panel);
+  padding: 6px 8px;
+  border-radius: 4px;
+}
+
+.doc-section {
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 8px 12px;
+  margin: 0 0 10px;
+  background: var(--panel);
+}
+
+.doc-section h3 {
+  margin: 0 0 6px;
+  font-size: 15px;
+}
+
+.doc-section .doc-section {
+  background: var(--bg);
+}
+
+.doc-image {
+  max-width: 100%;
+  height: auto;
+  background: #fff;
+}
+
+.doc-figure {
+  margin: 6px 0;
+}
+
+.img-missing {
+  color: var(--dim);
+  font-family: var(--mono);
+  font-size: 0.9em;
+}
+
+.table-wrap {
+  overflow: auto;
+  max-width: 100%;
+  margin: 6px 0;
+}
+
+.doc-table,
+.sheet {
+  border-collapse: collapse;
+}
+
+.doc-table td,
+.doc-table th,
+.sheet td,
+.sheet th {
+  border: 1px solid var(--line);
+  padding: 2px 6px;
+  vertical-align: top;
+  text-align: left;
+}
+
+.doc-table th {
+  background: var(--panel);
+}
+
+.sheet-wrap {
+  max-height: 65vh;
+}
+
+.sheet td {
+  white-space: pre-wrap;
+  max-width: 40ch;
+}
+
+.sheet td.num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.sheet thead th {
+  position: sticky;
+  top: 0;
+  background: var(--panel);
+  font-weight: 600;
+  font-family: var(--mono);
+}
+
+.sheet tbody th {
+  position: sticky;
+  left: 0;
+  background: var(--panel);
+  color: var(--dim);
+  font-family: var(--mono);
+  font-weight: 400;
+  text-align: right;
+}
+
 @media (max-width: 720px) {
   .assets-body {
     grid-template-columns: 1fr;

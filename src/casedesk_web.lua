@@ -780,6 +780,59 @@ local function stream_view(p, blobs)
   }
 end
 
+--- A document for a preview: Markdown (read as a log is read) as the document model of
+--- `casedesk.markdown`, a Word, Excel or PowerPoint file (its bytes as they are) through
+--- `casedesk.office`. A file of another kind is `unsupported`; one that cannot be read says why.
+---@param p table  `{ name, blob }`
+---@param blobs string[]
+---@return table
+local function doc_view(p, blobs)
+  if type(p) ~= "table" or type(p.name) ~= "string" or p.name == "" then
+    bad("params.name (a string) is needed")
+  end
+  local ext = (p.name:match("%.(%w+)$") or ""):lower()
+  if ext == "md" or ext == "markdown" then
+    local text = blob(blobs, p.blob, "doc")
+    return {
+      kind = "casedesk-web.doc_view",
+      schema = M.SCHEMA,
+      doc = "markdown",
+      blocks = require("casedesk.markdown").model(text),
+      images = {},
+    }
+  end
+  local office = require("casedesk.office")
+  if not office.kind(p.name) then
+    error({ code = "unsupported", message = "no preview for " .. p.name })
+  end
+  local bytes = type(p.blob) == "number" and blobs[p.blob] or nil
+  if type(bytes) ~= "string" then
+    bad("doc: blob " .. tostring(p.blob) .. " is not there")
+  end
+  local v, err = office.view(p.name, bytes)
+  if not v then
+    error({ code = "unreadable", message = tostring(err) })
+  end
+  local images = {}
+  for i, im in ipairs(v.images or {}) do
+    images[i] = {
+      part = im.part,
+      mime = im.mime or vim.NIL,
+      start = im.start or vim.NIL,
+      packed = im.packed or vim.NIL,
+      method = im.method or vim.NIL,
+    }
+  end
+  return {
+    kind = "casedesk-web.doc_view",
+    schema = M.SCHEMA,
+    doc = v.kind,
+    blocks = v.blocks or vim.NIL,
+    sheets = v.sheets or vim.NIL,
+    images = images,
+  }
+end
+
 --- The methods of the door. `params` is the decoded `params` of the request, `blobs` the texts handed in beside it.
 local METHODS = {
   hello = function()
@@ -812,6 +865,7 @@ local METHODS = {
   cases = cases_of,
   stream_files = stream_files,
   stream_view = stream_view,
+  doc_view = doc_view,
   open = open,
   view = view,
   children = children,

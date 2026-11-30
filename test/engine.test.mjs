@@ -4,6 +4,8 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { inflateRawSync } from 'node:zlib';
+import { docx, pptx, rels, xlsx, zipOf } from './office-fixtures.mjs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, describe, test } from 'node:test';
@@ -60,6 +62,12 @@ const MAPPING = [
   'Ersetzte Werte (1)',
   '  [Host]  srv01.beispiel.example  (×2)',
 ].join('\n');
+
+/** A picture's bytes: not valid PNG, but bytes the test can find again after the page's cut and unpack. */
+const PICTURE = new Uint8Array([0x89, 0x50, 0x4e, 0x47, ...Array.from({ length: 300 }, (_, i) => i % 7)]);
+const DOCX = docx(PICTURE);
+const XLSX = xlsx();
+const PPTX = pptx();
 
 const FOUND_BLOBS = [
   JSON.stringify({ case: '1268054', title: 'Anmeldung schlägt fehl', company: 'ACME' }),
@@ -217,6 +225,66 @@ describe('the door in wasmoon', () => {
     const utf16 = new Uint8Array([0xff, 0xfe, ...Buffer.from(STREAM, 'utf16le')]);
     assert.equal(ok('stream_view', { stream: 1 }, [utf16]).tiles.length, 2);
     assert.equal(call('stream_view', {}).code, 'bad_request');
+  });
+
+  test('doc_view, Word: the document model from deflated parts; the picture lies where the core says', () => {
+    const doc = ok('doc_view', { name: 'Invented.docx', blob: 1 }, [DOCX]);
+    assert.equal(doc.kind, 'casedesk-web.doc_view');
+    assert.equal(doc.doc, 'word');
+    assert.equal(doc.blocks[0].t, 'heading');
+    assert.equal(doc.blocks[0].inl[0].text, 'Invented title');
+    const runs = doc.blocks[1].inl;
+    assert.deepEqual(runs.map((r) => r.text), ['Bold', ' ', 'Grüße', ' harmless'], 'the blank between the runs stays');
+    assert.equal(runs[0].b, true);
+    assert.equal(runs[2].href, 'https://example.invalid/x');
+    assert.equal(runs[3].href, undefined, 'a javascript: link is text only');
+    assert.deepEqual([doc.blocks[2].t, doc.blocks[2].ordered], ['list', false]);
+    assert.equal(doc.blocks[3].t, 'table');
+    const img = doc.blocks[4].inl[0].image;
+    assert.equal(img.alt, 'An invented screenshot');
+    assert.deepEqual([img.part, img.mime], ['word/media/image1.png', 'image/png']);
+    const at = doc.images.find((i) => i.part === img.part);
+    assert.equal(at.method, 8);
+    // what the page does: cut out the packed bytes, unpack them (here zlib, there DecompressionStream)
+    const unpacked = inflateRawSync(DOCX.subarray(at.start, at.start + at.packed));
+    assert.deepEqual(new Uint8Array(unpacked), PICTURE);
+  });
+
+  test('doc_view, Excel and PowerPoint; Markdown; an old .doc is unsupported, a broken file unreadable', () => {
+    const x = ok('doc_view', { name: 'Invented.xlsx', blob: 1 }, [XLSX]);
+    assert.equal(x.doc, 'excel');
+    assert.equal(x.sheets[0].name, 'Invented');
+    assert.deepEqual(x.sheets[0].rows.map((r) => r.cells.map((c) => c.text)), [['Datum', 'Wert'], ['2026-11-30', '1.5']]);
+    const p = ok('doc_view', { name: 'Invented.pptx', blob: 1 }, [PPTX]);
+    assert.equal(p.doc, 'powerpoint');
+    assert.equal(p.blocks[0].title, 'Folie 1: Invented slide');
+    const md = ok('doc_view', { name: 'Notes.md', blob: 1 }, [new Uint8Array([0xff, 0xfe, ...Buffer.from('# Ü\r\n\r\n- a', 'utf16le')])]);
+    assert.equal(md.doc, 'markdown');
+    assert.equal(md.blocks[0].inl[0].text, 'Ü', 'a Markdown file in UTF-16 is read as a log is');
+    assert.equal(md.blocks[1].t, 'list');
+    assert.equal(call('doc_view', { name: 'old.doc', blob: 1 }, [new Uint8Array(8)]).code, 'unsupported');
+    const broken = call('doc_view', { name: 'broken.docx', blob: 1 }, [new Uint8Array(64)]);
+    assert.equal(broken.code, 'unreadable');
+    assert.match(broken.doc.message, /zip/);
+    assert.equal(call('doc_view', {}).code, 'bad_request');
+  });
+
+  test('doc_view, a large sheet: only its start is unpacked, in reasonable time, and it says it is cut', () => {
+    const rows = [];
+    for (let i = 1; i <= 120000; i++) rows.push(`<row r="${i}"><c r="A${i}"><v>${i}</v></c><c r="B${i}" t="inlineStr"><is><t>row ${i} of an invented export</t></is></c></row>`);
+    const big = zipOf([
+      ['_rels/.rels', rels([['r1', 'officeDocument', 'xl/workbook.xml']]), true],
+      ['xl/workbook.xml', '<workbook xmlns:r="r"><sheets><sheet name="Big" r:id="s1"/></sheets></workbook>', true],
+      ['xl/_rels/workbook.xml.rels', rels([['s1', 'worksheet', 'worksheets/sheet1.xml']]), true],
+      ['xl/worksheets/sheet1.xml', `<worksheet><sheetData>${rows.join('')}</sheetData></worksheet>`, true],
+    ]);
+    const t0 = performance.now();
+    const x = ok('doc_view', { name: 'big.xlsx', blob: 1 }, [big]);
+    const ms = performance.now() - t0;
+    assert.equal(x.sheets[0].rows.length, 2000);
+    assert.equal(x.sheets[0].cut, true);
+    assert.ok(ms < 5000, `took ${Math.round(ms)} ms (was 5 s before the sheet was unpacked in steps)`);
+    console.log(`  large sheet (${big.length} B packed): ${Math.round(ms)} ms in wasmoon`);
   });
 
   test('files of a call leave nothing behind: the Lua stack and the staging table stay empty', () => {

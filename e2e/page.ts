@@ -93,7 +93,8 @@ export async function fakePicker(page: Page, name = 'empty-test-folder'): Promis
 }
 
 /**
- * A case folder in memory, handed out by `showDirectoryPicker`, read only: `tree` maps `/`-separated paths to texts,
+ * A case folder in memory, handed out by `showDirectoryPicker`, read only: `tree` maps `/`-separated paths to texts
+ * (a text starting with `base64:` is the bytes of a binary file),
  * `times` (when given) a path to the time its file was last changed (ms; else the time it is read), `delayMs` how long
  * reading a file takes (a slow disk), `unreadable` the names of files and folders whose reading fails (a lock, a
  * permission taken away). `showOpenFilePicker` hands out the file `catalog` (name and text), when given.
@@ -145,7 +146,9 @@ export async function fakeCase(page: Page, opts: FakeCaseOpts): Promise<void> {
         const n = of.get(this) as Extract<Node, { kind: 'file' }>;
         if (o.delayMs) await new Promise((r) => setTimeout(r, o.delayMs));
         if (o.unreadable?.includes(n.name)) throw Object.assign(new Error(`${n.name} cannot be read`), { name: 'NotReadableError' });
-        return new File([n.text], n.name, n.time === undefined ? undefined : { lastModified: n.time });
+        // `base64:...` is a binary file (a docx, a picture), anything else its text
+        const content = n.text.startsWith('base64:') ? Uint8Array.from(atob(n.text.slice(7)), (ch) => ch.charCodeAt(0)) : n.text;
+        return new File([content], n.name, n.time === undefined ? undefined : { lastModified: n.time });
       }
     }
     class FakeDir {

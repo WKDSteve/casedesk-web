@@ -11,6 +11,8 @@ import { expect, test, type Page } from '@playwright/test';
 // @ts-expect-error a plain JavaScript module of this repository
 import { fixtures } from '../build/bundle.mjs';
 import { fakeCase, idbWrites, OWN_DB, pageUrl, spyOnIndexedDb, violations, watchPage } from './page';
+// @ts-expect-error a plain JavaScript module of this repository
+import { asTree, docx, PNG, pptx, xlsx } from '../test/office-fixtures.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const fx: Record<string, string> = fixtures();
@@ -347,9 +349,9 @@ test('the Case menu: assets by folder, a picture, a text, a copy for the system 
   await page.getByRole('menuitem', { name: /Assets/ }).click();
   await expect(page.locator('#tree li.dir')).toHaveText(['00_2026-11-25/', 'agent/']);
 
-  // a file that cannot be shown is only offered as a copy, and the copy is a download
+  // a file that cannot be read (this "docx" is plain text, no Office package) says why, and is offered as a copy
   await page.locator('#tree').getByRole('button', { name: 'Error Details.docx', exact: true }).click();
-  await expect(page.locator('#asset-preview')).toContainText('Word, Excel');
+  await expect(page.locator('#asset-preview')).toContainText('Nicht lesbar');
   const download = page.waitForEvent('download');
   await page.locator('#as-copy').click();
   expect((await download).suggestedFilename()).toBe('Error Details.docx');
@@ -364,8 +366,11 @@ test('the Case menu: assets by folder, a picture, a text, a copy for the system 
   await expect(img).toBeVisible();
   expect(await img.getAttribute('src')).toMatch(/^blob:/);
   expect(await page.locator('#asset-preview svg').count()).toBe(0);
+  // Markdown is drawn; the switch shows its source
   await page.locator('#tree').getByRole('button', { name: 'Diagrams.md', exact: true }).click();
-  await expect(page.locator('pre.asset-text')).toContainText('Diagramme of an invented case');
+  await expect(page.locator('#doc-body h3')).toHaveText('Diagramme of an invented case');
+  await page.locator('#md-rendered').uncheck();
+  await expect(page.locator('#doc-body pre.asset-text')).toContainText('# Diagramme of an invented case');
 
   await clean(page, watch);
 });
@@ -631,4 +636,79 @@ test('a case whose Research/ cannot be read still opens, with its logs', async (
   await expect(page.locator('#to-stream')).toHaveCount(0);
   const writes = await clean(page, watch);
   expect(writes.length).toBeGreaterThan(0);
+});
+
+/** An invented case with Office files, a Markdown note naming a picture of the case, and an old binary document. */
+const OFFICE_CASE = {
+  '.case.json': JSON.stringify({ case: '200001' }),
+  'assets/Bericht.docx': asTree(docx(PNG)),
+  'assets/Tabelle.xlsx': asTree(xlsx()),
+  'assets/Folien.pptx': asTree(pptx()),
+  'assets/notes.md': '# Invented notes\n\nSee **this** and [the docs](https://example.invalid/docs).\n\n![a shot](img/shot.png)\n',
+  'assets/img/shot.png': asTree(PNG),
+  'assets/old.doc': 'not an Office package',
+};
+
+async function preview(page: Page, name: string) {
+  await page.locator('#tree').getByRole('button', { name, exact: true }).click();
+}
+
+test('Word, Excel, PowerPoint and Markdown in the preview, drawn from text; an old .doc stays a copy', async ({ page }) => {
+  await spyOnIndexedDb(page);
+  await fakeCase(page, { name: '200001-folder', tree: OFFICE_CASE });
+  const watch = await watchPage(page, 'casedesk.html');
+  await page.goto(pageUrl('casedesk.html'));
+  await expect(page.locator('body')).toHaveAttribute('data-state', 'ready', { timeout: 30_000 });
+  await page.locator('#pick').click();
+  await page.locator('#menubutton-case').click();
+  await page.getByRole('menuitem', { name: /Assets/ }).click();
+
+  // Word: heading, bold, a link, the javascript: one as text, a list, a table, the picture decoded
+  await preview(page, 'Bericht.docx');
+  const doc = page.locator('#doc-body');
+  await expect(doc.locator('h3')).toHaveText('Invented title');
+  await expect(doc.locator('strong')).toHaveText('Bold');
+  await expect(doc.locator('a', { hasText: 'Grüße' })).toHaveAttribute('href', 'https://example.invalid/x');
+  await expect(doc.locator('a', { hasText: 'harmless' })).toHaveCount(0);
+  await expect(doc).toContainText('Bold Grüße harmless');
+  await expect(doc.locator('ul li')).toHaveText('first point');
+  await expect(doc.locator('table td')).toHaveText(['cell one', 'cell two']);
+  const pic = doc.locator('img.doc-image');
+  await expect(pic).toHaveAttribute('src', /^blob:/);
+  await expect.poll(() => pic.evaluate((i: HTMLImageElement) => i.complete && i.naturalWidth)).toBe(1);
+  await expect(page.locator('#as-copy')).toBeVisible();
+
+  // Excel: a tab per sheet, column letters, values as Excel shows them
+  await preview(page, 'Tabelle.xlsx');
+  await expect(page.locator('#asset-preview [role=tab]')).toHaveText(['Invented', 'Second']);
+  await expect(page.locator('table.sheet thead th')).toHaveText(['', 'A', 'B']);
+  await expect(page.locator('table.sheet tbody tr').nth(1)).toHaveText(/2\s*2026-11-30\s*1\.5/);
+  await page.locator('#asset-preview [role=tab]', { hasText: 'Second' }).click();
+  await expect(page.locator('table.sheet tbody')).toContainText('on the second sheet');
+  await expect(page.locator('table.sheet thead th')).toHaveText(['', 'C']);
+
+  // PowerPoint: one section per slide
+  await preview(page, 'Folien.pptx');
+  await expect(page.locator('#doc-body .doc-section h3')).toHaveText('Folie 1: Invented slide');
+  await expect(page.locator('#doc-body .doc-section li')).toHaveText('Point');
+
+  // Markdown: drawn, its picture from the case, the source on the switch
+  await preview(page, 'notes.md');
+  await expect(page.locator('#doc-body h3')).toHaveText('Invented notes');
+  await expect(page.locator('#doc-body a')).toHaveAttribute('href', 'https://example.invalid/docs');
+  const shot = page.locator('#doc-body img.doc-image');
+  await expect.poll(() => shot.evaluate((i: HTMLImageElement) => i.complete && i.naturalWidth)).toBe(1);
+  await page.locator('#md-rendered').uncheck();
+  await expect(page.locator('#doc-body pre')).toContainText('![a shot](img/shot.png)');
+  await page.locator('#md-rendered').check();
+  await expect(page.locator('#doc-body h3')).toHaveText('Invented notes');
+
+  // an old binary document: no reader, a copy
+  await preview(page, 'old.doc');
+  await expect(page.locator('#asset-preview')).toContainText('Kopie speichern');
+  await expect(page.locator('#doc-body')).toHaveCount(0);
+
+  // nothing of a document in the browser's storage
+  const writes = await clean(page, watch);
+  for (const w of writes) for (const s of ['Invented title', 'cell one', 'Invented slide', 'Invented notes', 'Datum']) expect(w.json).not.toContain(s);
 });

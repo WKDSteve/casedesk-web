@@ -647,12 +647,16 @@ function showLogPicker() {
 
 /** The blob URL of the picture on show (revoked when another file or view replaces it). */
 let previewUrl = null;
+/** The blob URLs of the pictures inside a document on show (revoked with it). */
+let previewUrls = [];
 /** Counts the previews: an answer for an older click is dropped. */
 let previewSeq = 0;
 
 function dropPreview() {
   if (previewUrl) URL.revokeObjectURL(previewUrl);
   previewUrl = null;
+  for (const u of previewUrls) URL.revokeObjectURL(u);
+  previewUrls = [];
 }
 
 /**
@@ -777,13 +781,36 @@ async function previewAsset(e, section, button) {
       previewUrl = URL.createObjectURL(new Blob([file], { type: mime }));
       out.push(h('img', { class: 'asset-image', src: previewUrl, alt: e.name }));
     }
+  } else if (kind === 'text' && /\.(md|markdown)$/i.test(e.name) && file.size <= MAX_PREVIEW_TEXT) {
+    // Markdown: drawn from the core's reader, the source on the switch
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const text = new TextDecoder().decode(bytes);
+    const view = await busy(() => door('doc_view', { name: e.name, blob: 1 }, [bytes]), () => {});
+    if (seq !== previewSeq) return;
+    const target = h('div', { class: 'doc-body', id: 'doc-body' });
+    const draw = (rendered) => {
+      for (const u of previewUrls) URL.revokeObjectURL(u);
+      previewUrls = [];
+      if (rendered && view) target.replaceChildren(...docNodes(view, { entry: e, section }));
+      else target.replaceChildren(h('pre', { class: 'asset-text', translate: 'no' }, text));
+    };
+    if (view) {
+      out.push(
+        h('label', { class: 'switch' }, h('input', { type: 'checkbox', switch: true, role: 'switch', id: 'md-rendered', checked: true, onchange: (ev) => draw(ev.target.checked) }), ' Gerendert'),
+      );
+    }
+    out.push(target);
+    draw(Boolean(view));
   } else if (kind === 'text') {
     const text = await file.slice(0, MAX_PREVIEW_TEXT).text();
     if (seq !== previewSeq) return;
     out.push(h('pre', { class: 'asset-text', translate: 'no' }, text));
     if (file.size > MAX_PREVIEW_TEXT) out.push(h('p', { class: 'hint' }, `Die ersten ${size(MAX_PREVIEW_TEXT)} von ${size(file.size)}.`));
   } else if (kind === 'office') {
-    out.push(h('p', { class: 'hint' }, 'Word, Excel, PowerPoint und Mails zeigt die Seite nicht: Kopie speichern und mit der System-App öffnen.'));
+    const shown = await officePreview(e, file, seq);
+    if (seq !== previewSeq) return;
+    if (shown) out.push(...shown);
+    else out.push(h('p', { class: 'hint' }, 'Diese Datei zeigt die Seite nicht (altes Format, Mail): Kopie speichern und mit der System-App öffnen.'));
   } else if (kind === 'archive') {
     out.push(h('p', { class: 'hint' }, 'Gepackte Dateien öffnet die Seite nicht: Kopie speichern und entpacken.'));
   } else if (kind === 'pdf') {
@@ -792,6 +819,207 @@ async function previewAsset(e, section, button) {
     out.push(h('p', { class: 'hint' }, 'Keine Vorschau für diese Art: Kopie speichern.'));
   }
   pane.replaceChildren(...out);
+}
+
+// ── documents: Word, Excel, PowerPoint, Markdown ─────────────────────────────────────────────────────────────────
+//
+// The core reads them (door `doc_view`: casedesk.office, casedesk.markdown) into the document model, or an Excel file
+// into tables; here they are drawn from text nodes only. A link is only what the core let through (http(s), mailto).
+// A picture of an Office file is cut out of the file where the core says it lies, and unpacked by the browser when it
+// is deflated; a picture a Markdown file names is a file of the same case.
+
+/** Cells of a sheet drawn at most (rows are cut to stay under it). */
+const MAX_SHEET_CELLS = 120_000;
+
+const DOC_LABEL = { word: 'Word', excel: 'Excel', powerpoint: 'PowerPoint', markdown: 'Markdown' };
+
+/** The preview of an Office file: nodes, or null when the core has no reader for its kind (an old `.doc`, a mail). */
+async function officePreview(e, file, seq) {
+  if (file.size > MAX_LOG_BYTES) return [h('p', { class: 'hint' }, `Größer als ${size(MAX_LOG_BYTES)}: nur als Kopie.`)];
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  let view;
+  try {
+    view = await busy(() => door('doc_view', { name: e.name, blob: 1 }, [bytes]), (err) => {
+      throw err;
+    });
+  } catch (err) {
+    const msg = errText(err);
+    if (/^Error: unsupported:/.test(msg) || /unsupported:/.test(msg)) return null;
+    return [h('p', { class: 'hint' }, 'Nicht lesbar: ', msg.replace(/^Error: (unreadable: )?/, ''))];
+  }
+  if (seq !== previewSeq || !view) return [];
+  const label = h('p', { class: 'hint' }, `Vorschau (${DOC_LABEL[view.doc] ?? view.doc}): eine Lesefassung, nicht das Layout der Datei.`);
+  if (view.doc === 'excel') return [label, ...sheetNodes(view)];
+  // the bytes went to the worker (moved, not copied): a picture is cut out of the file itself
+  return [label, h('div', { class: 'doc-body', id: 'doc-body' }, docNodes(view, { file, seq, entry: e }))];
+}
+
+/** The nodes of a document model. `ctx`: `file` (the Office file), or `entry`/`section` of a Markdown file. */
+function docNodes(view, ctx) {
+  ctx.images = new Map(list(view.images).map((i) => [i.part, i]));
+  ctx.seq ??= previewSeq;
+  return blockNodes(list(view.blocks), ctx);
+}
+
+function blockNodes(blocks, ctx) {
+  return blocks.map((b) => {
+    switch (b.t) {
+      case 'heading':
+        return h(`h${Math.min(6, (Number(b.level) || 1) + 2)}`, { class: 'doc-h' }, inlineNodes(list(b.inl), ctx));
+      case 'para':
+        return list(b.inl).length ? h('p', {}, inlineNodes(list(b.inl), ctx)) : h('p', { class: 'doc-empty' }, h('br'));
+      case 'list':
+        return h(b.ordered ? 'ol' : 'ul', {}, list(b.items).map((it) => h('li', {}, blockNodes(list(it), ctx))));
+      case 'quote':
+        return h('blockquote', {}, blockNodes(list(b.blocks), ctx));
+      case 'code':
+        return h('pre', { class: 'doc-code', translate: 'no' }, h('code', {}, b.text ?? ''));
+      case 'rule':
+        return h('hr');
+      case 'table':
+        return h(
+          'div',
+          { class: 'table-wrap' },
+          h(
+            'table',
+            { class: 'doc-table' },
+            h(
+              'tbody',
+              {},
+              list(b.rows).map((r) =>
+                h(
+                  'tr',
+                  {},
+                  list(r.cells).map((c) => h(c.head ? 'th' : 'td', { colspan: c.colspan > 1 ? String(c.colspan) : null, rowspan: c.rowspan > 1 ? String(c.rowspan) : null }, blockNodes(list(c.blocks), ctx))),
+                ),
+              ),
+            ),
+          ),
+        );
+      case 'image':
+        return h('figure', { class: 'doc-figure' }, imageNode(b.image, ctx));
+      case 'section':
+        return h('section', { class: 'doc-section' }, h('h3', {}, b.title ?? ''), blockNodes(list(b.blocks), ctx));
+      default:
+        return null;
+    }
+  });
+}
+
+function inlineNodes(inl, ctx) {
+  return inl.map((r) => {
+    if (r.br) return h('br');
+    if (r.image) return imageNode(r.image, ctx);
+    let node = r.code ? h('code', {}, r.text ?? '') : r.text ?? '';
+    if (r.b) node = h('strong', {}, node);
+    if (r.i) node = h('em', {}, node);
+    if (r.u) node = h('u', {}, node);
+    if (r.s) node = h('s', {}, node);
+    // the core lets only http(s) and mailto through
+    if (r.href) node = h('a', { href: r.href, target: '_blank', rel: 'noopener noreferrer' }, node);
+    return node;
+  });
+}
+
+/** A picture: shown once its bytes are there, else a note with its name. */
+function imageNode(image, ctx) {
+  const name = image.alt || String(image.part ?? image.src ?? '').split('/').at(-1) || 'Bild';
+  const img = h('img', { class: 'doc-image', alt: name });
+  imageUrl(image, ctx)
+    .then((url) => {
+      if (!url) throw new Error('no picture');
+      if (ctx.seq !== previewSeq) return URL.revokeObjectURL(url);
+      previewUrls.push(url);
+      img.src = url;
+    })
+    .catch(() => img.replaceWith(h('span', { class: 'img-missing', translate: 'no' }, `[Bild: ${name}]`)));
+  return img;
+}
+
+async function imageUrl(image, ctx) {
+  if (image.part) {
+    const at = ctx.images?.get(image.part);
+    if (!at || !at.mime || typeof at.start !== 'number' || !ctx.file || at.packed > MAX_IMAGE_BYTES) return null;
+    let blob = ctx.file.slice(at.start, at.start + at.packed);
+    if (at.method === 8) {
+      if (typeof DecompressionStream !== 'function') return null;
+      blob = await new Response(blob.stream().pipeThrough(new DecompressionStream('deflate-raw'))).blob();
+    } else if (at.method !== 0) return null;
+    return URL.createObjectURL(new Blob([blob], { type: at.mime }));
+  }
+  // Markdown: a file of the same case, by its path from the document
+  const f = st.folder;
+  const path = ctx.entry && relativePath(ctx.entry.path, image.src ?? '');
+  if (!f || path === null || path === undefined) return null;
+  const entries = ctx.section === 'diagrams' ? f.diagrams : f.tree;
+  const hit = entries.find((x) => x.kind === 'file' && x.path === path);
+  const kind = hit && fileKind(hit.name);
+  if (!hit || kind.kind !== 'image') return null;
+  const file = await hit.handle.getFile();
+  if (file.size > MAX_IMAGE_BYTES) return null;
+  return URL.createObjectURL(new Blob([file], { type: kind.mime }));
+}
+
+/** An Excel file: a tab per sheet, the sheet as a table with its column letters and row numbers. */
+function sheetNodes(view) {
+  const sheets = list(view.sheets);
+  const panel = h('div', { class: 'sheet-panel', id: 'sheet-panel', role: 'tabpanel' });
+  const tabs = sheets.map((s, i) =>
+    h(
+      'button',
+      { type: 'button', role: 'tab', class: 'tab', id: `sheet-tab-${i}`, 'aria-selected': 'false', onclick: () => show(i) },
+      s.name ?? `Blatt ${i + 1}`,
+      s.hidden ? ' (ausgeblendet)' : '',
+    ),
+  );
+  function show(i) {
+    tabs.forEach((t, k) => t.setAttribute('aria-selected', String(k === i)));
+    panel.setAttribute('aria-labelledby', `sheet-tab-${i}`);
+    panel.replaceChildren(...sheetTable(sheets[i]));
+  }
+  const first = Math.max(0, sheets.findIndex((s) => !s.hidden && list(s.rows).length));
+  if (sheets.length) show(first);
+  else panel.append(h('p', { class: 'hint' }, 'Die Mappe hat kein Blatt.'));
+  return [sheets.length > 1 ? h('div', { class: 'tabs', role: 'tablist', 'aria-label': 'Blätter' }, tabs) : null, panel];
+}
+
+function sheetTable(s) {
+  const out = [];
+  if (s.error) out.push(h('p', { class: 'hint' }, 'Blatt nicht lesbar: ', s.error));
+  if (s.note) out.push(h('p', { class: 'hint' }, s.note));
+  const rows = list(s.rows);
+  if (!rows.length) {
+    if (!s.error && !s.note) out.push(h('p', { class: 'hint' }, 'Das Blatt ist leer.'));
+    return out;
+  }
+  const from = Number(s.first_col) || 1;
+  const to = Math.max(from, Number(s.cols) || from);
+  const width = to - from + 1;
+  const shown = rows.slice(0, Math.max(1, Math.floor(MAX_SHEET_CELLS / width)));
+  const covered = new Set();
+  const head = h('tr', {}, h('th', { class: 'corner' }), Array.from({ length: width }, (_, k) => h('th', { scope: 'col', translate: 'no' }, columnName(from + k))));
+  const body = shown.map((r) => {
+    const byCol = new Map(list(r.cells).map((c) => [c.c, c]));
+    const tds = [];
+    for (let c = from; c <= to; c++) {
+      if (covered.has(`${r.n},${c}`)) continue;
+      const cell = byCol.get(c);
+      if (!cell) {
+        tds.push(h('td'));
+        continue;
+      }
+      const cs = Number(cell.colspan) || 1;
+      const rs = Number(cell.rowspan) || 1;
+      for (let rr = 0; rr < rs; rr++) for (let cc = 0; cc < cs; cc++) if (rr || cc) covered.add(`${r.n + rr},${c + cc}`);
+      tds.push(h('td', { class: cell.num ? 'num' : null, colspan: cs > 1 ? String(cs) : null, rowspan: rs > 1 ? String(rs) : null }, cell.text ?? ''));
+    }
+    return h('tr', {}, h('th', { scope: 'row', translate: 'no' }, String(r.n)), tds);
+  });
+  out.push(h('div', { class: 'table-wrap sheet-wrap' }, h('table', { class: 'sheet' }, h('thead', {}, head), h('tbody', {}, body))));
+  if (s.cut || shown.length < rows.length) {
+    out.push(h('p', { class: 'hint' }, `Gezeigt: die ersten ${num(shown.length)} Zeilen mit Werten. Das ganze Blatt: Kopie speichern und in Excel öffnen.`));
+  }
+  return out;
 }
 
 /**

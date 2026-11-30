@@ -54,7 +54,7 @@ shown. *Einstellungen → Arbeits-Repo vergessen* drops the handle.
 | Menu | What |
 | --- | --- |
 | Datei | pick a case folder, the start page, the SAP and CS cases, the folders used before, pick a log, reload, close |
-| Fall | *Assets …* (every folder and file under `assets/`), *Diagramme …* (the drawings of `Research/Diagrams/`), *Activity Stream …* (one tile per entry, the plain text of the mapping on a switch), *Logs …* |
+| Fall | *Assets …* (every folder and file under `assets/`; Word, Excel, PowerPoint and Markdown shown in the page), *Diagramme …* (the drawings of `Research/Diagrams/`), *Activity Stream …* (one tile per entry, the plain text of the mapping on a switch), *Logs …* |
 | Ansicht | time as written / UTC / relative to the first entry; repeats folded; page source labelled / all / clickable; unfold or fold all; side bar; the original lines of a row; the keys |
 | Filter | add a filter (text, level, source, correlation id, direction: a substring, `/…/` a Lua pattern, `!` in front excludes), *only errors*, *errors and warnings*, drop the last, drop all |
 | Katalog | pick the catalog of known messages (`WKDBook-Tricentis/Workflow/log-patterns.conf`, format: casedesk.nvim `docs/log-patterns.md`), stop using it, next/previous known message, its problems |
@@ -65,10 +65,30 @@ shown. *Einstellungen → Arbeits-Repo vergessen* drops the handle.
 *Fall → Assets …* lists every folder and file under `assets/` (one folder per delivery, e.g. `00_2026-11-25/`), *Fall → Diagramme …* the
 drawings under `Research/Diagrams/` (the first picture is shown at once). A click shows the file where the page can: a picture
 (SVG too, always through an `<img>`, so a drawing runs no script of the page) and the first 512 kB of a text. A log opens as
-the reading copy. A PDF opens in a new tab (Chrome's viewer; the page's policy may stop it, then use the copy). Word, Excel,
-PowerPoint, mails and archives are not shown: *Kopie speichern* hands a copy to the browser's download folder, from where the
-system app opens it (a page from `file://` cannot start a program, and it writes nothing into the case folder). A file is read
-only when it is clicked; nothing of it goes into the browser's storage.
+the reading copy. A PDF opens in a new tab (Chrome's viewer; the page's policy may stop it, then use the copy). Word, Excel
+and PowerPoint files and Markdown are shown as described below. Old binary Office files (`.doc`, `.xls`, `.ppt`), mails and
+archives are not: *Kopie speichern* hands a copy to the browser's download folder, from where the system app opens it (a page
+from `file://` cannot start a program, and it writes nothing into the case folder). A file is read only when it is clicked;
+nothing of it goes into the browser's storage.
+
+### Word, Excel, PowerPoint and Markdown
+
+A click on a `docx`, `xlsx` or `pptx` (and their macro and template kinds) shows a reading copy, not the layout of the file:
+
+- **Word**: headings (by the paragraph style, also German style names), paragraphs with bold, italic, underline and
+  strike-through, bullet and numbered lists by level, tables with merged cells, links, pictures.
+- **Excel**: a tab per sheet, the sheet as a table with column letters and row numbers, the values as the cell's number
+  format shows them (dates, times, percent, decimals), merged cells. A large sheet shows its first 2000 rows and says so;
+  the whole of it is a copy away.
+- **PowerPoint**: one block per slide with its number and title, the text of its shapes with bullets by level, tables,
+  pictures, and the slide's notes.
+- **Markdown** (`.md`, also `Research/Diagrams/Diagrams.md`): drawn, with pictures the note names from the same case; the
+  switch *Gerendert* shows the source.
+
+The files are read by casedesk.nvim's core (`casedesk.office`, `casedesk.markdown`) and drawn from text nodes only: no
+markup of a document reaches the page, and a link is kept only when it goes to `http(s)` or `mailto` (a `javascript:` link
+of a document is plain text). A picture is cut out of the file where the core says it lies and unpacked by the browser.
+A password-protected file or one in the old binary format says so; *Kopie speichern* stays.
 
 ### The Activity Stream
 
@@ -144,7 +164,8 @@ The Lua sources come from casedesk.nvim and lib.nvim at the commits of `engine.l
   extensions and the words of the levels, `case_layout` says where cases lie below the work repo and `cases` turns the
   folders, sidecars and file times the page found into the lists of the start page (`casedesk.web.cases`),
   `stream_files` names the Activity Streams of `Research/` and their mappings and `stream_view` gives a stream's tiles
-  cut at the placeholders of its mapping (`casedesk.web.stream`). The files go to the VM as they are, byte for byte, beside the request (not
+  cut at the placeholders of its mapping (`casedesk.web.stream`), `doc_view` reads a Word, Excel, PowerPoint or Markdown
+  file into the document model or tables (`casedesk.office`, `casedesk.markdown`). The files go to the VM as they are, byte for byte, beside the request (not
   inside its JSON), and the core reads them as casedesk.nvim reads a log (`core.encoding.to_utf8`): UTF-8, UTF-16 (by
   BOM or zero bytes), else Windows-1252; a file of NUL bytes (UTF-32, binary) is refused.
 - The JavaScript (`src/app/`) only shows what the door answers: no parser, no decoding, no filter and no list of
