@@ -130,6 +130,12 @@ describe('the door in wasmoon', () => {
     // a sidecar that is no text shows nothing, the rest stays
     const binary = ok('cases', { found: [{ area: 'CS', state: 'Open', name: '7', meta: 1, files: [] }] }, [new Uint8Array(8)]);
     assert.equal(binary.areas[1].groups[0].cases[0].title, null);
+    // a work repo of thousands of cases: every sidecar a file of its own beside the request
+    const many = Array.from({ length: 3000 }, (_, i) => ({ area: 'SAP', state: 'Closed', name: String(1000000 + i), meta: i + 1, files: [['a.md', i]] }));
+    const manyBlobs = many.map((_, i) => JSON.stringify({ title: `case ${i}` }));
+    const big = ok('cases', { found: many }, manyBlobs);
+    assert.equal(big.areas[0].count, 3000);
+    assert.deepEqual(big.recent.map((c) => c.title), Array.from({ length: 10 }, (_, k) => `case ${2999 - k}`));
     assert.equal(call('cases', {}).code, 'bad_request');
     assert.equal(call('cases', { found: [], n: -1 }).code, 'bad_request');
     assert.equal(call('cases', { found: ['x'] }).code, 'bad_request');

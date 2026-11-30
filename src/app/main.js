@@ -948,6 +948,8 @@ async function loadCases() {
         return { area: f.area, state: f.state, name: f.name, meta, files: read[i].files };
       });
       const answer = await door('cases', { found: params }, blobs);
+      // another work repo chosen (or this one forgotten) while these were read: their cases are not the ones wanted
+      if (st.work !== w) return;
       st.cases = { ...answer, missing, handles: new Map(todo.map((f) => [caseKey(f), f.handle])) };
       const counts = list(answer.areas).map((a) => `${a.name} ${num(a.count)}`).join(', ');
       say(`Fälle gelesen: ${counts}${missing.length ? ` (nicht gefunden: ${missing.join(', ')})` : ''}`);
@@ -955,6 +957,8 @@ async function loadCases() {
     (e) => say('Fälle nicht gelesen: ' + errText(e)),
   );
   st.casesBusy = null;
+  // the work repo chosen meanwhile is read now (its permission came with the choice)
+  if (st.work && st.work !== w && !st.cases) return loadCases();
   refreshCaseViews();
 }
 

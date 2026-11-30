@@ -94,19 +94,24 @@ export async function fakePicker(page: Page, name = 'empty-test-folder'): Promis
 
 /**
  * A case folder in memory, handed out by `showDirectoryPicker`, read only: `tree` maps `/`-separated paths to texts,
- * `times` (when given) a path to the time its file was last changed (ms; else the time it is read). `showOpenFilePicker`
- * hands out the file `catalog` (name and text), when given.
+ * `times` (when given) a path to the time its file was last changed (ms; else the time it is read), `delayMs` how long
+ * reading a file takes (a slow disk). `showOpenFilePicker` hands out the file `catalog` (name and text), when given.
  *
  * IndexedDB keeps a handle as a structured clone, which drops the methods of these fakes (Chrome keeps a real handle
  * whole). So that the folders used before and the catalog survive a reload as with real handles, a value read back from
  * IndexedDB that looks like one of these fakes (same kind and name) is given back as the fake again. The writes the
  * page makes are untouched (`spyOnIndexedDb` sees them as they are).
  */
-export async function fakeCase(
-  page: Page,
-  opts: { name: string; tree: Record<string, string>; catalog?: { name: string; text: string }; times?: Record<string, number> },
-): Promise<void> {
-  await page.addInitScript((o: { name: string; tree: Record<string, string>; catalog?: { name: string; text: string }; times?: Record<string, number> }) => {
+export type FakeCaseOpts = {
+  name: string;
+  tree: Record<string, string>;
+  catalog?: { name: string; text: string };
+  times?: Record<string, number>;
+  delayMs?: number;
+};
+
+export async function fakeCase(page: Page, opts: FakeCaseOpts): Promise<void> {
+  await page.addInitScript((o: FakeCaseOpts) => {
     type Node = { kind: 'file'; name: string; text: string; time?: number } | { kind: 'directory'; name: string; children: Map<string, Node> };
     const root: Node = { kind: 'directory', name: o.name, children: new Map() };
     for (const [path, text] of Object.entries(o.tree)) {
@@ -136,6 +141,7 @@ export async function fakeCase(
       }
       async getFile() {
         const n = of.get(this) as Extract<Node, { kind: 'file' }>;
+        if (o.delayMs) await new Promise((r) => setTimeout(r, o.delayMs));
         return new File([n.text], n.name, n.time === undefined ? undefined : { lastModified: n.time });
       }
     }

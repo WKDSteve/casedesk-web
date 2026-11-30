@@ -468,3 +468,22 @@ test('without showDirectoryPicker the start page stays as it was: no cases part'
   await expect(page.getByRole('menuitem', { name: 'Arbeits-Repo wählen …' })).toHaveCount(0);
   await clean(page, watch);
 });
+
+test('the work repo forgotten while its cases are read: no list of them turns up afterwards', async ({ page }) => {
+  await spyOnIndexedDb(page);
+  await fakeCase(page, { name: 'WKDBook-Tricentis', tree: WORK, times: WORK_TIMES, delayMs: 400 });
+  const watch = await watchPage(page, 'casedesk.html');
+  await page.goto(pageUrl('casedesk.html'));
+  await expect(page.locator('body')).toHaveAttribute('data-state', 'ready', { timeout: 30_000 });
+  await page.locator('#pick-work').click();
+  await expect(page.locator('#cases-progress')).toBeVisible();
+  await page.locator('#menubutton-settings').click();
+  await page.getByRole('menuitem', { name: 'Arbeits-Repo vergessen' }).click();
+  await expect(page.locator('#pick-work')).toBeVisible();
+  // the reading ends: nothing of it is kept
+  await expect(page.locator('body')).not.toHaveAttribute('data-busy', 'true', { timeout: 15_000 });
+  await expect(page.locator('#recent-cases')).toHaveCount(0);
+  await page.locator('#menubutton-file').click();
+  await expect(page.getByRole('menuitem', { name: 'SAP Cases …' })).toHaveCount(0);
+  await clean(page, watch);
+});
