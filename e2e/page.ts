@@ -261,6 +261,8 @@ export async function fakeCase(page: Page, opts: FakeCaseOpts): Promise<void> {
             chunks.push(chunk);
           },
           async close() {
+            // a test may hold a write back (`__writeGate`) to act while the page waits on it
+            await (window as unknown as { __writeGate?: () => Promise<void> }).__writeGate?.();
             n.bytes = new Uint8Array(await new Blob(chunks).arrayBuffer());
             n.text = '';
           },

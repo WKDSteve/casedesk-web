@@ -375,4 +375,41 @@ test.describe('a zip of the case', () => {
     await clean(page, watch);
     for (const w of await idbWrites(page)) for (const s of ['Hallo aus der ZIP', 'invented trace', 'deep inside']) expect(w.json).not.toContain(s);
   });
+
+  test('unpacking is stopped by its button: the file being written is kept, no further one is written', async ({ page }) => {
+    const { zipOf, asTree } = await fixtures;
+    const zip = zipOf([
+      ['one.txt', 'the first invented line', true],
+      ['two.txt', 'the second invented line', true],
+      ['three.txt', 'the third invented line', true],
+    ]);
+    await spyOnIndexedDb(page);
+    await fakeCase(page, { name: '300003-folder', tree: { ...CASE, 'assets/many.zip': asTree(zip) }, writable: true });
+    const watch = await watchPage(page, 'casedesk.html');
+    await page.goto(pageUrl('casedesk.html'));
+    await expect(page.locator('body')).toHaveAttribute('data-state', 'ready', { timeout: 30_000 });
+    await page.locator('#pick').click();
+    await expect(page.locator('#where')).not.toBeEmpty();
+    await page.locator('#menubutton-case').click();
+    await page.getByRole('menuitem', { name: /Assets/ }).click();
+    await preview(page, 'many.zip');
+    await expect(page.locator('#zip-tree li.file button')).toHaveCount(3);
+
+    // the first write waits until the test lets it go
+    await page.evaluate(() => {
+      const w = window as unknown as { __writeGate?: () => Promise<void>; __release?: () => void };
+      const held = new Promise<void>((resolve) => (w.__release = resolve));
+      w.__writeGate = () => held;
+    });
+    await page.locator('#zip-unpack').click();
+    await expect(page.locator('#zip-progress-text')).toHaveText('0 von 3');
+    await page.locator('#zip-stop').click();
+    await page.evaluate(() => (window as unknown as { __release(): void }).__release());
+
+    await expect(page.locator('#message')).toContainText('Abgebrochen: 1 von 3 Datei(en) entpackt nach assets/many/');
+    await expect(page.locator('dialog')).not.toHaveAttribute('open', '');
+    const written = Object.keys(await caseFiles(page)).filter((p) => p.startsWith('assets/many/'));
+    expect(written).toHaveLength(1);
+    await clean(page, watch);
+  });
 });
