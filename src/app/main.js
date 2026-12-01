@@ -13,6 +13,9 @@
 const SETTINGS_KEY = 'casedesk-web.view';
 const CATALOG_KEY = 'catalog';
 const WORK_KEY = 'work';
+const WORKLOG_KEY = 'worklog';
+/** The most worklog text the page reads (all files together; the core reads no more). */
+const MAX_WORKLOG_BYTES = 64 * 1024 * 1024;
 /** How many case folders are read at the same time (their sidecar and file times). */
 const CASE_READERS = 8;
 /** Largest sidecar the page reads; a `.case.json` is a few hundred bytes. */
@@ -25,7 +28,17 @@ const DEFAULT_SETTINGS = {
   gap_minutes: 5,
   sidebar: true,
   sidebarWidth: 340,
+  // the numbers of the monthly goal: the band, what counts, the range shown
+  goalLow: 25,
+  goalHigh: 30,
+  goalMetric: 'assigned',
+  goalKind: 'month',
 };
+const GOAL_METRICS = [
+  ['assigned', 'angenommen'],
+  ['closed', 'geschlossen'],
+  ['worked', 'bearbeitet'],
+];
 const TIME_MODES = [
   ['original', 'Original'],
   ['utc', 'UTC'],
@@ -62,6 +75,8 @@ const st = {
   work: null, // the root of the work repo: { handle, name, permission }
   cases: null, // the door's `cases` answer, `handles` (case key -> folder handle) and `missing` (area folders not found)
   casesBusy: null, // { done, total } while the case folders are read
+  worklog: null, // the folder of casedesk.nvim's worklog: { handle, name, permission }; its texts in memory only (`texts`)
+  goalMonth: null, // the door's `goal` answer for this month, for the start page
   stream: null, // the Activity Stream shown: { index, view, plain, newestFirst }; memory only, gone with the case
   rows: [], // top-level nodes of the view
   flat: [], // visible nodes in order
@@ -85,6 +100,10 @@ function loadSettings() {
     for (const k of Object.keys(DEFAULT_SETTINGS)) if (typeof raw[k] === typeof DEFAULT_SETTINGS[k]) s[k] = raw[k];
     if (!TIME_MODES.some(([m]) => m === s.time)) s.time = DEFAULT_SETTINGS.time;
     if (!PS_MODES.includes(s.mode)) s.mode = DEFAULT_SETTINGS.mode;
+    if (!GOAL_METRICS.some(([m]) => m === s.goalMetric)) s.goalMetric = DEFAULT_SETTINGS.goalMetric;
+    if (!RANGE_KINDS.includes(s.goalKind)) s.goalKind = DEFAULT_SETTINGS.goalKind;
+    const whole = (n) => Number.isInteger(n) && n >= 1 && n <= 1000;
+    if (!whole(s.goalLow) || !whole(s.goalHigh) || s.goalHigh < s.goalLow) [s.goalLow, s.goalHigh] = [DEFAULT_SETTINGS.goalLow, DEFAULT_SETTINGS.goalHigh];
     return s;
   } catch {
     return { ...DEFAULT_SETTINGS };
@@ -336,7 +355,7 @@ const sep = () => h('div', { class: 'menu-sep', role: 'separator' });
 const note = (text) => h('div', { class: 'menu-note' }, text);
 
 function fileMenu() {
-  const out = [item('Fallordner wählen …', () => chooseFolder()), item('Startseite', () => goStart())];
+  const out = [item('Fallordner wählen …', () => chooseFolder()), item('Startseite', () => goStart()), item('Zahlen …', () => showNumbers({}), { disabled: pickerSupport(window) !== 'ok' })];
   for (const a of list(st.cases?.areas)) out.push(item(`${a.name} Cases …`, () => showCaseList(a.name)));
   const recent = st.recentList ?? [];
   if (recent.length) {
@@ -443,7 +462,12 @@ function settingsMenu() {
     item('Abstände und Lücken …', () => showSettingsDialog()),
     item('Zuletzt benutzte Ordner vergessen', () => forgetRecent(), { disabled: !(st.recentList ?? []).length }),
     ...(pickerSupport(window) === 'ok'
-      ? [item('Arbeits-Repo wählen …', () => chooseWork()), item('Arbeits-Repo vergessen', () => forgetWork(), { disabled: !st.work })]
+      ? [
+          item('Arbeits-Repo wählen …', () => chooseWork()),
+          item('Arbeits-Repo vergessen', () => forgetWork(), { disabled: !st.work }),
+          item('Worklog-Ordner wählen …', () => chooseWorklog()),
+          item('Worklog-Ordner vergessen', () => forgetWorklog(), { disabled: !st.worklog }),
+        ]
       : []),
     item('Startzeile für Chrome …', () => showStartLine()),
     sep(),
@@ -1291,6 +1315,7 @@ async function loadCases() {
   st.casesBusy = null;
   // the work repo chosen meanwhile is read now (its permission came with the choice)
   if (st.work && st.work !== w && !st.cases) return loadCases();
+  await refreshGoalMonth();
   refreshCaseViews();
 }
 
@@ -1300,6 +1325,7 @@ function refreshCaseViews() {
   if (log.querySelector(':scope > .start')) renderStart();
   const shown = log.querySelector(':scope > .caselist');
   if (shown) showCaseList(shown.dataset.area);
+  if (log.querySelector(':scope > .numbers')) navInPlaceOf(() => showNumbers(numbersRange ?? {}));
 }
 
 function renderCasesProgress() {
@@ -1361,6 +1387,7 @@ function casesSection() {
     const recent = list(c.recent);
     out.push(
       h('h3', {}, 'Zuletzt berührt'),
+      goalTile(),
       recent.length ? h('ol', { class: 'case-list', id: 'recent-cases' }, recent.map((r) => caseItem(r, { state: true }))) : h('p', { class: 'hint' }, 'Kein Fall mit Dateien gefunden.'),
       h('p', { class: 'hint small' }, 'Wie ', nt(':Cases recent'), ' in Neovim: es zählt die jüngste Datei im Fallordner, ', nt('.json'), '-Dateien nicht.'),
       h(
@@ -1403,6 +1430,399 @@ function showCaseList(name) {
   );
   renderSidebar();
   renderStatus();
+}
+
+// ── the numbers of the monthly goal ──────────────────────────────────────────────────────────────────────────────
+//
+// How many cases a day and a month, the three ways the goal counts them (`casedesk.goal`), the time worked, and a month
+// against the band of the goal. The core counts (door `goal`); the page gives it the cases it read (with `created`),
+// the worklog files of casedesk.nvim it is allowed to read, and the UTC offset of each day from this browser's clock.
+// The worklog stays in this page's memory; only the folder's handle is kept (IndexedDB) and the band, the way of
+// counting and the kind of range (localStorage, settings of the view).
+
+async function loadWorklogHandle() {
+  try {
+    const handle = (await st.kv.get(WORKLOG_KEY))?.handle;
+    if (handle && handle.kind === 'directory' && typeof handle.values === 'function') {
+      st.worklog = { handle, name: displayName(handle.name), permission: await permissionOf(handle, 'read') };
+    }
+  } catch {
+    // no worklog kept
+  }
+}
+
+async function chooseWorklog() {
+  const r = await pickFolder(window, { id: 'casedesk-web-worklog', mode: 'read' });
+  if (r.kind === 'cancelled') return;
+  if (r.kind !== 'picked') return say(`Worklog-Ordner nicht gewählt: ${r.message}`);
+  st.worklog = { handle: r.handle, name: displayName(r.handle.name), permission: 'granted' };
+  await busy(() => st.kv.put(WORKLOG_KEY, { handle: r.handle }));
+  say(`Worklog-Ordner ${st.worklog.name} gewählt`);
+  await refreshGoalMonth();
+  refreshCaseViews();
+}
+
+async function forgetWorklog() {
+  st.worklog = null;
+  await busy(() => st.kv.put(WORKLOG_KEY, null));
+  await refreshGoalMonth();
+  refreshCaseViews();
+  say('Der Worklog-Ordner ist vergessen.');
+}
+
+/**
+ * The bytes of the worklog files (`JJJJ-MM_<rechner>.jsonl`), read again each time (casedesk.nvim writes on). Empty
+ * without a folder, or while the browser asks for the permission again and no click allowed the question.
+ */
+async function worklogBlobs({ ask = false } = {}) {
+  const w = st.worklog;
+  if (!w) return [];
+  if (w.permission !== 'granted') {
+    w.permission = ask ? await grantAccess(w.handle, 'read') : await permissionOf(w.handle, 'read');
+    if (w.permission !== 'granted') return [];
+  }
+  const out = [];
+  let total = 0;
+  for await (const entry of w.handle.values()) {
+    if (entry.kind !== 'file' || !/^\d{4}-\d{2}_.+\.jsonl$/.test(entry.name)) continue;
+    const file = await entry.getFile();
+    total += file.size;
+    if (total > MAX_WORKLOG_BYTES) throw new Error(`das Worklog ist größer als ${size(MAX_WORKLOG_BYTES)}`);
+    out.push(new Uint8Array(await file.arrayBuffer()));
+  }
+  return out;
+}
+
+/** The cases the page read, as the door's `goal` takes them. */
+function goalCases() {
+  const out = [];
+  for (const a of list(st.cases?.areas)) for (const g of list(a.groups)) for (const c of list(g.cases)) out.push({ area: c.area, short: c.short, state: c.state, created: c.created ?? null });
+  return out;
+}
+
+/** The door's `goal` over `since..until`; null without the cases of the work repo. */
+async function goalSeries(since, until, opts = {}) {
+  if (!st.cases) return null;
+  const blobs = await worklogBlobs(opts);
+  const s = st.settings;
+  return door(
+    'goal',
+    {
+      since,
+      until,
+      today: isoDay(new Date()),
+      offset: -new Date().getTimezoneOffset(),
+      offsets: dayOffsets(since, until),
+      cases: goalCases(),
+      worklogs: blobs.map((_, i) => i + 1),
+      target: [s.goalLow, s.goalHigh],
+      holidays: 'AT',
+    },
+    blobs,
+  );
+}
+
+/** This month's numbers for the start page (after the cases were read, or the worklog changed). */
+async function refreshGoalMonth() {
+  st.goalMonth = null;
+  if (!st.cases) return;
+  const r = rangeOf('month', isoDay(new Date()));
+  try {
+    st.goalMonth = await goalSeries(r.since, r.until);
+  } catch (e) {
+    console.warn(e);
+  }
+}
+
+const PACE_WORDS = { ahead: 'über dem Band', on: 'im Band', behind: 'unter dem Band' };
+
+/** `18 von 25–30`, the place against the pace, the working days left: one line of a month. */
+function paceText(p) {
+  if (!p || p.count === null || p.count === undefined) return p?.unavailable ? `nicht zu zählen: ${p.unavailable}` : '–';
+  const band = p.target === p.high ? `${p.target}` : `${p.target}–${p.high}`;
+  const delta = p.state === 'on' ? '' : ` (${p.delta > 0 ? '+' : ''}${p.delta} zur Untergrenze)`;
+  return `${num(p.count)} von ${band}, ${PACE_WORDS[p.state] ?? p.state} nach Plan${delta}`;
+}
+
+/** The start page's tile: this month against the band, and the way to the numbers. */
+function goalTile() {
+  const g = st.goalMonth;
+  if (!g) return null;
+  const metric = st.settings.goalMetric;
+  const m = list(g.months)[0];
+  const p = m?.pace?.[metric];
+  const left = p ? p.workdays - p.done : null;
+  return h(
+    'section',
+    { class: 'goal-tile', id: 'goal-tile', 'aria-labelledby': 'goal-tile-heading' },
+    h('h3', { id: 'goal-tile-heading' }, 'Dieser Monat'),
+    h('p', { class: `goal-line pace-${p?.state ?? 'none'}` }, `${GOAL_METRICS.find(([k]) => k === metric)?.[1] ?? metric}: ${paceText(p)}`),
+    left !== null ? h('p', { class: 'hint small' }, `Noch ${num(left)} Arbeitstage in diesem Monat (Feiertage Österreich).`) : null,
+    st.worklog ? null : h('p', { class: 'hint small' }, 'Geschlossen, bearbeitet und die Arbeitszeit brauchen den Worklog-Ordner von casedesk.nvim (Einstellungen → Worklog-Ordner wählen …).'),
+    h('button', { type: 'button', id: 'to-numbers', onclick: () => showNumbers({}) }, 'Zahlen ansehen'),
+  );
+}
+
+/** The range shown: kind, anchor and -- for a free range -- its last day. */
+let numbersRange = null;
+
+/**
+ * The view of the numbers: a range of days, the cases of each day and the time worked as two charts (one measure each,
+ * never two axes), the months against the band, and a table of the days with the cases behind each.
+ */
+async function showNumbers({ kind, anchor, until } = {}) {
+  closeLog(true);
+  dropPreview();
+  st.stream = null;
+  const today = isoDay(new Date());
+  kind = RANGE_KINDS.includes(kind) ? kind : (numbersRange?.kind ?? st.settings.goalKind);
+  anchor = dayDate(anchor) ? anchor : (numbersRange?.anchor ?? today);
+  let range = rangeOf(kind, anchor, until ?? numbersRange?.until);
+  if (!range) {
+    kind = 'month';
+    range = rangeOf(kind, anchor);
+  }
+  numbersRange = { kind, anchor, until: kind === 'free' ? range.until : undefined };
+  navCommit('numbers', { kind, anchor, ...(kind === 'free' ? { until: range.until } : {}) });
+  renderWhere();
+  const view = h('div', { class: 'numbers', id: 'numbers' }, h('h1', {}, 'Zahlen'));
+  $('log').replaceChildren(view);
+  renderSidebar();
+  renderStatus();
+  if (!st.cases) {
+    view.append(
+      h('p', { class: 'hint' }, 'Die Zahlen brauchen die Fälle des Arbeits-Repos.'),
+      st.work ? h('button', { type: 'button', class: 'primary', onclick: () => loadCases().then(() => showNumbers(numbersRange)) }, 'Fälle laden') : h('button', { type: 'button', class: 'primary', onclick: () => chooseWork().then(() => showNumbers(numbersRange)) }, 'Arbeits-Repo wählen …'),
+    );
+    return;
+  }
+  view.append(numbersControls(kind, range));
+  const out = h('div', { class: 'numbers-body', 'aria-live': 'polite' }, h('p', { class: 'hint' }, 'Wird gezählt …'));
+  view.append(out);
+  let g;
+  try {
+    g = await goalSeries(range.since, range.until, { ask: true });
+  } catch (e) {
+    out.replaceChildren(h('p', { class: 'hint' }, `Nicht gezählt: ${errText(e)}`));
+    return;
+  }
+  if (!$('numbers')?.contains(out)) return;
+  out.replaceChildren(...numbersBody(g));
+}
+
+/** The range, the way of counting and the band: one row above the charts. */
+function numbersControls(kind, range) {
+  const kinds = [
+    ['week', 'Woche'],
+    ['month', 'Monat'],
+    ['quarter', 'Quartal'],
+    ['year', 'Jahr'],
+    ['free', 'Frei'],
+  ];
+  const kindSel = h('select', { id: 'nr-kind', onchange: () => {
+    st.settings.goalKind = kindSel.value;
+    saveSettings();
+    showNumbers({ kind: kindSel.value, anchor: numbersRange.anchor, until: range.until });
+  } }, kinds.map(([k, label]) => h('option', { value: k, selected: k === kind ? true : undefined }, label)));
+  const move = (dir) => showNumbers({ kind, anchor: shiftAnchor(kind, numbersRange.anchor, dir, range.until), until: kind === 'free' ? shiftAnchor(kind, range.until, dir, range.until) : undefined });
+  const free =
+    kind === 'free'
+      ? (() => {
+          const from = h('input', { type: 'date', id: 'nr-since', value: range.since, 'aria-label': 'Von' });
+          const to = h('input', { type: 'date', id: 'nr-until', value: range.until, 'aria-label': 'Bis' });
+          const apply = () => {
+            if (!rangeOf('free', from.value, to.value)) return say(`Ein freier Zeitraum geht von einem Tag bis zu einem späteren, höchstens ${num(MAX_RANGE_DAYS)} Tage.`);
+            showNumbers({ kind: 'free', anchor: from.value, until: to.value });
+          };
+          from.addEventListener('change', apply);
+          to.addEventListener('change', apply);
+          return [from, h('span', { 'aria-hidden': 'true' }, '–'), to];
+        })()
+      : null;
+  const metric = h(
+    'fieldset',
+    { class: 'nr-metric' },
+    h('legend', {}, 'Zählt'),
+    GOAL_METRICS.map(([k, label]) =>
+      h('label', {}, h('input', { type: 'radio', name: 'nr-metric', value: k, checked: k === st.settings.goalMetric ? true : undefined, onchange: () => {
+        st.settings.goalMetric = k;
+        saveSettings();
+        showNumbers(numbersRange);
+      } }), ` ${label}`),
+    ),
+  );
+  const bound = (id, label, key) =>
+    h('label', { for: id }, `${label} `, h('input', { type: 'number', id, min: '1', max: '1000', step: '1', value: String(st.settings[key]), inputmode: 'numeric', onchange: (ev) => {
+      const v = Number(ev.target.value);
+      const low = key === 'goalLow' ? v : st.settings.goalLow;
+      const high = key === 'goalHigh' ? v : st.settings.goalHigh;
+      if (!Number.isInteger(v) || v < 1 || v > 1000 || high < low) {
+        ev.target.value = String(st.settings[key]);
+        return say('Das Band geht von einer ganzen Zahl bis zu einer gleichen oder größeren, 1 bis 1000.');
+      }
+      st.settings[key] = v;
+      saveSettings();
+      refreshGoalMonth().then(() => showNumbers(numbersRange));
+    } }));
+  return h(
+    'div',
+    { class: 'nr-controls' },
+    h('label', { for: 'nr-kind' }, 'Zeitraum '),
+    kindSel,
+    h('button', { type: 'button', id: 'nr-prev', onclick: () => move(-1) }, '‹ Zurück'),
+    h('span', { class: 'nr-range', id: 'nr-range' }, `${formatDay(range.since)} – ${formatDay(range.until)}`),
+    h('button', { type: 'button', id: 'nr-next', onclick: () => move(1) }, 'Vor ›'),
+    free,
+    metric,
+    h('span', { class: 'nr-band' }, 'Ziel im Monat: ', bound('nr-low', 'von', 'goalLow'), bound('nr-high', 'bis', 'goalHigh')),
+  );
+}
+
+/** `1.12.2026` of a day. */
+function formatDay(day) {
+  const d = dayDate(day);
+  return d ? d.toLocaleDateString(pageLocale(), { day: 'numeric', month: 'numeric', year: 'numeric' }) : day;
+}
+
+/** A count, or a dash where the worklog cannot know it. */
+const countText = (n) => (typeof n === 'number' ? num(n) : '–');
+
+/** The case of the work repo behind `AREA/number`, to open it. */
+function caseByKey(key) {
+  for (const a of list(st.cases?.areas)) for (const g of list(a.groups)) for (const c of list(g.cases)) if (`${c.area}/${c.short}` === key) return c;
+  return null;
+}
+
+function numbersBody(g) {
+  const metric = st.settings.goalMetric;
+  const metricWord = GOAL_METRICS.find(([k]) => k === metric)?.[1] ?? metric;
+  const days = list(g.days);
+  const totals = g.totals ?? {};
+  const summary = h(
+    'p',
+    { class: 'nr-summary', id: 'nr-summary' },
+    GOAL_METRICS.map(([k, label]) => `${label} ${countText(totals[k])}`).join(' · '),
+    ` · Arbeitszeit ${hoursText(totals.minutes)}`,
+  );
+  // a note on the days the worklog cannot know: only where the range begins before it
+  const unknown = typeof g.worklog_since === 'string' && g.worklog_since > g.since ? h('p', { class: 'hint small' }, `Das Worklog beginnt am ${formatDay(g.worklog_since)}: davor sind geschlossen, bearbeitet und die Arbeitszeit unbekannt (–).`) : !st.worklog ? h('p', { class: 'hint small' }, 'Ohne Worklog-Ordner sind geschlossen, bearbeitet und die Arbeitszeit unbekannt (–).') : null;
+  const detail = h('section', { class: 'nr-day', id: 'nr-day', 'aria-live': 'polite' });
+  const showDay = (d) => {
+    const items = list(d[metric]);
+    detail.replaceChildren(
+      h('h3', {}, `${formatDay(d.date)}: ${metricWord} ${metric !== 'assigned' && !d.known ? '–' : num(items.length)}`),
+      items.length
+        ? h('ul', { class: 'case-list' }, items.map((it) => {
+            const c = caseByKey(it.case);
+            return h('li', {}, c ? h('button', { type: 'button', class: 'link', translate: 'no', onclick: () => openCase(c) }, it.case) : h('span', { translate: 'no' }, it.case), it.state ? h('span', { class: 'dim', translate: 'no' }, ` · ${it.state}`) : null);
+          }))
+        : null,
+      h('p', { class: 'hint small' }, `Arbeitszeit ${d.known ? hoursText(d.minutes) : '–'}`),
+    );
+  };
+  const valueOf = (d) => (metric !== 'assigned' && !d.known ? null : list(d[metric]).length);
+  const cases = barChart({ id: 'nr-chart-cases', title: `Fälle je Tag (${metricWord})`, days, value: valueOf, label: (v) => num(v), onPick: showDay });
+  const time = barChart({ id: 'nr-chart-time', title: 'Arbeitszeit je Tag (Stunden)', days, value: (d) => (d.known ? d.minutes / 60 : null), label: (v) => hoursText(v * 60), onPick: showDay });
+  const months = h(
+    'table',
+    { class: 'nr-months', id: 'nr-months' },
+    h('caption', {}, 'Monate gegen das Ziel'),
+    h('thead', {}, h('tr', {}, h('th', { scope: 'col' }, 'Monat'), GOAL_METRICS.map(([, label]) => h('th', { scope: 'col' }, label)), h('th', { scope: 'col' }, 'Arbeitszeit'), h('th', { scope: 'col' }, `Stand (${metricWord})`))),
+    h('tbody', {}, list(g.months).map((m) => {
+      const p = m.pace?.[metric];
+      const current = m.month === isoDay(new Date()).slice(0, 7);
+      return h(
+        'tr',
+        { class: p && (!m.partial || current) ? `pace-${p.state}` : '' },
+        h('th', { scope: 'row' }, m.month, m.partial ? h('span', { class: 'dim' }, ' (Teil)') : null),
+        GOAL_METRICS.map(([k]) => h('td', { class: 'num' }, countText(m.counts?.[k]))),
+        h('td', { class: 'num' }, hoursText(m.minutes)),
+        h('td', {}, !m.partial || current ? paceText(p) : 'nur zum Teil im Zeitraum'),
+      );
+    })),
+  );
+  const dayRows = days.map((d) => {
+    const v = valueOf(d);
+    return h(
+      'tr',
+      { class: d.workday ? '' : 'off' },
+      h('th', { scope: 'row' }, h('button', { type: 'button', class: 'link', onclick: () => showDay(d) }, formatDay(d.date))),
+      h('td', { class: 'num' }, v === null ? '–' : num(v)),
+      h('td', { class: 'num' }, d.known ? hoursText(d.minutes) : '–'),
+      h('td', { translate: 'no' }, list(d[metric]).map((it) => it.case).join(', ')),
+    );
+  });
+  const dayTable = h(
+    'details',
+    { class: 'nr-days' },
+    h('summary', {}, 'Tage als Tabelle'),
+    h('table', { id: 'nr-days' }, h('caption', {}, `Fälle (${metricWord}) und Arbeitszeit je Tag`), h('thead', {}, h('tr', {}, h('th', { scope: 'col' }, 'Tag'), h('th', { scope: 'col' }, 'Fälle'), h('th', { scope: 'col' }, 'Arbeitszeit'), h('th', { scope: 'col' }, 'Welche'))), h('tbody', {}, dayRows)),
+  );
+  return [summary, unknown, cases, time, detail, months, dayTable].filter(Boolean);
+}
+
+const SVG_NS = 'http://www.w3.org/2000/svg';
+
+function svg(tag, attrs = {}, ...children) {
+  const node = document.createElementNS(SVG_NS, tag);
+  for (const [k, v] of Object.entries(attrs)) if (v !== undefined && v !== null) node.setAttribute(k, String(v));
+  for (const c of children.flat()) if (c !== null && c !== undefined) node.append(typeof c === 'string' ? document.createTextNode(c) : c);
+  return node;
+}
+
+/**
+ * One measure over the days as columns: thin, rounded at the top, square on the baseline, a 2px gap between; a day
+ * the measure is unknown for has a short dashed mark instead of a column. Each column names its day and value (its
+ * `<title>`, the tooltip of the browser); a click shows the cases of the day. The table of the days says the same.
+ */
+function barChart({ id, title, days, value, label, onPick }) {
+  const W = 800;
+  const H = 150;
+  const top = 18;
+  const bottom = 22;
+  const n = Math.max(1, days.length);
+  const slot = W / n;
+  const bar = Math.max(1, Math.min(24, slot - 2));
+  const values = days.map(value);
+  const max = Math.max(1, ...values.filter((v) => typeof v === 'number'));
+  const y = (v) => H - bottom - (v / max) * (H - top - bottom);
+  const marks = days.map((d, i) => {
+    const v = values[i];
+    const x = i * slot + (slot - bar) / 2;
+    const name = `${formatDay(d.date)}: ${v === null ? 'unbekannt' : label(v)}`;
+    if (v === null) return svg('g', { class: 'unknown' }, svg('title', {}, name), svg('line', { x1: x, x2: x + bar, y1: H - bottom - 3, y2: H - bottom - 3 }));
+    const h0 = H - bottom - y(v);
+    const r = Math.min(4, bar / 2, h0);
+    const path = h0 <= 0 ? '' : `M${x},${H - bottom} V${y(v) + r} Q${x},${y(v)} ${x + r},${y(v)} H${x + bar - r} Q${x + bar},${y(v)} ${x + bar},${y(v) + r} V${H - bottom} Z`;
+    return svg(
+      'g',
+      { class: `col${d.workday ? '' : ' off'}`, 'data-date': d.date },
+      svg('title', {}, name),
+      // the hit area is the whole slot, taller than the column
+      svg('rect', { class: 'hit', x: i * slot, y: top, width: slot, height: H - top - bottom }),
+      path ? svg('path', { d: path }) : null,
+    );
+  });
+  // labels: the first of each month, or every Monday in a short range
+  const ticks = days
+    .map((d, i) => [d, i])
+    .filter(([d]) => (days.length > 62 ? d.date.endsWith('-01') : dayDate(d.date)?.getDay() === 1 || days.length <= 7))
+    .map(([d, i]) => svg('text', { x: i * slot + slot / 2, y: H - 6, 'text-anchor': 'middle' }, days.length > 62 ? d.date.slice(0, 7) : formatDay(d.date).replace(/\d{4}$/, '')));
+  const chart = svg(
+    'svg',
+    { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-labelledby': `${id}-t`, class: 'bars', preserveAspectRatio: 'none' },
+    svg('title', { id: `${id}-t` }, `${title}, höchster Wert ${label(max)}`),
+    svg('line', { class: 'base', x1: 0, x2: W, y1: H - bottom, y2: H - bottom }),
+    svg('text', { class: 'max', x: 2, y: top - 6 }, label(max)),
+    marks,
+    ticks,
+  );
+  chart.addEventListener('click', (ev) => {
+    const g = ev.target.closest?.('g.col, g.unknown');
+    const i = g ? [...chart.querySelectorAll('g.col, g.unknown')].indexOf(g) : -1;
+    if (i >= 0) onPick(days[i]);
+  });
+  return h('figure', { class: 'nr-chart', id }, h('figcaption', {}, title), chart);
 }
 
 // ── the Activity Stream ──────────────────────────────────────────────────────────────────────────────────────────
@@ -3873,7 +4293,7 @@ let navPending = null;
 /** Make the view on show the entry of the history: a new entry, or the same view drawn again in its place. */
 function navCommit(view, extra = {}, { replace = false } = {}) {
   const f = st.folder;
-  const caseBound = view !== 'start' && view !== 'area';
+  const caseBound = view !== 'start' && view !== 'area' && view !== 'numbers';
   const raw = { cd: NAV_VERSION, view, ...extra };
   if (caseBound && f) Object.assign(raw, { folder: f.id ?? null, token: f.token ?? null, ident: f.case ?? null });
   const state = readNavState(raw) ?? { cd: NAV_VERSION, view: 'start' };
@@ -3934,6 +4354,7 @@ async function restoreNow(state, my) {
     closeMenus();
     if (state.view === 'start') return goStart();
     if (state.view === 'area') return st.cases ? showCaseList(state.area) : goStart();
+    if (state.view === 'numbers') return showNumbers({ kind: state.kind, anchor: state.anchor, until: state.until });
     if (!(await navFolder(state, my))) {
       if (my !== navToken) return;
       // the entry stays as it is: a click on the start page (or a Forward) can still bring its view
@@ -4035,6 +4456,7 @@ async function main() {
   await refreshRecent();
   await loadCatalogHandle();
   if (pickerSupport(window) === 'ok') await loadWorkHandle();
+  if (pickerSupport(window) === 'ok') await loadWorklogHandle();
   const first = navStart();
   renderStart();
   say('Lua-Kern startet …');

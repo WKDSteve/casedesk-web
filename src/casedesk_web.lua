@@ -643,6 +643,56 @@ local function case_out(c)
     company = c.company or vim.NIL,
     touched = c.touched or vim.NIL,
     problem = c.problem or vim.NIL,
+    -- when the case was taken on, as the sidecar says it: what the counts of the monthly goal start from (`goal`)
+    created = c.created or vim.NIL,
+  }
+end
+
+--- The cases of each day over a range, the three ways the monthly goal counts them and the time worked
+--- (`casedesk.web.goal`). The page gives the cases it read (with `created`), the worklog files it may read as blobs,
+--- and the UTC offset of each day from its own clock.
+---@param p table  `{ since, until, today?, offset?, offsets?, cases, worklogs? = { blob }, target, areas?, holidays? }`
+---@param blobs string[]
+---@return table
+local function goal_of(p, blobs)
+  if type(p) ~= "table" or type(p.cases) ~= "table" then
+    bad("params.cases (a list) is needed")
+  end
+  local worklogs = {}
+  for i, n in ipairs(type(p.worklogs) == "table" and p.worklogs or {}) do
+    worklogs[i] = blob(blobs, n, "worklogs[" .. i .. "]")
+  end
+  local function opt(v)
+    if v == vim.NIL then
+      return nil
+    end
+    return v
+  end
+  local r, err = require("casedesk.web.goal").series({
+    since = p.since,
+    ["until"] = p["until"],
+    today = opt(p.today),
+    offset = opt(p.offset),
+    offsets = opt(p.offsets),
+    cases = p.cases,
+    worklogs = worklogs,
+    target = opt(p.target),
+    areas = opt(p.areas),
+    holidays = opt(p.holidays),
+  })
+  if not r then
+    bad(tostring(err))
+  end
+  return {
+    kind = "casedesk-web.goal",
+    schema = M.SCHEMA,
+    since = r.since,
+    ["until"] = r["until"],
+    days = r.days,
+    months = r.months,
+    totals = r.totals,
+    worklog_since = r.worklog_since or vim.NIL,
+    band = r.band,
   }
 end
 
@@ -1084,6 +1134,7 @@ local METHODS = {
   end,
   case_layout = case_layout,
   cases = cases_of,
+  goal = goal_of,
   stream_files = stream_files,
   stream_view = stream_view,
   doc_view = doc_view,

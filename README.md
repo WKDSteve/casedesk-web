@@ -58,6 +58,24 @@ states and cases, what a sidecar shows and the order of *Zuletzt berührt* come 
 after a restart of Chrome, *Fälle laden* asks for the permission again. Without `showDirectoryPicker` this part is not
 shown. *Einstellungen → Arbeits-Repo vergessen* drops the handle.
 
+### The numbers of the monthly goal
+
+With the cases read, the start page shows **Dieser Monat**: how many cases count this month against the band of the
+goal (25 to 30 by default), whether that is under, in or over the band at the pace of the working days so far (public
+holidays of Austria), and how many working days are left. *Zahlen ansehen* (also *Datei → Zahlen …*) opens the view:
+
+- a range: a week, a month, a quarter, a year or a free one (up to 1,100 days), and *Zurück* and *Vor* by one range;
+- what counts: *angenommen* (taken on: `created` of the sidecar, else the worklog's `new`), *geschlossen* (the last
+  move of a month into a state other than the open one) or *bearbeitet* (work in the worklog), as `:Cases goal` counts;
+- the band of the goal, from and to (kept as a setting of the view);
+- the cases of each day and the time worked each day, as two charts, a click on a day lists its cases (each opens the
+  case); the months against the band as a table; and *Tage als Tabelle*.
+
+*geschlossen*, *bearbeitet* and the time worked need the worklog of casedesk.nvim: *Einstellungen → Worklog-Ordner
+wählen …* picks its folder once (`worklog/` under Neovim's data folder, or `worklog.dir`). The page reads its
+`JJJJ-MM_<rechner>.jsonl` files each time it counts and keeps them in memory only. A day before the worklog's first
+line is unknown (–), never zero. The counting is casedesk.nvim's (`casedesk.web.goal`), the same as in Neovim.
+
 | Menu | What |
 | --- | --- |
 | Datei | pick a case folder, the start page, the SAP and CS cases, the folders used before, pick a log, reload, close |
@@ -254,6 +272,8 @@ The Lua sources come from casedesk.nvim and lib.nvim at the commits of `engine.l
 - Case data never go into the browser's storage. Only the handles of the folders used and of the catalog file, and
   settings of the view, are kept there; the browser tests check every write for the text of the logs and the catalog.
 - A link of the catalog to a web page opens in a new tab when you click it; the page itself loads nothing.
+- The worklog of casedesk.nvim is read only when the numbers are counted, and kept in the page's memory only; the
+  browser keeps the handle of its folder, and the band and the way of counting as settings of the view.
 - The browser's history (address and title of each step, kept on disk) names the view only. What a step needs to show
   its view again (the folder's id in the list of folders used, the case number, the paths of the logs and of the file)
   stays in the state of the tab's history entry (`history.state`): Chrome keeps it with the tab's session (also to

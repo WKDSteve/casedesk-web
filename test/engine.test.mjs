@@ -185,6 +185,50 @@ describe('the door in wasmoon', () => {
     assert.equal(call('cases', { found: [{ area: 'CS', state: 'Open', name: '7', meta: 9 }] }).code, 'bad_request');
   });
 
+  test('goal: the cases of each day, the time worked, the month against a band; a case carries its created', () => {
+    const created = ok('cases', { found: [{ area: 'CS', state: 'Open', name: '7', meta: 1, files: [] }] }, [JSON.stringify({ created: '2026-12-01T09:00:00+01:00' })]);
+    assert.equal(created.areas[1].groups[0].cases[0].created, '2026-12-01T09:00:00+01:00');
+    // invented cases and an invented worklog of two files, one of them with a torn line
+    const log1 = '{"v":1,"kind":"span","t":"2026-12-02T09:00:00+01:00","to":"2026-12-02T10:30:00+01:00","case":"SAP/11"}\n';
+    const log2 = '{ torn\n{"v":1,"kind":"state","t":"2026-12-03T12:00:00+01:00","case":"CS/12","from_state":"Open","to_state":"Closed"}\n';
+    const offsets = { '2026-12-01': 60, '2026-12-02': 60, '2026-12-03': 60 };
+    const doc = ok(
+      'goal',
+      {
+        since: '2026-12-01',
+        until: '2026-12-03',
+        today: '2026-12-03',
+        offset: 60,
+        offsets,
+        cases: [
+          { area: 'SAP', short: '11', state: 'Open', created: '2026-12-01T08:00:00+01:00' },
+          { area: 'CS', short: '12', state: 'Closed', created: '2026-12-02' },
+        ],
+        worklogs: [1, 2],
+        target: [25, 30],
+        holidays: 'AT',
+      },
+      [log1, log2],
+    );
+    assert.equal(doc.kind, 'casedesk-web.goal');
+    const day = (d) => doc.days.find((x) => x.date === d);
+    assert.deepEqual(day('2026-12-01').assigned.map((c) => c.case), ['SAP/11']);
+    assert.deepEqual(day('2026-12-02').worked.map((c) => c.case), ['SAP/11']);
+    assert.equal(day('2026-12-02').minutes, 90);
+    assert.deepEqual(day('2026-12-03').closed.map((c) => c.case), ['CS/12']);
+    // the worklog begins on the 2nd: the 1st is unknown to it, never a zero
+    assert.equal(doc.worklog_since, '2026-12-02');
+    assert.equal(day('2026-12-01').known, false);
+    assert.equal(doc.months[0].counts.assigned, 2);
+    assert.equal(doc.months[0].counts.closed, false);
+    assert.deepEqual([doc.months[0].pace.assigned.target, doc.months[0].pace.assigned.high], [25, 30]);
+    assert.deepEqual(doc.band, { low: 25, high: 30 });
+    assert.equal(call('goal', {}).code, 'bad_request');
+    assert.equal(call('goal', { cases: [], since: '1.12.', until: '2026-12-01', target: 30 }).code, 'bad_request');
+    assert.equal(call('goal', { cases: [], since: '2026-12-01', until: '2026-12-01', target: 0 }).code, 'bad_request');
+    assert.equal(call('goal', { cases: [], since: '2026-12-01', until: '2026-12-01', target: 30, worklogs: [4] }).code, 'bad_request');
+  });
+
   test('stream_files: the streams of Research/, each with its mapping when it is there', () => {
     const doc = ok('stream_files', {
       names: ['02_ActivityStream.md', '01_ActivityStream.mapping.md', '00_Research.md', '01_ActivityStream.md', '01_ActivityStream.anonymized.md'],

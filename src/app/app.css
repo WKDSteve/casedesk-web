@@ -1303,3 +1303,158 @@ kbd {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+/* ── the numbers of the monthly goal ── */
+
+.goal-tile {
+  margin-block: 0.75rem;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--line);
+  border-inline-start: 4px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel);
+}
+
+.goal-tile h3 {
+  margin-block: 0 0.25rem;
+}
+
+.goal-tile:has(.pace-behind),
+.nr-months tr.pace-behind > th {
+  border-inline-start-color: var(--warn);
+}
+
+.goal-tile:has(.pace-on),
+.goal-tile:has(.pace-ahead),
+.nr-months tr.pace-on > th,
+.nr-months tr.pace-ahead > th {
+  border-inline-start-color: var(--value);
+}
+
+.goal-line {
+  margin-block: 0 0.25rem;
+  font-weight: 600;
+}
+
+.numbers {
+  padding: 0.75rem 1rem;
+  overflow: auto;
+}
+
+.nr-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+  margin-block-end: 0.75rem;
+}
+
+.nr-controls fieldset {
+  display: inline-flex;
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0.1rem 0.5rem;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+
+.nr-controls input[type='number'] {
+  inline-size: 4.5em;
+}
+
+.nr-band label + label {
+  margin-inline-start: 0.5rem;
+}
+
+.nr-range {
+  font-variant-numeric: tabular-nums;
+}
+
+.nr-summary {
+  font-weight: 600;
+}
+
+.nr-chart {
+  margin: 0.5rem 0 1rem;
+}
+
+.nr-chart figcaption {
+  color: var(--dim);
+  font-size: 0.9em;
+}
+
+.nr-chart svg.bars {
+  display: block;
+  inline-size: 100%;
+  block-size: 150px;
+}
+
+.nr-chart .col path {
+  fill: var(--accent);
+  /* the hit area behind is the whole slot: the column does not take the pointer from it */
+  pointer-events: none;
+}
+
+.nr-chart .col.off path {
+  opacity: 0.55;
+}
+
+.nr-chart .col .hit {
+  fill: transparent;
+  cursor: pointer;
+}
+
+.nr-chart .col:hover .hit {
+  fill: var(--hover);
+}
+
+.nr-chart .unknown line {
+  stroke: var(--dim);
+  stroke-width: 2;
+  stroke-dasharray: 2 2;
+}
+
+.nr-chart .base {
+  stroke: var(--line);
+  stroke-width: 1;
+}
+
+.nr-chart text {
+  fill: var(--dim);
+  font-size: 11px;
+}
+
+.nr-months,
+.nr-days table {
+  border-collapse: collapse;
+  margin-block: 0.5rem 1rem;
+}
+
+.nr-months caption,
+.nr-days caption {
+  text-align: start;
+  font-weight: 600;
+}
+
+.nr-months th,
+.nr-months td,
+.nr-days th,
+.nr-days td {
+  padding: 0.15rem 0.6rem;
+  border-block-end: 1px solid var(--line);
+  text-align: start;
+}
+
+.nr-months tbody th {
+  border-inline-start: 4px solid transparent;
+}
+
+.nr-months .num,
+.nr-days .num {
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+}
+
+.nr-days tr.off th {
+  color: var(--dim);
+}

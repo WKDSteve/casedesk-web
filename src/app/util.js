@@ -488,7 +488,7 @@ export function knownRefs(item) {
 // sync sends it on), so neither holds a case number, a path or a name of a file.
 
 /** The views that are an entry of the history. */
-export const NAV_VIEWS = ['start', 'area', 'case', 'logs', 'assets', 'stream', 'boards'];
+export const NAV_VIEWS = ['start', 'area', 'numbers', 'case', 'logs', 'assets', 'stream', 'boards'];
 
 /** The sections of the assets view. */
 export const NAV_SECTIONS = ['assets', 'diagrams', 'trash'];
@@ -500,6 +500,7 @@ export const NAV_VERSION = 1;
 export const NAV_TITLES = {
   start: 'Start',
   area: 'Fälle',
+  numbers: 'Zahlen',
   case: 'Fall',
   logs: 'Logs',
   assets: 'Assets',
@@ -522,6 +523,13 @@ export function readNavState(raw) {
   if (raw.view === 'area') {
     const area = navText(raw.area, 64);
     return area ? { ...s, area } : null;
+  }
+  if (raw.view === 'numbers') {
+    // a range of days: no case in it
+    const kind = RANGE_KINDS.includes(raw.kind) ? raw.kind : 'month';
+    const anchor = /^\d{4}-\d{2}-\d{2}$/.test(raw.anchor ?? '') ? raw.anchor : null;
+    const until = /^\d{4}-\d{2}-\d{2}$/.test(raw.until ?? '') ? raw.until : null;
+    return { ...s, kind, ...(anchor ? { anchor } : {}), ...(kind === 'free' && until ? { until } : {}) };
   }
   s.folder = navText(raw.folder, 128);
   s.token = navText(raw.token, 128);
@@ -563,4 +571,91 @@ export function viewTitle(state) {
 export function sameNavView(a, b) {
   if (!a || !b) return false;
   return JSON.stringify(readNavState(a)) === JSON.stringify(readNavState(b));
+}
+
+// ── the numbers of the monthly goal ──────────────────────────────────────────────────────────────────────────────
+//
+// The page counts nothing itself (`casedesk.web.goal` in the core does): these only name a range of days, the UTC
+// offset of each day from the browser's clock, and a length of time.
+
+/** The kinds of range the view of the numbers offers. */
+export const RANGE_KINDS = ['week', 'month', 'quarter', 'year', 'free'];
+
+/** The longest free range in days (the core counts up to 1,100). */
+export const MAX_RANGE_DAYS = 1100;
+
+const pad2 = (n) => String(n).padStart(2, '0');
+
+/** `YYYY-MM-DD` of a local date. */
+export function isoDay(d) {
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+}
+
+/** The local date of `YYYY-MM-DD` (noon, so that no change of summer time moves it), or null. */
+export function dayDate(text) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(text ?? ''));
+  if (!m) return null;
+  const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 12);
+  return isoDay(d) === text ? d : null;
+}
+
+/**
+ * The days of a range of `kind` around the day `anchor`: the week from Monday, the month, the quarter, the year; a free
+ * range is `anchor` to `until`. `{ since, until }`, or null for a range that is none.
+ */
+export function rangeOf(kind, anchor, until) {
+  const a = dayDate(anchor);
+  if (!a) return null;
+  const y = a.getFullYear();
+  const m = a.getMonth();
+  if (kind === 'week') {
+    const back = (a.getDay() + 6) % 7;
+    const from = new Date(y, m, a.getDate() - back, 12);
+    return { since: isoDay(from), until: isoDay(new Date(y, m, a.getDate() - back + 6, 12)) };
+  }
+  if (kind === 'month') return { since: isoDay(new Date(y, m, 1, 12)), until: isoDay(new Date(y, m + 1, 0, 12)) };
+  if (kind === 'quarter') {
+    const q = m - (m % 3);
+    return { since: isoDay(new Date(y, q, 1, 12)), until: isoDay(new Date(y, q + 3, 0, 12)) };
+  }
+  if (kind === 'year') return { since: `${y}-01-01`, until: `${y}-12-31` };
+  if (kind === 'free') {
+    const b = dayDate(until);
+    if (!b || b < a) return null;
+    if (Math.round((b - a) / 86400000) + 1 > MAX_RANGE_DAYS) return null;
+    return { since: anchor, until };
+  }
+  return null;
+}
+
+/** The anchor one range of `kind` before (`dir` -1) or after (+1) `anchor`; a free range moves by its own length. */
+export function shiftAnchor(kind, anchor, dir, until) {
+  const a = dayDate(anchor);
+  if (!a) return anchor;
+  const y = a.getFullYear();
+  const m = a.getMonth();
+  if (kind === 'week') return isoDay(new Date(y, m, a.getDate() + 7 * dir, 12));
+  if (kind === 'month') return isoDay(new Date(y, m + dir, 1, 12));
+  if (kind === 'quarter') return isoDay(new Date(y, m - (m % 3) + 3 * dir, 1, 12));
+  if (kind === 'year') return `${y + dir}-01-01`;
+  const b = dayDate(until);
+  if (!b) return anchor;
+  const len = Math.round((b - a) / 86400000) + 1;
+  return isoDay(new Date(y, m, a.getDate() + len * dir, 12));
+}
+
+/** The UTC offset of each day of a range in minutes, from this browser's clock at noon (`+60` for CET). */
+export function dayOffsets(since, until) {
+  const out = {};
+  const a = dayDate(since);
+  const b = dayDate(until);
+  if (!a || !b) return out;
+  for (let d = a; d <= b; d = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1, 12)) out[isoDay(d)] = -d.getTimezoneOffset();
+  return out;
+}
+
+/** `7:05` of a number of minutes. */
+export function hoursText(minutes) {
+  const m = Math.max(0, Math.round(Number(minutes) || 0));
+  return `${Math.floor(m / 60)}:${pad2(m % 60)}`;
 }

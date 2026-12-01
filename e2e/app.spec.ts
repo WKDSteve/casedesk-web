@@ -889,3 +889,96 @@ test('two Backs in a row: a slow view on the way is not drawn over the one Back 
   await expect(page).toHaveURL(/#view=case$/);
   await clean(page, watch);
 });
+
+test.describe('the numbers of the monthly goal', () => {
+  test.use({ timezoneId: 'Europe/Vienna' });
+  /** An invented work repo with the sidecars' `created`, and an invented worklog of casedesk.nvim beside it. */
+  const GOAL_WORK = {
+    [`${SAP}/Open/2000001/.case.json`]: JSON.stringify({ created: '2026-12-01T10:00:00+01:00', title: 'Erfundener Fall eins' }),
+    [`${SAP}/Closed/2000002/.case.json`]: JSON.stringify({ created: '2026-12-02', title: 'Erfundener Fall zwei' }),
+    [`${SAP}/Open/2000003/.case.json`]: JSON.stringify({ created: '2026-12-02T15:00:00+01:00' }),
+    'Cases/CS/Solved/42/.case.json': JSON.stringify({ created: '2026-11-20T10:00:00+01:00' }),
+    '2026-11_host.jsonl': '{"v":1,"kind":"away","t":"2026-11-02T09:00:00+01:00","to":"2026-11-02T09:10:00+01:00"}\n',
+    '2026-12_host.jsonl': [
+      '{"v":1,"kind":"span","t":"2026-12-03T09:00:00+01:00","to":"2026-12-03T11:30:00+01:00","case":"SAP/2000001"}',
+      '{"v":1,"kind":"state","t":"2026-12-04T12:00:00+01:00","case":"SAP/2000002","from_state":"Open","to_state":"Closed"}',
+      '',
+    ].join('\n'),
+  };
+
+  test('a tile on the start page, and a view of days, months and the band over ranges; Back goes through the ranges', async ({ page }) => {
+    await page.clock.setFixedTime(new Date('2026-12-10T10:00:00+01:00'));
+    await spyOnIndexedDb(page);
+    await fakeCase(page, { name: 'WKDBook-Tricentis', tree: GOAL_WORK });
+    const watch = await watchPage(page, 'casedesk.html');
+    await page.goto(pageUrl('casedesk.html'));
+    await expect(page.locator('body')).toHaveAttribute('data-state', 'ready', { timeout: 30_000 });
+    await page.locator('#pick-work').click();
+
+    // the tile: three taken on by the 10th, 25 to 30 a month is 8.3 to 10 by then (7 of 21 working days in Austria)
+    const tile = page.locator('#goal-tile');
+    await expect(tile).toContainText('angenommen: 3 von 25–30, unter dem Band nach Plan (-5 zur Untergrenze)');
+    await expect(tile).toContainText('Noch 14 Arbeitstage');
+    await expect(tile).toContainText('Worklog-Ordner');
+
+    // the worklog: its folder chosen once (here the same in-memory folder holds it)
+    await page.locator('#menubutton-settings').click();
+    await page.getByRole('menuitem', { name: 'Worklog-Ordner wählen …' }).click();
+    await expect(page.locator('#message')).toHaveText('Worklog-Ordner WKDBook-Tricentis gewählt');
+    await expect(tile).not.toContainText('Worklog-Ordner');
+
+    // the view: this month
+    await page.locator('#to-numbers').click();
+    await expect(page).toHaveURL(/#view=numbers$/);
+    await expect(page).toHaveTitle('casedesk · Zahlen');
+    await expect(page.locator('#nr-range')).toHaveText('1.12.2026 – 31.12.2026');
+    await expect(page.locator('#nr-summary')).toHaveText('angenommen 3 · geschlossen 1 · bearbeitet 2 · Arbeitszeit 2:30');
+    // the worklog knows every day of December: no note on unknown days
+    await expect(page.locator('.numbers')).not.toContainText('Das Worklog beginnt');
+    await expect(page.locator('#nr-chart-cases g.col')).toHaveCount(31);
+    await expect(page.locator('#nr-chart-cases svg')).toHaveAttribute('role', 'img');
+    const dec = page.locator('#nr-months tbody tr').first();
+    await expect(dec.locator('th')).toHaveText('2026-12');
+    await expect(dec.locator('td')).toHaveText(['3', '1', '2', '2:30', '3 von 25–30, unter dem Band nach Plan (-5 zur Untergrenze)']);
+
+    // a day: its cases, each opens the case
+    await page.locator('#nr-chart-cases g.col[data-date="2026-12-02"] .hit').click();
+    await expect(page.locator('#nr-day h3')).toHaveText('2.12.2026: angenommen 2');
+    await expect(page.locator('#nr-day li')).toHaveText(['SAP/2000002 · Closed', 'SAP/2000003 · Open']);
+    // the table of the days says the same without the chart
+    await page.locator('.nr-days summary').click();
+    await expect(page.locator('#nr-days tbody tr').nth(2).locator('td')).toHaveText(['0', '2:30', '']);
+
+    // another way of counting; then a band of 2 to 3, which three taken on by the 10th lie beyond
+    await page.locator('input[name="nr-metric"][value="worked"]').check();
+    await expect(page.locator('#nr-chart-cases figcaption')).toHaveText('Fälle je Tag (bearbeitet)');
+    await page.locator('input[name="nr-metric"][value="assigned"]').check();
+    await page.locator('#nr-low').fill('2');
+    await page.locator('#nr-low').dispatchEvent('change');
+    await page.locator('#nr-high').fill('3');
+    await page.locator('#nr-high').dispatchEvent('change');
+    await expect(page.locator('#nr-months tbody tr').first().locator('td').last()).toHaveText('3 von 2–3, über dem Band nach Plan (+2 zur Untergrenze)');
+
+    // the month before, then a year; Back goes through the ranges
+    await page.locator('#nr-prev').click();
+    await expect(page.locator('#nr-range')).toHaveText('1.11.2026 – 30.11.2026');
+    await expect(page.locator('#nr-summary')).toContainText('angenommen 1 ·');
+    await page.locator('#nr-kind').selectOption('year');
+    await expect(page.locator('#nr-range')).toHaveText('1.1.2026 – 31.12.2026');
+    await expect(page.locator('#nr-chart-cases g.col, #nr-chart-cases g.unknown')).toHaveCount(365);
+    // the worklog begins on 2 November: the days before are unknown, never zero
+    await expect(page.locator('.numbers')).toContainText('Das Worklog beginnt am 2.11.2026');
+    await expect(page.locator('#nr-summary')).toHaveText('angenommen 4 · geschlossen – · bearbeitet – · Arbeitszeit 2:30');
+    await page.goBack();
+    await expect(page.locator('#nr-range')).toHaveText('1.11.2026 – 30.11.2026');
+    await page.goBack();
+    await expect(page.locator('#nr-range')).toHaveText('1.12.2026 – 31.12.2026');
+
+    // kept: the handles and the settings of the view; no line of the worklog, no case number in the browser's storage
+    const writes = await clean(page, watch);
+    for (const w of writes) for (const s of ['"kind":"span"', 'SAP/2000001', 'Erfundener']) expect(w.json).not.toContain(s);
+    const stored = await page.evaluate(() => localStorage.getItem('casedesk-web.view') ?? '');
+    expect(stored).toContain('"goalLow":2');
+    expect(stored).not.toContain('2000001');
+  });
+});

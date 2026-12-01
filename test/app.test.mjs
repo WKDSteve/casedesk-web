@@ -3,7 +3,7 @@
 
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
-import { baseOf, SHAPES, shapeStrokes, columnName, fileKind, fitScale, joinPath, parentOf, zoomStep, fileTimes, findCaseFolders, formatNumber, formatSize, formatWhen, inPool, relativePath, isLogFile, listTree, pageLocale, KeyReader, keyName, knownRefs, linkKind, listLogs, pieces, readNavState, viewHash, viewTitle, sameNavView, NAV_VERSION } from '../src/app/util.js';
+import { baseOf, SHAPES, shapeStrokes, columnName, fileKind, fitScale, joinPath, parentOf, zoomStep, fileTimes, findCaseFolders, formatNumber, formatSize, formatWhen, inPool, relativePath, isLogFile, listTree, pageLocale, KeyReader, keyName, knownRefs, linkKind, listLogs, pieces, readNavState, viewHash, viewTitle, sameNavView, NAV_VERSION, rangeOf, shiftAnchor, dayOffsets, hoursText, dayDate } from '../src/app/util.js';
 
 /** Extensions as the door's `logfiles` answers them (the list itself is the core's, checked in engine.test.mjs). */
 const EXT = ['csv', 'json', 'jsonl', 'log', 'ndjson', 'out', 'txt', 'xml'];
@@ -344,5 +344,38 @@ describe('the entries of the browser history', () => {
     assert.ok(!sameNavView(caseState, { ...caseState, file: 'Research/Diagrams/other.png' }));
     assert.ok(!sameNavView(caseState, { ...caseState, token: 't-2' }));
     assert.ok(!sameNavView(null, caseState));
+  });
+});
+
+describe('the ranges of the numbers', () => {
+  test('a week from Monday, a month, a quarter, a year around a day; a free range up to its limit', () => {
+    assert.deepEqual(rangeOf('week', '2026-12-10'), { since: '2026-12-07', until: '2026-12-13' });
+    assert.deepEqual(rangeOf('week', '2026-12-13'), { since: '2026-12-07', until: '2026-12-13' });
+    assert.deepEqual(rangeOf('month', '2026-02-10'), { since: '2026-02-01', until: '2026-02-28' });
+    assert.deepEqual(rangeOf('quarter', '2026-11-10'), { since: '2026-10-01', until: '2026-12-31' });
+    assert.deepEqual(rangeOf('year', '2026-11-10'), { since: '2026-01-01', until: '2026-12-31' });
+    assert.deepEqual(rangeOf('free', '2026-12-01', '2026-12-03'), { since: '2026-12-01', until: '2026-12-03' });
+    assert.equal(rangeOf('free', '2026-12-03', '2026-12-01'), null);
+    assert.equal(rangeOf('free', '2020-01-01', '2026-12-01'), null, 'more than 1,100 days');
+    assert.equal(rangeOf('month', '2026-02-30'), null);
+    assert.equal(rangeOf('decade', '2026-12-01'), null);
+    assert.equal(dayDate('1.12.2026'), null);
+  });
+
+  test('one range back and on', () => {
+    assert.equal(shiftAnchor('week', '2026-12-10', -1), '2026-12-03');
+    assert.equal(shiftAnchor('month', '2026-01-31', -1), '2025-12-01');
+    assert.equal(shiftAnchor('quarter', '2026-11-10', 1), '2027-01-01');
+    assert.equal(shiftAnchor('year', '2026-11-10', -1), '2025-01-01');
+    assert.equal(shiftAnchor('free', '2026-12-01', 1, '2026-12-03'), '2026-12-04');
+  });
+
+  test('an offset for every day, and hours of minutes', () => {
+    const o = dayOffsets('2026-12-01', '2026-12-03');
+    assert.deepEqual(Object.keys(o), ['2026-12-01', '2026-12-02', '2026-12-03']);
+    for (const v of Object.values(o)) assert.ok(Number.isInteger(v));
+    assert.equal(hoursText(150), '2:30');
+    assert.equal(hoursText(5), '0:05');
+    assert.equal(hoursText(-3), '0:00');
   });
 });
