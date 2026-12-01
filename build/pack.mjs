@@ -24,6 +24,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { Script } from 'node:vm';
 import { assemble, CSP_WASM_WORKER, verify, verifyShell, writePage } from 'appkit-web/pack';
 import { bundle, bundleJson, root } from './bundle.mjs';
 
@@ -55,6 +56,173 @@ export function classic(js) {
     .replace(/^[ \t]*export\s*\{[^}]*\}[^;\n]*;?/gm, '')
     .replace(/^([ \t]*)export\s+(?:default\s+)?/gm, '$1');
   if (/^\s*(?:import|export)\b/m.test(out)) throw new Error('classic: an import or export is left');
+  return out;
+}
+
+const KEYWORDS_BEFORE_REGEX = new Set(['return', 'typeof', 'case', 'in', 'of', 'delete', 'void', 'throw', 'new', 'instanceof', 'yield', 'await', 'else', 'do']);
+
+/**
+ * The tokens of a script, as far as `slim` needs them: blanks (`ws`), line ends (`nl`), comments (`line`, `block`),
+ * strings, templates (one token with all their lines and `${}` parts), regular expressions, words and single marks.
+ * A `/` starts a regular expression where an expression may start (after a mark other than `)` `]` `}`, after a keyword
+ * like `return`, at the start), else it divides.
+ */
+export function lex(src) {
+  const toks = [];
+  let i = 0;
+  let prev = null; // the last token that is neither blank nor comment
+  const push = (type, start) => {
+    const t = { type, text: src.slice(start, i) };
+    toks.push(t);
+    if (type !== 'ws' && type !== 'nl' && type !== 'line' && type !== 'block') prev = t;
+  };
+  const fail = (what) => {
+    throw new Error(`lex: ${what} at offset ${i}`);
+  };
+  // the end of a template that starts at `i` (on the backtick)
+  const template = () => {
+    i++;
+    for (;;) {
+      if (i >= src.length) fail('an open template');
+      const c = src[i];
+      if (c === '\\') i += 2;
+      else if (c === '`') return void i++;
+      else if (c === '$' && src[i + 1] === '{') {
+        i += 2;
+        code(true);
+      } else i++;
+    }
+  };
+  const quoted = (q) => {
+    i++;
+    for (;;) {
+      if (i >= src.length || src[i] === '\n') fail('an open string');
+      if (src[i] === '\\') i += 2;
+      else if (src[i++] === q) return;
+    }
+  };
+  const regex = () => {
+    i++;
+    let cls = false;
+    for (;;) {
+      if (i >= src.length || src[i] === '\n') fail('an open regular expression');
+      const c = src[i++];
+      if (c === '\\') i++;
+      else if (c === '[') cls = true;
+      else if (c === ']') cls = false;
+      else if (c === '/' && !cls) break;
+    }
+    while (i < src.length && /[a-z]/i.test(src[i])) i++;
+  };
+  const regexMayStart = () =>
+    !prev ||
+    (prev.type === 'mark' && !')]}'.includes(prev.text)) ||
+    (prev.type === 'word' && KEYWORDS_BEFORE_REGEX.has(prev.text));
+  // code up to the `}` that closes a `${` (inner) or to the end
+  function code(inner) {
+    let depth = 0;
+    const outer = toks.length;
+    while (i < src.length) {
+      const start = i;
+      const c = src[i];
+      if (c === '\n') {
+        i++;
+        push('nl', start);
+      } else if (c === ' ' || c === '\t' || c === '\r') {
+        while (i < src.length && (src[i] === ' ' || src[i] === '\t' || src[i] === '\r')) i++;
+        push('ws', start);
+      } else if (c === '/' && src[i + 1] === '/') {
+        while (i < src.length && src[i] !== '\n') i++;
+        push('line', start);
+      } else if (c === '/' && src[i + 1] === '*') {
+        const end = src.indexOf('*/', i + 2);
+        if (end < 0) fail('an open comment');
+        i = end + 2;
+        push('block', start);
+      } else if (c === '"' || c === "'") {
+        quoted(c);
+        push('string', start);
+      } else if (c === '`') {
+        template();
+        push('template', start);
+      } else if (c === '/' && regexMayStart()) {
+        regex();
+        push('regex', start);
+      } else if (/[\w$]/.test(c)) {
+        while (i < src.length && /[\w$]/.test(src[i])) i++;
+        push('word', start);
+      } else {
+        i++;
+        if (inner && c === '{') depth++;
+        if (inner && c === '}' && depth-- === 0) {
+          toks.length = outer; // the parts of a template belong to its token
+          return;
+        }
+        push('mark', start);
+      }
+    }
+    if (inner) fail('an open ${');
+  }
+  code(false);
+  return toks;
+}
+
+/**
+ * A classic script without what only a reader needs: a comment alone on its lines goes with them, blanks at the start
+ * and the end of a line and empty lines go. A comment after code, and everything in a string, a template or a regular
+ * expression stays. A line end is never removed between two tokens, so automatic semicolons stay where they were.
+ */
+export function slim(js) {
+  const toks = lex(js);
+  let out = '';
+  let lineStart = true;
+  for (let k = 0; k < toks.length; k++) {
+    const t = toks[k];
+    if (t.type === 'nl') {
+      if (!lineStart || (out && !out.endsWith('\n'))) out += '\n';
+      lineStart = true;
+      continue;
+    }
+    if (t.type === 'ws' && (lineStart || !toks[k + 1] || toks[k + 1].type === 'nl')) continue;
+    if (lineStart && (t.type === 'line' || t.type === 'block')) {
+      let j = k + 1;
+      while (toks[j]?.type === 'ws') j++;
+      if (!toks[j] || toks[j].type === 'nl') {
+        k = j; // the comment's line goes, its line end too
+        continue;
+      }
+    }
+    out += t.text;
+    lineStart = false;
+  }
+  return out;
+}
+
+/** The tokens that count, each with whether a line end lies before it: what `slim` must keep. */
+export function significant(js) {
+  const out = [];
+  let nl = false;
+  for (const t of lex(js)) {
+    if (t.type === 'nl' || (t.type === 'block' && t.text.includes('\n'))) nl = true;
+    else if (t.type !== 'ws' && t.type !== 'line' && t.type !== 'block') {
+      // a line end before the first token separates nothing
+      out.push(`${nl && out.length ? '\n' : ''}${t.text}`);
+      nl = false;
+    }
+  }
+  return out;
+}
+
+/** `slim`, refused when it changed a token or a line end between tokens, or when the result does not compile. */
+export function slimChecked(js, name) {
+  const out = slim(js);
+  const before = significant(js);
+  const after = significant(out);
+  const at = before.findIndex((t, n) => t !== after[n]);
+  if (at >= 0 || before.length !== after.length) {
+    throw new Error(`slim: ${name} changed at token ${at < 0 ? before.length : at}: ${JSON.stringify(before[at])} -> ${JSON.stringify(after[at])}`);
+  }
+  new Script(out, { filename: name });
   return out;
 }
 
@@ -101,7 +269,7 @@ export function iconLinks(svg, png) {
 export function app(b) {
   const parts = engineParts(b);
   const css = src('src', 'app', 'app.css');
-  const script = APP_SCRIPTS.map((p) => classic(readFileSync(join(root, ...p), 'utf8'))).join('\n;\n');
+  const script = slimChecked(APP_SCRIPTS.map((p) => classic(readFileSync(join(root, ...p), 'utf8'))).join('\n;\n'), 'casedesk.html');
   const icons = iconLinks(src('src', 'app', 'favicon.svg'), readFileSync(join(root, 'src', 'app', 'icon-192.png')));
   const build = sha([css, script, JSON.stringify(icons), ...APP_PART_IDS.map((id) => sha(parts[id]))].join('\n')).slice(0, 12);
   const engine = engineLabel(b);

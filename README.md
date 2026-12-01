@@ -331,6 +331,10 @@ three view modules and the door. The `vim` the core sees in the browser is the c
 [docs/SHIM.md](docs/SHIM.md). The browser tests use the invented logs of casedesk.nvim's tests (at the pinned commit)
 in an invented case folder, and an invented catalog (`e2e/fixtures/log-patterns.conf`).
 
+The script of `casedesk.html` goes into the page without its comment lines and indentation (`slim` in
+`build/pack.mjs`). Strings, templates and regular expressions stay untouched, and the build refuses a result whose
+tokens or line ends differ from the sources, or that does not compile. To read the code, read `src/`.
+
 ## License
 
 MIT, see [LICENSE](LICENSE). The reading copy and the engine check bundle third-party code (Lua 5.4 via wasmoon) under

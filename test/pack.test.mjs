@@ -10,7 +10,7 @@ import { before, describe, test } from 'node:test';
 import { LuaFactory } from 'wasmoon';
 import { CSP_WASM_WORKER, verify, verifyShell } from 'appkit-web/pack';
 import { bundle, moduleName, root, vimNames } from '../build/bundle.mjs';
-import { APP_PART_IDS, APP_SCRIPTS, classic, PAGES, PART_IDS, pages, sums, iconLinks } from '../build/pack.mjs';
+import { APP_PART_IDS, APP_SCRIPTS, classic, lex, PAGES, PART_IDS, pages, significant, slim, slimChecked, sums, iconLinks } from '../build/pack.mjs';
 import { WebEngine } from '../src/engine.js';
 
 const built = await pages();
@@ -112,6 +112,57 @@ describe('classic', () => {
   });
   test('refuses what is left', () => {
     assert.throws(() => classic('export * from "x";\n'), /import or export is left/);
+  });
+});
+
+describe('slim', () => {
+  test('a comment alone on its lines goes, blanks at the ends of lines and empty lines go', () => {
+    const js = '// head\n/**\n * a doc\n */\nfunction f(a) {\n\n    // inner\n    return a;   \n}\n';
+    assert.equal(slim(js), 'function f(a) {\nreturn a;\n}\n');
+  });
+
+  test('a comment after code stays; a line end between tokens stays, so automatic semicolons do not move', () => {
+    assert.equal(slim('let a = 1; // one\n'), 'let a = 1; // one\n');
+    assert.equal(slim('a\n  // c\n(b)\n'), 'a\n(b)\n');
+    assert.equal(slim('x = 1 /* c */\n'), 'x = 1 /* c */\n');
+  });
+
+  test('a template keeps its lines as they are, also those that look like comments, and its ${} parts', () => {
+    const js = 'const t = `\n  // not a comment\n    /* nor this */\n  ${a ? `in ${ {x: 1}.x } ner` : "}"}\n`;\n// gone\n';
+    assert.equal(slim(js), 'const t = `\n  // not a comment\n    /* nor this */\n  ${a ? `in ${ {x: 1}.x } ner` : "}"}\n`;\n');
+  });
+
+  test('strings and regular expressions with comment marks, quotes and backticks stay; a slash after a value divides', () => {
+    const js = [
+      "const s = '// no', d = \"/* no */\";",
+      'const r = /\\/\\/[`/]x/g, q = /[*/]/;',
+      'const v = a / b / c; // divided',
+      'if (x) return /`/.test(y);',
+      '',
+    ].join('\n');
+    assert.equal(slim(js), js);
+  });
+
+  test('significant sees a line end that is gone, and slimChecked refuses what does not compile', () => {
+    assert.notDeepEqual(significant('a\nb'), significant('a b'));
+    assert.deepEqual(significant('\n// c\na\n\n/* x */ b'), significant('a\nb'));
+    assert.throws(() => slimChecked('let = ;', 'broken'), SyntaxError);
+  });
+
+  test('an open string, template, comment or regular expression is refused, never guessed', () => {
+    for (const js of ['"open\n', '`open', '/* open', 'x = /open\n']) assert.throws(() => lex(js), /lex: an open/, js);
+  });
+
+  test('casedesk.html carries its scripts slimmed: the same tokens, a fifth smaller at least', () => {
+    const html = built['casedesk.html'];
+    const js = html.match(/<script type="module">([\s\S]*?)<\/script>/)?.[1] ?? '';
+    const sources = APP_SCRIPTS.map((p) => classic(readFileSync(join(root, ...p), 'utf8'))).join('\n;\n');
+    assert.ok(js.length > 100000, 'the script is there');
+    assert.ok(js.length < sources.length * 0.8, `${js.length} of ${sources.length}`);
+    const page = significant(js);
+    const own = significant(sources);
+    // the page's script starts with `const PAGE = {...};` and a line end, then the sources
+    assert.deepEqual(page.slice(page.length - own.length + 1), own.slice(1));
   });
 });
 
