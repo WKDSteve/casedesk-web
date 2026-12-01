@@ -4,30 +4,39 @@
 
 import { crc32, deflateRawSync, deflateSync } from 'node:zlib';
 
-/** A ZIP of `[name, content, deflate?]`. */
+/**
+ * A ZIP of `[name, content, deflate?, opts?]`; `opts.flags` (1: encrypted), `opts.size` (the size declared instead of
+ * the content's: a zip bomb lies), `opts.date` and `opts.time` (MS-DOS).
+ */
 export function zipOf(files) {
   const body = [];
   const central = [];
   let offset = 0;
-  for (const [name, content, deflate] of files) {
+  for (const [name, content, deflate, opts = {}] of files) {
     const data = Buffer.from(content);
     const packed = deflate ? deflateRawSync(data) : data;
     const n = Buffer.from(name);
     const local = Buffer.alloc(30);
     local.writeUInt32LE(0x04034b50, 0);
     local.writeUInt16LE(20, 4);
+    local.writeUInt16LE(opts.flags ?? 0, 6);
     local.writeUInt16LE(deflate ? 8 : 0, 8);
+    local.writeUInt16LE(opts.time ?? 0, 10);
+    local.writeUInt16LE(opts.date ?? 0, 12);
     local.writeUInt32LE(packed.length, 18);
-    local.writeUInt32LE(data.length, 22);
+    local.writeUInt32LE(opts.size ?? data.length, 22);
     local.writeUInt16LE(n.length, 26);
     body.push(local, n, packed);
     const c = Buffer.alloc(46);
     c.writeUInt32LE(0x02014b50, 0);
     c.writeUInt16LE(20, 4);
     c.writeUInt16LE(20, 6);
+    c.writeUInt16LE(opts.flags ?? 0, 8);
     c.writeUInt16LE(deflate ? 8 : 0, 10);
+    c.writeUInt16LE(opts.time ?? 0, 12);
+    c.writeUInt16LE(opts.date ?? 0, 14);
     c.writeUInt32LE(packed.length, 20);
-    c.writeUInt32LE(data.length, 24);
+    c.writeUInt32LE(opts.size ?? data.length, 24);
     c.writeUInt16LE(n.length, 28);
     c.writeUInt32LE(offset, 42);
     central.push(c, n);

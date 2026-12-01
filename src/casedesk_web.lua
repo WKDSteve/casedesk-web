@@ -830,6 +830,50 @@ local function stream_view(p, blobs)
   }
 end
 
+--- A zip of the case (`casedesk.web.zip`): `dir` the place of its directory from the end of the file, `entries` what
+--- it holds (safe names only), `member` where the bytes of one member lie. The page reads those parts of the file and
+--- unpacks a member itself.
+---@param p table  `{ op = "dir", blob }`, `{ op = "entries", blob }` or `{ op = "member", entry, blob }`
+---@param blobs string[]
+---@return table
+local function zip_call(p, blobs)
+  if type(p) ~= "table" then
+    bad("params (a table) are needed")
+  end
+  local zip = require("casedesk.web.zip")
+  local bytes = type(p.blob) == "number" and blobs[p.blob] or nil
+  if type(bytes) ~= "string" then
+    bad("zip: blob " .. tostring(p.blob) .. " is not there")
+  end
+  local r, err
+  if p.op == "dir" then
+    r, err = zip.directory(bytes)
+  elseif p.op == "entries" then
+    r, err = zip.entries(bytes)
+    if r then
+      for _, e in ipairs(r.entries) do
+        e.modified = e.modified or vim.NIL
+        e.refusal = e.refusal or vim.NIL
+      end
+    end
+  elseif p.op == "member" then
+    r, err = zip.member(p.entry, bytes)
+  else
+    bad("params.op is dir, entries or member")
+  end
+  if not r then
+    error({ code = "unreadable", message = tostring(err) })
+  end
+  return {
+    kind = "casedesk-web.zip",
+    schema = M.SCHEMA,
+    op = p.op,
+    result = r,
+    tail = zip.TAIL,
+    max_depth = zip.MAX_DEPTH,
+  }
+end
+
 --- A document for a preview: Markdown (read as a log is read) as the document model of
 --- `casedesk.markdown`, a Word, Excel or PowerPoint file (its bytes as they are) through
 --- `casedesk.office`. A file of another kind is `unsupported`; one that cannot be read says why.
@@ -1138,6 +1182,7 @@ local METHODS = {
   stream_files = stream_files,
   stream_view = stream_view,
   doc_view = doc_view,
+  zip = zip_call,
   file_rule = file_rule,
   ink = ink_call,
   tasklink = tasklink_call,

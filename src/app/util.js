@@ -659,3 +659,24 @@ export function hoursText(minutes) {
   const m = Math.max(0, Math.round(Number(minutes) || 0));
   return `${Math.floor(m / 60)}:${pad2(m % 60)}`;
 }
+
+/**
+ * The rows of a zip's listing: its members (paths as the core lists them, sorted) with the folders they lie in, each
+ * folder once before its first member, `depth` the steps below the root. `{ kind: 'directory', name, path, depth }`
+ * or `{ kind: 'file', name, path, depth, entry }`.
+ */
+export function zipRows(entries) {
+  const rows = [];
+  const seen = new Set();
+  for (const entry of entries) {
+    const parts = String(entry.path).split('/').filter(Boolean);
+    for (let i = 0; i < parts.length - 1; i++) {
+      const path = parts.slice(0, i + 1).join('/');
+      if (seen.has(path)) continue;
+      seen.add(path);
+      rows.push({ kind: 'directory', name: parts[i], path, depth: i });
+    }
+    rows.push({ kind: 'file', name: parts.at(-1) ?? '', path: parts.join('/'), depth: parts.length - 1, entry });
+  }
+  return rows;
+}

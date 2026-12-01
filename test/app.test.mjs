@@ -3,7 +3,7 @@
 
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
-import { baseOf, SHAPES, shapeStrokes, columnName, fileKind, fitScale, joinPath, parentOf, zoomStep, fileTimes, findCaseFolders, formatNumber, formatSize, formatWhen, inPool, relativePath, isLogFile, listTree, pageLocale, KeyReader, keyName, knownRefs, linkKind, listLogs, pieces, readNavState, viewHash, viewTitle, sameNavView, NAV_VERSION, rangeOf, shiftAnchor, dayOffsets, hoursText, dayDate } from '../src/app/util.js';
+import { baseOf, SHAPES, shapeStrokes, columnName, fileKind, fitScale, joinPath, parentOf, zoomStep, fileTimes, findCaseFolders, formatNumber, formatSize, formatWhen, inPool, relativePath, isLogFile, listTree, pageLocale, KeyReader, keyName, knownRefs, linkKind, listLogs, pieces, readNavState, viewHash, viewTitle, sameNavView, NAV_VERSION, rangeOf, shiftAnchor, dayOffsets, hoursText, dayDate, zipRows } from '../src/app/util.js';
 
 /** Extensions as the door's `logfiles` answers them (the list itself is the core's, checked in engine.test.mjs). */
 const EXT = ['csv', 'json', 'jsonl', 'log', 'ndjson', 'out', 'txt', 'xml'];
@@ -377,5 +377,17 @@ describe('the ranges of the numbers', () => {
     assert.equal(hoursText(150), '2:30');
     assert.equal(hoursText(5), '0:05');
     assert.equal(hoursText(-3), '0:00');
+  });
+});
+
+describe('the rows of a zip', () => {
+  test('each folder once before its first member, members at their depth', () => {
+    const rows = zipRows([{ path: 'a/b/c.txt' }, { path: 'a/b/d.txt' }, { path: 'a/e.txt' }, { path: 'f.txt' }]);
+    assert.deepEqual(
+      rows.map((r) => `${r.kind[0]} ${r.depth} ${r.name}`),
+      ['d 0 a', 'd 1 b', 'f 2 c.txt', 'f 2 d.txt', 'f 1 e.txt', 'f 0 f.txt'],
+    );
+    assert.equal(rows[2].entry.path, 'a/b/c.txt');
+    assert.deepEqual(zipRows([]), []);
   });
 });

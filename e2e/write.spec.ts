@@ -290,3 +290,89 @@ test('a browser whose move fails: the file is copied to the trash and the origin
   await expect.poll(async () => Object.keys(await caseFiles(page)).filter((p) => p.endsWith('b.txt'))).toEqual(['_Papierkorb/assets/sub/b.txt']);
   await clean(page, watch);
 });
+
+test.describe('a zip of the case', () => {
+  // @ts-expect-error a plain JavaScript module of this repository
+  const fixtures = import('../test/office-fixtures.mjs');
+
+  test('its members listed, each in its preview, a zip in the zip, refusals; unpacked into the case', async ({ page }) => {
+    const { zipOf, asTree } = await fixtures;
+    const DATE = (2026 - 1980) * 512 + 12 * 32 + 1;
+    const inner = zipOf([['deep.txt', 'an invented line deep inside', true]]);
+    const outer = zipOf([
+      ['notes/hello.md', '# Hallo aus der ZIP\n\n- eins', true, { date: DATE, time: 9 * 2048 + 30 * 32 }],
+      ['trace.txt', 'an invented trace line\n', true],
+      ['inner.zip', inner, false],
+      ['../evil.txt', 'never', false],
+      ['secret.txt', 'xxxx', false, { flags: 1 }],
+      // declares 10 bytes, holds 200: stopped while it is unpacked
+      ['liar.txt', 'L'.repeat(200), true, { size: 10 }],
+    ]);
+    await spyOnIndexedDb(page);
+    await fakeCase(page, { name: '300002-folder', tree: { ...CASE, 'assets/bundle.zip': asTree(outer) }, writable: true });
+    const watch = await watchPage(page, 'casedesk.html');
+    await page.goto(pageUrl('casedesk.html'));
+    await expect(page.locator('body')).toHaveAttribute('data-state', 'ready', { timeout: 30_000 });
+    await page.locator('#pick').click();
+    await expect(page.locator('#where')).not.toBeEmpty();
+    await page.locator('#menubutton-case').click();
+    await page.getByRole('menuitem', { name: /Assets/ }).click();
+    await preview(page, 'bundle.zip');
+
+    // the listing: folders, sizes, dates, the refused ones without a button, the unsafe name left out
+    const tree = page.locator('#zip-tree');
+    await expect(tree.locator('li.dir')).toHaveText(['notes/']);
+    await expect(tree.locator('li.file button')).toHaveText(['inner.zip', 'liar.txt', 'hello.md', 'trace.txt']);
+    await expect(tree.locator('li.file[data-path="notes/hello.md"]')).toContainText('2026-12-01 09:30');
+    await expect(tree.locator('li.file[data-path="secret.txt"]')).toContainText('encrypted');
+    await expect(page.locator('#zip-unsafe')).toContainText('1 Einträge ausgelassen');
+    await expect(page.locator('#zip-unsafe')).toContainText('../evil.txt');
+
+    // a member in its preview: Markdown drawn, a trail back to the zip
+    await tree.getByRole('button', { name: 'hello.md' }).click();
+    await expect(page.locator('#doc-body h3')).toHaveText('Hallo aus der ZIP');
+    await expect(page.locator('#zip-crumbs li')).toHaveText(['bundle.zip', 'hello.md']);
+    await expect(page.locator('#as-remove')).toHaveCount(0);
+    await page.locator('#zip-crumbs').getByRole('button', { name: 'bundle.zip' }).click();
+    // a text opens in the log viewer too
+    await tree.getByRole('button', { name: 'trace.txt' }).click();
+    await expect(page.locator('#asset-preview pre')).toHaveText('an invented trace line\n');
+    await expect(page.locator('#as-log')).toHaveText('Im Log-Viewer öffnen');
+    // one file unpacked: beside the zip
+    await page.locator('#zip-unpack-one').click();
+    await expect(page.locator('#message')).toContainText('1 von 1 Datei(en) entpackt nach assets/');
+    expect((await caseFiles(page))['assets/trace.txt']).toBe('an invented trace line\n');
+    await preview(page, 'bundle.zip');
+
+    // a zip in the zip, a step deeper; back by the trail
+    await tree.getByRole('button', { name: 'inner.zip' }).click();
+    await expect(page.locator('#zip-crumbs li')).toHaveText(['bundle.zip', 'inner.zip']);
+    await page.locator('#zip-tree').getByRole('button', { name: 'deep.txt' }).click();
+    await expect(page.locator('#asset-preview pre')).toHaveText('an invented line deep inside');
+    await page.locator('#zip-crumbs').getByRole('button', { name: 'bundle.zip' }).click();
+
+    // a member that lies about its size is stopped while unpacked
+    await page.locator('#zip-tree').getByRole('button', { name: 'liar.txt' }).click();
+    await expect(page.locator('#message')).toContainText('liar.txt: nicht entpackt');
+    await expect(page.locator('#message')).toContainText('ZIP-Bombe');
+
+    // unpacked into the case: a folder beside the zip, the members' folders kept, never over a file
+    await page.locator('#zip-unpack').click();
+    await expect(page.locator('#message')).toContainText('nach assets/bundle/');
+    const files = await caseFiles(page);
+    expect(files['assets/bundle/notes/hello.md']).toBe('# Hallo aus der ZIP\n\n- eins');
+    expect(files['assets/bundle/trace.txt']).toBe('an invented trace line\n');
+    expect(files['assets/bundle/inner.zip']).toMatch(/^bytes:/);
+    expect(Object.keys(files).some((p) => p.includes('evil') || p.includes('secret'))).toBe(false);
+    // liar.txt was refused while unpacked, and named
+    await expect(page.locator('#message')).toContainText('nicht entpackt: liar.txt');
+    // a second time: a new folder, the first untouched
+    await preview(page, 'bundle.zip');
+    await page.locator('#zip-unpack').click();
+    await expect(page.locator('#message')).toContainText('nach assets/bundle-2/');
+    expect((await caseFiles(page))['assets/bundle/trace.txt']).toBe('an invented trace line\n');
+
+    await clean(page, watch);
+    for (const w of await idbWrites(page)) for (const s of ['Hallo aus der ZIP', 'invented trace', 'deep inside']) expect(w.json).not.toContain(s);
+  });
+});

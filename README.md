@@ -92,10 +92,26 @@ drawings under `Research/Diagrams/` (the first picture is shown at once). A clic
 (SVG too, always through an `<img>`, so a drawing runs no script of the page) and the first 512 kB of a text. A log, and any
 other text that is no Markdown, has *Im Log-Viewer öffnen*: the reading copy of *Datei → Logs*, without the way through the
 menu. A PDF opens in a new tab (Chrome's viewer; the page's policy may stop it, then use the copy). Word, Excel
-and PowerPoint files and Markdown are shown as described below. Old binary Office files (`.doc`, `.xls`, `.ppt`), mails and
-archives are not: *Kopie speichern* hands a copy to the browser's download folder, from where the system app opens it (a page
+and PowerPoint files and Markdown are shown as described below, a zip as described under *Zips*. Old binary Office files
+(`.doc`, `.xls`, `.ppt`), mails and other archives (`.7z`, `.rar`, `.gz`, ...) are not: *Kopie speichern* hands a copy to the browser's download folder, from where the system app opens it (a page
 from `file://` cannot start a program). A file is read only when it is clicked; nothing of it goes into the browser's
 storage.
+
+#### Zips
+
+A click on a `.zip` lists what it holds: the folders and files with size and date, without unpacking it. A file in it
+opens in the preview it would have as a file of its own (text, the log viewer, Markdown, Word, Excel, PowerPoint, a
+picture, a PDF); the trail above it leads back to the zip. A zip in the zip opens the same way, three levels deep.
+*In den Fall entpacken …* writes one file beside the zip, or every file of the zip into a new folder beside it named
+after the zip (`bundle/`, or `bundle-2/` when that is taken), the folders of the zip kept; only new files, never over a
+file of the case, with a progress and *Abbrechen*.
+
+What the page does not open says why, and *Kopie speichern* stays: an encrypted file, a method other than stored or
+deflated, a file over 128 MiB, one that declares more than 1000 times its packed size, and one that unpacks to more
+than it declares (both the mark of a zip bomb; it is stopped while it is unpacked). A name that would lead out of the
+folder (`..`, an absolute path, a drive) is neither listed nor unpacked; the page says how many it left out. The core
+reads the zip's directory and decides all this (`casedesk.web.zip`); the page reads only the parts of the file it needs
+and unpacks a file with the browser's own `DecompressionStream`.
 
 A picture zooms: the buttons above it (also fit and 100 %), `+` `-` and `0` (fit), Ctrl and the mouse wheel, two fingers; drag or
 the arrow keys move it.
@@ -272,6 +288,8 @@ The Lua sources come from casedesk.nvim and lib.nvim at the commits of `engine.l
 - Case data never go into the browser's storage. Only the handles of the folders used and of the catalog file, and
   settings of the view, are kept there; the browser tests check every write for the text of the logs and the catalog.
 - A link of the catalog to a web page opens in a new tab when you click it; the page itself loads nothing.
+- A zip is read in parts (its end, its directory, the one file asked for) and unpacked in memory; a name that would lead
+  out of a folder is never unpacked, and a file that unpacks to more than it declares is stopped.
 - The worklog of casedesk.nvim is read only when the numbers are counted, and kept in the page's memory only; the
   browser keeps the handle of its folder, and the band and the way of counting as settings of the view.
 - The browser's history (address and title of each step, kept on disk) names the view only. What a step needs to show

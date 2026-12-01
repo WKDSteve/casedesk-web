@@ -229,6 +229,39 @@ describe('the door in wasmoon', () => {
     assert.equal(call('goal', { cases: [], since: '2026-12-01', until: '2026-12-01', target: 30, worklogs: [4] }).code, 'bad_request');
   });
 
+  test('zip: its directory, safe names only, the refusals, and where a member lies', () => {
+    const DATE = (2026 - 1980) * 512 + 12 * 32 + 1; // 2026-12-01
+    const big = 'A'.repeat(3 * 1024 * 1024);
+    const bytes = zipOf([
+      ['logs/device.log', 'an invented log line\n', true, { date: DATE, time: 9 * 2048 + 30 * 32 }],
+      ['readme.txt', 'stored', false],
+      ['../evil.txt', 'x', false],
+      ['C:/Windows/evil.dll', 'x', false],
+      ['secret.txt', 'xxxx', false, { flags: 1 }],
+      ['bomb.txt', big, true],
+    ]);
+    const tail = bytes.slice(Math.max(0, bytes.length - 65557));
+    const dir = ok('zip', { op: 'dir', blob: 1 }, [tail]).result;
+    const listing = ok('zip', { op: 'entries', blob: 1 }, [bytes.slice(dir.offset, dir.offset + dir.size)]).result;
+    assert.deepEqual(listing.entries.map((e) => e.path), ['bomb.txt', 'logs/device.log', 'readme.txt', 'secret.txt']);
+    assert.deepEqual(listing.unsafe.map((u) => u.path).sort(), ['../evil.txt', 'C:/Windows/evil.dll']);
+    const by = Object.fromEntries(listing.entries.map((e) => [e.path, e]));
+    assert.equal(by['logs/device.log'].modified, '2026-12-01 09:30');
+    assert.equal(by['readme.txt'].refusal, null);
+    assert.match(by['secret.txt'].refusal, /encrypted/);
+    assert.match(by['bomb.txt'].refusal, /zip bomb/);
+    // where the deflated member lies: its bytes unpack to the content
+    const e = by['logs/device.log'];
+    const at = ok('zip', { op: 'member', entry: e, blob: 1 }, [bytes.slice(e.offset, e.offset + 30)]).result;
+    assert.equal(at.method, 8);
+    assert.equal(inflateRawSync(bytes.slice(at.start, at.start + at.packed)).toString(), 'an invented log line\n');
+    // what the page hands back is checked again
+    assert.equal(call('zip', { op: 'member', entry: { ...e, path: '../x' }, blob: 1 }, [bytes.slice(e.offset, e.offset + 30)]).code, 'unreadable');
+    assert.equal(call('zip', { op: 'dir', blob: 1 }, [new Uint8Array(40)]).code, 'unreadable');
+    assert.equal(call('zip', { op: 'nope', blob: 1 }, [tail]).code, 'bad_request');
+    assert.equal(call('zip', { op: 'dir' }).code, 'bad_request');
+  });
+
   test('stream_files: the streams of Research/, each with its mapping when it is there', () => {
     const doc = ok('stream_files', {
       names: ['02_ActivityStream.md', '01_ActivityStream.mapping.md', '00_Research.md', '01_ActivityStream.md', '01_ActivityStream.anonymized.md'],

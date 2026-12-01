@@ -1458,3 +1458,31 @@ kbd {
 .nr-days tr.off th {
   color: var(--dim);
 }
+
+/* ── a zip in the preview: the trail back to the zip, its members ── */
+
+.zip-crumbs ol {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem;
+  margin: 0 0 0.5rem;
+  padding: 0;
+  list-style: none;
+}
+
+.zip-crumbs li + li::before {
+  /* the divider is decoration: the second value hides it from a screen reader where the browser knows the syntax */
+  content: '›';
+  content: '›' / '';
+  margin-inline-end: 0.25rem;
+  color: var(--dim);
+}
+
+.zip-crumbs [aria-current] {
+  font-weight: 600;
+}
+
+.zip-tree .refused {
+  color: var(--dim);
+}

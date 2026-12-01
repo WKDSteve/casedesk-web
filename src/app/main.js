@@ -833,14 +833,17 @@ function saveCopy(file, name) {
   say(`${name}: Kopie an den Download-Ordner übergeben`);
 }
 
-async function previewAsset(e, section, button, { replace = false } = {}) {
+async function previewAsset(e, section, button, { replace = false, virtual = null } = {}) {
   const pane = $('asset-preview');
   if (!pane) return;
-  navCommit('assets', { section, file: e.path }, { replace });
+  // a file out of a zip (`virtual`: the zip it lies in) is no file of the case: no step of the history, no change to it
+  if (!virtual) navCommit('assets', { section, file: e.path }, { replace });
   const seq = ++previewSeq;
   dropPreview();
-  for (const b of document.querySelectorAll('#tree .link[aria-current]')) b.removeAttribute('aria-current');
-  if (button) button.setAttribute('aria-current', 'true');
+  if (!virtual) {
+    for (const b of document.querySelectorAll('#tree .link[aria-current]')) b.removeAttribute('aria-current');
+    if (button) button.setAttribute('aria-current', 'true');
+  }
   let file;
   try {
     file = await e.handle.getFile();
@@ -853,7 +856,7 @@ async function previewAsset(e, section, button, { replace = false } = {}) {
   const actions = h('div', { class: 'asset-actions' });
   // the log viewer (the reading copy of Datei > Logs) for a log the list knows, and for any other text that is no
   // Markdown, in any section: the person need not go the way through the menu
-  const known = section === 'assets' && st.folder?.assets ? st.folder.logs.find((l) => l.path === e.path) : null;
+  const known = !virtual && section === 'assets' && st.folder?.assets ? st.folder.logs.find((l) => l.path === e.path) : null;
   const log = known ?? (kind === 'text' && !/\.(md|markdown)$/i.test(e.name) ? { path: e.path, handle: e.handle } : null);
   if (log) actions.append(h('button', { type: 'button', id: 'as-log', onclick: () => openLogs([log]) }, 'Im Log-Viewer öffnen'));
   if (kind === 'pdf') {
@@ -874,15 +877,20 @@ async function previewAsset(e, section, button, { replace = false } = {}) {
     );
   }
   actions.append(h('button', { type: 'button', id: 'as-copy', onclick: () => saveCopy(file, e.name) }, 'Kopie speichern (zum Öffnen mit der System-App)'));
-  if (canWrite() && kind === 'image' && file.size <= MAX_IMAGE_BYTES) {
+  if (virtual) {
+    if (canWrite() && section !== 'trash') actions.append(h('button', { type: 'button', id: 'zip-unpack-one', onclick: () => unpackZip(virtual.zip, virtual.level, [virtual.entry]) }, 'In den Fall entpacken …'));
+  } else if (canWrite() && kind === 'image' && file.size <= MAX_IMAGE_BYTES) {
     actions.append(h('button', { type: 'button', id: 'as-mark', onclick: () => openMarkup(e, section, file) }, 'Markieren …'));
   }
-  if (canWrite() && section === 'trash') {
+  if (virtual) {
+    // nothing of the case to restore or remove
+  } else if (canWrite() && section === 'trash') {
     actions.append(h('button', { type: 'button', id: 'as-restore', onclick: () => restoreFile(e) }, 'Zurückholen'));
   } else if (canWrite()) {
     actions.append(h('button', { type: 'button', id: 'as-remove', onclick: () => askRemove(e, section, file) }, 'Entfernen …'));
   }
-  const out = [h('h2', { translate: 'no' }, e.path), h('p', { class: 'hint' }, size(file.size)), actions];
+  if (kind === 'archive' && /\.zip$/i.test(e.name) && !virtual) return zipOpen(e, section, file, actions, seq);
+  const out = [virtual ? zipCrumbs(virtual.zip, virtual.level, e.name) : null, h('h2', { translate: 'no' }, e.path), h('p', { class: 'hint' }, size(file.size)), actions].filter(Boolean);
   if (kind === 'image') {
     if (file.size > MAX_IMAGE_BYTES) {
       out.push(h('p', { class: 'hint' }, `Größer als ${size(MAX_IMAGE_BYTES)}: nur als Kopie.`));
@@ -921,14 +929,227 @@ async function previewAsset(e, section, button, { replace = false } = {}) {
     if (seq !== previewSeq) return;
     if (shown) out.push(...shown);
     else out.push(h('p', { class: 'hint' }, 'Diese Datei zeigt die Seite nicht (altes Format, Mail): Kopie speichern und mit der System-App öffnen.'));
+  } else if (kind === 'archive' && /\.zip$/i.test(e.name)) {
+    out.push(h('p', { class: 'hint' }, `Tiefer als ${num(virtual?.zip.maxDepth ?? 3)} ZIP-Ebenen öffnet die Seite nicht: in den Fall entpacken oder als Kopie.`));
   } else if (kind === 'archive') {
-    out.push(h('p', { class: 'hint' }, 'Gepackte Dateien öffnet die Seite nicht: Kopie speichern und entpacken.'));
+    out.push(h('p', { class: 'hint' }, 'Gepackte Dateien außer ZIP öffnet die Seite nicht: Kopie speichern und entpacken.'));
   } else if (kind === 'pdf') {
     out.push(h('p', { class: 'hint' }, 'PDF: im neuen Tab (Viewer von Chrome) oder als Kopie.'));
   } else {
     out.push(h('p', { class: 'hint' }, 'Keine Vorschau für diese Art: Kopie speichern.'));
   }
   pane.replaceChildren(...out);
+}
+
+// ── zips of the case ─────────────────────────────────────────────────────────────────────────────────────────────
+//
+// A zip opens in the preview: what it holds, from its central directory, and each member in the preview it would have
+// as a file of its own. The core (door `zip`, casedesk.web.zip) reads the directory, leaves out the names that could
+// leave a folder (zip slip), refuses what it cannot or should not unpack, and says where a member's bytes lie; the page
+// reads only those parts of the file and unpacks the one member with `DecompressionStream`, counting the bytes and
+// stopping at the declared size (the door answers in JSON, and Lua in WebAssembly unpacks at a few MB a second).
+// Nothing of a zip is kept beyond the view.
+
+/** Bytes at the end of a zip that hold its end record (the door says the same, `tail`). */
+const ZIP_TAIL = 22 + 65535;
+
+/** The door's word on a part of a zip. */
+async function zipDoor(op, params, bytes) {
+  return door('zip', { op, ...params, blob: 1 }, [bytes]);
+}
+
+/** Why the door refused, without its codes. */
+const zipWhy = (err) => errText(err).replace(/^Error: (unreadable: |bad_request: )?/, '').replace(/^zip: /, '');
+
+/** What a zip holds: its members (safe names only), the names left out, how deep zips inside it open. */
+async function zipListing(blob) {
+  const tail = new Uint8Array(await blob.slice(Math.max(0, blob.size - ZIP_TAIL)).arrayBuffer());
+  const d = await zipDoor('dir', {}, tail);
+  const dir = d.result;
+  if (dir.offset + dir.size > blob.size) throw new Error('das Verzeichnis der ZIP liegt hinter ihrem Ende (abgeschnitten?)');
+  const bytes = new Uint8Array(await blob.slice(dir.offset, dir.offset + dir.size).arrayBuffer());
+  const r = await zipDoor('entries', {}, bytes);
+  return { entries: list(r.result.entries), unsafe: list(r.result.unsafe), maxDepth: Number(r.max_depth) || 3 };
+}
+
+/**
+ * Unpack a deflated stream, at most `size` bytes: more is refused at once (a zip bomb lies about its size), and the
+ * caller checks that exactly `size` came out. `signal` stops it.
+ */
+async function inflateBounded(blob, size, signal) {
+  const reader = blob.stream().pipeThrough(new DecompressionStream('deflate-raw')).getReader();
+  const chunks = [];
+  let total = 0;
+  try {
+    for (;;) {
+      if (signal?.aborted) throw new Error('abgebrochen');
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > size) throw new Error(`mehr als die angegebenen ${size} Bytes (eine ZIP-Bombe?)`);
+      chunks.push(value);
+    }
+  } catch (err) {
+    await reader.cancel().catch(() => {});
+    throw err;
+  }
+  return new Blob(chunks);
+}
+
+/** One member of a zip as a file, unpacked in memory. */
+async function zipMember(blob, entry, signal) {
+  const head = new Uint8Array(await blob.slice(entry.offset, entry.offset + 30).arrayBuffer());
+  const at = (await zipDoor('member', { entry }, head)).result;
+  const data = blob.slice(at.start, at.start + at.packed);
+  if (data.size < at.packed) throw new Error(`${entry.path}: abgeschnitten`);
+  let out = data;
+  if (at.method === 8) {
+    if (typeof DecompressionStream !== 'function') throw new Error('dieser Browser entpackt nicht (DecompressionStream fehlt)');
+    out = await inflateBounded(data, at.size, signal);
+  }
+  if (out.size !== at.size) throw new Error(`${entry.path}: ${out.size} Bytes statt der angegebenen ${at.size}`);
+  return new File([out], baseOf(entry.path), { type: fileKind(baseOf(entry.path)).mime ?? '' });
+}
+
+/**
+ * Open a zip of the case in the preview. `zip`: the asset entry and its section, and the stack of archives opened from
+ * it (`{ name, blob }`, the case's file first).
+ */
+async function zipOpen(e, section, file, actions, seq) {
+  const zip = { entry: e, section, actions, stack: [{ name: e.name, blob: file }], maxDepth: 3 };
+  return zipShow(zip, 0, seq);
+}
+
+/** The trail from the case's zip to the one shown (and a file of it): each zip a step back. */
+function zipCrumbs(zip, level, fileName = null) {
+  const steps = zip.stack.slice(0, level + 1).map((z, i) => {
+    const current = i === level && !fileName;
+    return h('li', {}, h('button', { type: 'button', class: 'link', translate: 'no', 'aria-current': current ? 'location' : undefined, onclick: () => zipShow(zip, i) }, z.name));
+  });
+  if (fileName) steps.push(h('li', {}, h('span', { translate: 'no', 'aria-current': 'location' }, fileName)));
+  return h('nav', { class: 'zip-crumbs', id: 'zip-crumbs', 'aria-label': 'Pfad in der ZIP' }, h('ol', {}, steps));
+}
+
+/** The members of the zip at `level` of the stack. */
+async function zipShow(zip, level, seq = ++previewSeq) {
+  const pane = $('asset-preview');
+  if (!pane) return;
+  dropPreview();
+  zip.stack.length = level + 1;
+  const z = zip.stack[level];
+  pane.replaceChildren(h('p', { class: 'hint' }, nt(z.name), ': wird gelesen …'));
+  let listing;
+  try {
+    listing = await zipListing(z.blob);
+  } catch (err) {
+    if (seq !== previewSeq) return;
+    pane.replaceChildren(zipCrumbs(zip, level), h('h2', { translate: 'no' }, z.name), level === 0 ? zip.actions : null, h('p', { class: 'hint', id: 'zip-error' }, `Nicht lesbar: ${zipWhy(err)}`));
+    return;
+  }
+  if (seq !== previewSeq) return;
+  zip.maxDepth = listing.maxDepth;
+  zip.listing = zip.listing ?? [];
+  zip.listing[level] = listing;
+  const rows = zipRows(listing.entries).map((r) => {
+    const style = `--depth:${r.depth}`;
+    if (r.kind === 'directory') return h('li', { class: 'dir', style }, h('span', { translate: 'no' }, `${r.name}/`));
+    const e = r.entry;
+    const refused = typeof e.refusal === 'string' && e.refusal !== '';
+    return h(
+      'li',
+      { class: 'file', style, dataset: { path: r.path } },
+      refused ? h('span', { translate: 'no', class: 'refused' }, r.name) : h('button', { type: 'button', class: 'link', translate: 'no', onclick: () => zipOpenMember(zip, level, e) }, r.name),
+      h('span', { class: 'size' }, size(e.size)),
+      e.modified ? h('span', { class: 'dim' }, ` ${e.modified}`) : null,
+      refused ? h('span', { class: 'hint small' }, ` – ${String(e.refusal).replace(/^zip: /, '')}`) : null,
+    );
+  });
+  const unpackAll = canWrite() && zip.section !== 'trash' && listing.entries.some((e) => !e.refusal)
+    ? h('button', { type: 'button', id: 'zip-unpack', onclick: () => unpackZip(zip, level, listing.entries.filter((e) => !e.refusal)) }, 'In den Fall entpacken …')
+    : null;
+  pane.replaceChildren(
+    zipCrumbs(zip, level),
+    h('h2', { translate: 'no' }, z.name),
+    h('p', { class: 'hint' }, `ZIP, ${size(z.blob.size)}, ${num(listing.entries.length)} Dateien`),
+    level === 0 ? zip.actions : null,
+    unpackAll ? h('div', { class: 'asset-actions' }, unpackAll) : null,
+    listing.unsafe.length
+      ? h('p', { class: 'hint', id: 'zip-unsafe' }, `${num(listing.unsafe.length)} Einträge ausgelassen: ihr Name führt aus dem Ordner (`, listing.unsafe.slice(0, 3).flatMap((u, i) => [i ? ', ' : '', nt(u.path)]), listing.unsafe.length > 3 ? ', …' : '', ').')
+      : null,
+    rows.length ? h('ul', { class: 'tree zip-tree', id: 'zip-tree' }, rows) : h('p', { class: 'hint' }, 'Die ZIP ist leer.'),
+  );
+}
+
+/** A member: a zip inside opens as the next level (while the depth allows), any other file in its preview. */
+async function zipOpenMember(zip, level, e) {
+  const seq = ++previewSeq;
+  let file;
+  try {
+    file = await busy(() => zipMember(zip.stack[level].blob, e), (err) => {
+      throw err;
+    });
+  } catch (err) {
+    if (seq === previewSeq) say(`${e.path}: nicht entpackt: ${zipWhy(err)}`);
+    return;
+  }
+  if (seq !== previewSeq) return;
+  if (/\.zip$/i.test(e.path) && level + 1 < zip.maxDepth) {
+    zip.stack.length = level + 1;
+    zip.stack.push({ name: baseOf(e.path), blob: file });
+    return zipShow(zip, level + 1);
+  }
+  const path = [...zip.stack.slice(0, level + 1).map((z) => z.name), e.path].join(' › ');
+  return previewAsset({ name: baseOf(e.path), path, handle: { getFile: async () => file } }, zip.section, null, { virtual: { zip, level, entry: e } });
+}
+
+/**
+ * Unpack members of the zip at `level` into the case: one member beside the case's zip, several into a new folder
+ * beside it, named after the zip. Only new files (a name that is taken gets a free one), the folders of the members
+ * kept; a progress with a button to stop.
+ */
+async function unpackZip(zip, level, entries) {
+  if (!entries.length) return;
+  const zipPath = await casePath(zip.entry, zip.section);
+  const beside = parentOf(zipPath);
+  const z = zip.stack[level];
+  await withWritable(async () => {
+    let target = beside;
+    if (entries.length > 1 || level > 0) {
+      const parent = await folderAt(beside);
+      const { name } = await door('file_rule', { op: 'free', name: z.name.replace(/\.zip$/i, '') || 'zip', taken: await namesIn(parent) });
+      target = joinPath(beside, name);
+    }
+    const stop = new AbortController();
+    const bar = h('progress', { id: 'zip-progress', max: String(entries.length), value: '0' });
+    const text = h('p', { id: 'zip-progress-text', role: 'status' }, `0 von ${num(entries.length)}`);
+    dialog(
+      ['Entpacken nach ', nt(`${target}/`)],
+      h('div', {}, h('label', { for: 'zip-progress' }, 'Fortschritt'), bar, text, h('div', { class: 'buttons' }, h('button', { type: 'button', id: 'zip-stop', onclick: () => stop.abort() }, 'Abbrechen'))),
+    );
+    let done = 0;
+    let last = null;
+    const failed = [];
+    for (const e of entries) {
+      if (stop.signal.aborted) break;
+      try {
+        const file = await zipMember(z.blob, e, stop.signal);
+        // the member's folders below the target; a `.` step is none
+        const inner = entries.length > 1 || level > 0 ? parentOf(e.path).split('/').filter((s) => s && s !== '.') : [];
+        const dirPath = joinPath(target, ...inner);
+        last = await writeNewFile(dirPath, { op: 'free', name: baseOf(e.path) }, file);
+      } catch (err) {
+        if (stop.signal.aborted) break;
+        failed.push(`${e.path} (${zipWhy(err)})`);
+      }
+      done += 1;
+      bar.value = done;
+      text.textContent = `${num(done)} von ${num(entries.length)}`;
+    }
+    if ($('dialog').open) $('dialog').close();
+    const summary = `${num(done - failed.length)} von ${num(entries.length)} Datei(en) entpackt nach ${target}/`;
+    say(stop.signal.aborted ? `Abgebrochen: ${summary}` : failed.length ? `${summary}; nicht entpackt: ${failed.join(', ')}` : summary);
+    if (last) await rescan(zip.section === 'diagrams' ? 'diagrams' : 'assets', last);
+  }, 'entpacken');
 }
 
 // ── documents: Word, Excel, PowerPoint, Markdown ─────────────────────────────────────────────────────────────────
