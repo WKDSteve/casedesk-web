@@ -858,8 +858,14 @@ local function zip_call(p, blobs)
     end
   elseif p.op == "member" then
     r, err = zip.member(p.entry, bytes)
+  elseif p.op == "gz" then
+    -- the blob is the first bytes of the file and its last four
+    if #bytes < 7 then
+      bad("zip: gz needs the head and the last four bytes")
+    end
+    r, err = zip.gzip(bytes:sub(1, -5), bytes:sub(-4), p.packed)
   else
-    bad("params.op is dir, entries or member")
+    bad("params.op is dir, entries, member or gz")
   end
   if not r then
     error({ code = "unreadable", message = tostring(err) })
@@ -1169,6 +1175,18 @@ local METHODS = {
       extensions = lf.extensions,
       tiers = lf.tiers,
     }
+  end,
+  -- which of the paths a page found are logs, and of which kind (`casedesk.web.api.log_names`)
+  log_names = function(params)
+    if type(params) ~= "table" or type(params.paths) ~= "table" then
+      bad("params.paths (a list) is needed")
+    end
+    local ok, r = pcall(require("casedesk.web.api").log_names, params.paths, params.member == true)
+    if not ok then
+      -- without the "file:line: " Lua puts in front of a message
+      bad((tostring(r):gsub("^.-:%d+: ", "")))
+    end
+    return { kind = "casedesk-web.log_names", schema = M.SCHEMA, logs = r }
   end,
   reading_copy = function(params, blobs)
     if type(params) ~= "table" or type(params.name) ~= "string" or params.name == "" then

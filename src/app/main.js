@@ -560,6 +560,81 @@ async function forgetRecent() {
   say('Die Liste der zuletzt benutzten Ordner ist leer.');
 }
 
+/**
+ * The logs under a folder, as `:Case log view` offers them (door `log_names`): the logs, also rotated (`x.log.1`); a
+ * `.gz` (unpacked when it is opened, `name` the log's name inside, `size` the size it declares); and the logs inside a
+ * zip, each `<zip>::<member>` (read from the zip when opened). A zip that cannot be read adds no log.
+ */
+async function findLogs(dir) {
+  const files = await listFiles(dir);
+  if (!files.length) return [];
+  await logExtensions();
+  const byPath = new Map(files.map((f) => [f.path, f]));
+  const named = list((await door('log_names', { paths: files.map((f) => f.path) })).logs);
+  const out = [];
+  for (const n of named) {
+    const f = byPath.get(n.path);
+    if (!f) continue;
+    if (n.kind === 'log') out.push({ path: f.path, handle: f.handle });
+    else if (n.kind === 'gz') out.push(await gzLog(f, n.inner));
+    else if (n.kind === 'zip') out.push(...(await zipLogs(f)));
+  }
+  return out.filter(Boolean);
+}
+
+/** A `.gz` log: its size as declared (the core checks head and end), unpacked when it is opened. */
+async function gzLog(f, inner) {
+  try {
+    const file = await f.handle.getFile();
+    const head = new Uint8Array(await file.slice(0, 10).arrayBuffer());
+    const tail = new Uint8Array(await file.slice(Math.max(0, file.size - 4)).arrayBuffer());
+    const bytes = new Uint8Array(head.length + tail.length);
+    bytes.set(head);
+    bytes.set(tail, head.length);
+    const at = (await door('zip', { op: 'gz', packed: file.size, blob: 1 }, [bytes])).result;
+    return {
+      path: f.path,
+      name: inner,
+      size: at.size,
+      handle: {
+        getFile: async () => {
+          if (typeof DecompressionStream !== 'function') throw new Error('dieser Browser entpackt nicht (DecompressionStream fehlt)');
+          const packed = await f.handle.getFile();
+          let blob;
+          try {
+            blob = await unpackBounded(packed, 'gzip', at.size);
+          } catch (err) {
+            // the browser checks the end of a gzip itself: a length that does not match stops it too
+            throw new Error(`${f.path}: nicht entpackt (${errText(err).replace(/^(Type)?Error: /, '')})`);
+          }
+          if (blob.size !== at.size) throw new Error(`${f.path}: nicht entpackt (${blob.size} Bytes statt der angegebenen ${at.size})`);
+          return new File([blob], inner);
+        },
+      },
+    };
+  } catch (err) {
+    console.warn(`${f.path}: ${errText(err)}`);
+    return null;
+  }
+}
+
+/** The logs inside a zip of the case (plain logs only, as casedesk.nvim reads a zip). */
+async function zipLogs(f) {
+  try {
+    const file = await f.handle.getFile();
+    const listing = await zipListing(file);
+    const usable = listing.entries.filter((e) => !e.refusal);
+    if (!usable.length) return [];
+    const names = new Set(list((await door('log_names', { paths: usable.map((e) => e.path), member: true })).logs).map((n) => n.path));
+    return usable
+      .filter((e) => names.has(e.path))
+      .map((e) => ({ path: `${f.path}::${e.path}`, name: baseOf(e.path), size: e.size, handle: { getFile: async () => zipMember(await f.handle.getFile(), e) } }));
+  } catch (err) {
+    console.warn(`${f.path}: ${errText(err)}`);
+    return [];
+  }
+}
+
 /** The case number of a folder: `case` of its `.case.json`, else the folder's name. */
 async function caseName(handle) {
   try {
@@ -578,7 +653,7 @@ async function caseName(handle) {
 async function scanCase(handle) {
   const assets = await childFolder(handle, ASSETS);
   const dir = assets ?? handle;
-  const logs = await listLogs(dir, await logExtensions());
+  const logs = await findLogs(dir);
   // everything under assets/ and the drawings of Research/Diagrams/
   const tree = assets ? await listTree(assets) : [];
   // Research/ is extra: a folder there that cannot be read leaves the case readable, without drawings or stream
@@ -691,9 +766,10 @@ function showLogPicker() {
   // sizes after the list is there: a file's size needs a read of its metadata
   f.logs.forEach(async (l, i) => {
     try {
-      const file = await l.handle.getFile();
+      // a packed log shows the size it unpacks to, as declared; reading its size unpacks nothing
       const cell = log.querySelector(`td.size[data-index="${i}"]`);
-      if (cell) cell.textContent = size(file.size);
+      if (cell && typeof l.size === 'number') cell.textContent = `${size(l.size)} (gepackt)`;
+      else if (cell) cell.textContent = size((await l.handle.getFile()).size);
     } catch {
       // a file that went away shows no size; opening it says why
     }
@@ -977,7 +1053,12 @@ async function zipListing(blob) {
  * caller checks that exactly `size` came out. `signal` stops it.
  */
 async function inflateBounded(blob, size, signal) {
-  const reader = blob.stream().pipeThrough(new DecompressionStream('deflate-raw')).getReader();
+  return unpackBounded(blob, 'deflate-raw', size, signal);
+}
+
+/** Unpack `blob` (`format` of DecompressionStream), at most `size` bytes; `signal` stops it. */
+async function unpackBounded(blob, format, size, signal) {
+  const reader = blob.stream().pipeThrough(new DecompressionStream(format)).getReader();
   const chunks = [];
   let total = 0;
   try {
@@ -1384,11 +1465,14 @@ async function openLogs(chosen) {
     // the bytes as they are: the core reads them as casedesk.nvim reads a log (UTF-16, Windows-1252)
     const files = [];
     for (const l of chosen) {
+      // a packed log says its size before it is unpacked
+      if (typeof l.size === 'number' && l.size > MAX_LOG_BYTES) throw new Error(`${l.path}: entpackt größer als ${size(MAX_LOG_BYTES)}`);
       const file = await l.handle.getFile();
       if (file.size > MAX_LOG_BYTES) throw new Error(`${l.path}: größer als ${size(MAX_LOG_BYTES)}`);
       files.push(new Uint8Array(await file.arrayBuffer()));
     }
-    const params = { logs: chosen.map((l, i) => ({ name: l.path.split('/').at(-1), blob: i + 1 })) };
+    // the name the core recognises a log by: a packed one's name inside (`run.log` of `run.log.gz`)
+    const params = { logs: chosen.map((l, i) => ({ name: l.name ?? l.path.split('/').at(-1), blob: i + 1 })) };
     const blobs = [...files];
     if (catalog !== null) {
       blobs.push(catalog);

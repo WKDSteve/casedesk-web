@@ -3,24 +3,11 @@
 
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
-import { baseOf, SHAPES, shapeStrokes, columnName, fileKind, fitScale, joinPath, parentOf, zoomStep, fileTimes, findCaseFolders, formatNumber, formatSize, formatWhen, inPool, relativePath, isLogFile, listTree, pageLocale, KeyReader, keyName, knownRefs, linkKind, listLogs, pieces, readNavState, viewHash, viewTitle, sameNavView, NAV_VERSION, rangeOf, shiftAnchor, dayOffsets, hoursText, dayDate, zipRows } from '../src/app/util.js';
+import { baseOf, SHAPES, shapeStrokes, columnName, fileKind, fitScale, joinPath, parentOf, zoomStep, fileTimes, findCaseFolders, formatNumber, formatSize, formatWhen, inPool, relativePath, listTree, pageLocale, KeyReader, keyName, knownRefs, linkKind, listFiles, pieces, readNavState, viewHash, viewTitle, sameNavView, NAV_VERSION, rangeOf, shiftAnchor, dayOffsets, hoursText, dayDate, zipRows } from '../src/app/util.js';
 
-/** Extensions as the door's `logfiles` answers them (the list itself is the core's, checked in engine.test.mjs). */
-const EXT = ['csv', 'json', 'jsonl', 'log', 'ndjson', 'out', 'txt', 'xml'];
 
-describe('which files are logs', () => {
-  test('by extension, no redacted copy', () => {
-    assert.ok(isLogFile('device.log', EXT));
-    assert.ok(isLogFile('sub/Server.TXT', EXT));
-    assert.ok(isLogFile('events.ndjson', EXT));
-    assert.ok(!isLogFile('device.redacted.log', EXT));
-    assert.ok(!isLogFile('screen.png', EXT));
-    assert.ok(!isLogFile('notes.ocr.md', EXT));
-    assert.ok(!isLogFile('noext', EXT));
-    assert.ok(!isLogFile('device.log', ['txt']));
-  });
-
-  test('listLogs walks the folders, sorted by path', async () => {
+describe('the files of a folder', () => {
+  test('listFiles walks the folders, sorted by path; which are logs says the core', async () => {
     const file = (name) => ({ kind: 'file', name });
     const dir = (name, kids) => ({
       kind: 'directory',
@@ -29,9 +16,9 @@ describe('which files are logs', () => {
         yield* kids;
       },
     });
-    const root = dir('assets', [file('b.log'), dir('sub', [file('a.txt'), file('x.png')]), file('a.redacted.log'), file('a.log')]);
-    assert.deepEqual((await listLogs(root, EXT)).map((l) => l.path), ['a.log', 'b.log', 'sub/a.txt']);
-    assert.deepEqual((await listLogs(root, EXT, 0)).map((l) => l.path), ['a.log', 'b.log']);
+    const root = dir('assets', [file('b.log'), dir('sub', [file('a.txt'), file('x.png')]), file('a.log.gz'), file('a.log')]);
+    assert.deepEqual((await listFiles(root)).map((l) => l.path), ['a.log', 'a.log.gz', 'b.log', 'sub/a.txt', 'sub/x.png']);
+    assert.deepEqual((await listFiles(root, 0)).map((l) => l.path), ['a.log', 'a.log.gz', 'b.log']);
   });
 });
 

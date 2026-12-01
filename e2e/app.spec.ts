@@ -5,6 +5,8 @@
 // browser's storage.
 
 import { readFileSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
+import { gzipSync } from 'node:zlib';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, test, type Page } from '@playwright/test';
@@ -12,7 +14,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { fixtures } from '../build/bundle.mjs';
 import { fakeCase, idbWrites, OWN_DB, pageUrl, spyOnIndexedDb, violations, watchPage } from './page';
 // @ts-expect-error a plain JavaScript module of this repository
-import { asTree, docx, PNG, pptx, xlsx } from '../test/office-fixtures.mjs';
+import { asTree, docx, PNG, pptx, xlsx, zipOf } from '../test/office-fixtures.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const fx: Record<string, string> = fixtures();
@@ -981,4 +983,66 @@ test.describe('the numbers of the monthly goal', () => {
     expect(stored).toContain('"goalLow":2');
     expect(stored).not.toContain('2000001');
   });
+});
+
+test('packed logs: a rotated one, a .gz and the logs in a zip are listed and open; a .gz that lies about its size is refused', async ({ page }) => {
+  const gz = gzipSync(Buffer.from(fx['tbox-agent.log']));
+  // the same stream with an end that declares 10 bytes: stopped while unpacked
+  const liar = Buffer.from(gz);
+  liar.writeUInt32LE(10, liar.length - 4);
+  // 120 kB that do not pack, declaring 100 MiB: within the core's bounds, over the 64 MiB a log may have
+  const huge = gzipSync(randomBytes(120 * 1024));
+  huge.writeUInt32LE(100 * 1024 * 1024, huge.length - 4);
+  const zip = zipOf([
+    ['logs/inner-device.log', fx['browserstack-device.log'], true],
+    ['readme.md', '# not a log', true],
+    ['logs/inner.redacted.log', 'a redacted copy', false],
+  ]);
+  await spyOnIndexedDb(page);
+  await fakeCase(page, {
+    name: '4712-folder',
+    tree: {
+      '.case.json': JSON.stringify({ case: '4712-TEST' }),
+      'assets/old/device.log.1': fx['browserstack-device.log'],
+      'assets/agent.log.gz': asTree(new Uint8Array(gz)),
+      'assets/liar.log.gz': asTree(new Uint8Array(liar)),
+      'assets/huge.log.gz': asTree(new Uint8Array(huge)),
+      'assets/notes.md.gz': asTree(new Uint8Array(gzipSync(Buffer.from('# no log')))),
+      'assets/bundle.zip': asTree(zip),
+    },
+  });
+  const watch = await watchPage(page, 'casedesk.html');
+  await page.goto(pageUrl('casedesk.html'));
+  await expect(page.locator('body')).toHaveAttribute('data-state', 'ready', { timeout: 30_000 });
+  await page.locator('#pick').click();
+
+  // the list: as :Case log view offers them; no redacted copy, no packed Markdown
+  const names = page.locator('#logs tbody td button');
+  await expect(names).toHaveText(['agent.log.gz', 'bundle.zip::logs/inner-device.log', 'huge.log.gz', 'liar.log.gz', 'old/device.log.1']);
+  await expect(page.locator('#logs tbody tr').first().locator('td.size')).toContainText('(gepackt)');
+
+  // a .gz opens as the log inside it
+  await openLog(page, 'agent.log.gz');
+  await expect(page.locator('#where')).toHaveText('4712-TEST · agent.log.gz');
+  await expect(page.locator('.loghead')).toContainText('Tosca TBox log');
+  // a log in a zip
+  await page.locator('#menubutton-case').click();
+  await page.getByRole('menuitem', { name: 'Logs …' }).click();
+  await openLog(page, 'bundle.zip::logs/inner-device.log');
+  await expect(page.locator('#where')).toHaveText('4712-TEST · inner-device.log');
+  // a rotated one
+  await page.locator('#menubutton-case').click();
+  await page.getByRole('menuitem', { name: 'Logs …' }).click();
+  await openLog(page, 'old/device.log.1');
+
+  // the liar: refused while unpacked, the page says why
+  await page.locator('#menubutton-case').click();
+  await page.getByRole('menuitem', { name: 'Logs …' }).click();
+  await page.locator('#logs').getByRole('button', { name: 'liar.log.gz', exact: true }).click();
+  await expect(page.locator('#message')).toContainText('liar.log.gz: nicht entpackt');
+  await expect(page.locator('.loghead')).toHaveCount(0);
+  // a packed log larger than a log may be is refused by the size it declares, before anything is unpacked
+  await page.locator('#logs').getByRole('button', { name: 'huge.log.gz', exact: true }).click();
+  await expect(page.locator('#message')).toContainText('huge.log.gz: entpackt größer als 64');
+  await clean(page, watch);
 });

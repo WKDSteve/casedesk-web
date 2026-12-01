@@ -28,9 +28,12 @@ the case folder you pick and nothing else, and writes nothing.
    for a shortcut that opens it as its own window (the page makes no shortcut itself). The page sets its icon for the tab
    and for a page installed from Chrome's menu; one installed before the page had an icon keeps Chrome's letter until
    it is removed and installed again.
-2. *Fallordner wählen …* and pick a case folder. The page lists the logs under `assets/` (extensions of casedesk.nvim's core:
-   `log`, `txt`, `out`, `ndjson`, `jsonl`, `json`, `xml`, `csv`; no `*.redacted.*` copies); a folder without
-   `assets/` lists its own logs. The folders used before come first next time (*Datei → Zuletzt benutzt*, and on the
+2. *Fallordner wählen …* and pick a case folder. The page lists the logs under `assets/` as `:Case log view` does
+   (casedesk.nvim's core decides: `log`, `txt`, `out`, `ndjson`, `jsonl`, `json`, `xml`, `csv`; also rotated,
+   `x.log.1` or `x.log.2026-10-07`; packed, `x.log.gz`; and the logs inside a zip, listed as `run.zip::logs/a.log`; no
+   `*.redacted.*` copies); a folder without `assets/` lists its own logs. A packed log shows the size it unpacks to
+   and is unpacked in memory when it is opened (with the browser's `DecompressionStream`); one that unpacks to another
+   size than it declares is refused. A `.gz` of several streams joined (rare) is refused for that reason too. The folders used before come first next time (*Datei → Zuletzt benutzt*, and on the
    start page); Chrome asks once per visit for the permission to read them.
 3. Click a log. Tick several and press *Angekreuzte zusammenlegen* to read them as one, merged by time (UTC, a column
    names the log of each row).

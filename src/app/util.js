@@ -70,33 +70,20 @@ export function shapeStrokes(kind, x0, y0, x1, y1) {
 export const MAX_LOG_BYTES = 64 * 1024 * 1024;
 
 /**
- * Whether `path` (`/`-separated, below `assets/`) is offered as a log: one of `extensions` (door `logfiles`), no
- * redacted copy.
- * @param {string} path
- * @param {string[]} extensions
- */
-export function isLogFile(path, extensions) {
-  const name = String(path).split('/').at(-1) ?? '';
-  if (/\.redacted\.\w+$/i.test(name)) return false;
-  const ext = (name.match(/\.(\w+)$/)?.[1] ?? '').toLowerCase();
-  return extensions.includes(ext);
-}
-
-/**
- * The log files under a folder handle (`values()` of the File System Access API), path relative to it, sorted like
- * `logs.candidates` (by path). Folders deeper than `maxDepth` are not walked.
+ * The files under a folder handle (`values()` of the File System Access API), path relative to it, sorted by path.
+ * Which of them are logs says the core (door `log_names`): a log, also rotated, a `.gz`, a zip. Folders deeper than
+ * `maxDepth` are not walked.
  * @param {{ values(): AsyncIterable<any> }} dir
- * @param {string[]} extensions  door `logfiles`
  * @returns {Promise<{ path: string, handle: any }[]>}
  */
-export async function listLogs(dir, extensions, maxDepth = 8) {
+export async function listFiles(dir, maxDepth = 8) {
   const out = [];
   const walk = async (d, prefix, depth) => {
     for await (const h of d.values()) {
       const path = prefix ? `${prefix}/${h.name}` : h.name;
       if (h.kind === 'directory') {
         if (depth < maxDepth) await walk(h, path, depth + 1);
-      } else if (isLogFile(path, extensions)) {
+      } else {
         out.push({ path, handle: h });
       }
     }

@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { inflateRawSync } from 'node:zlib';
+import { gzipSync, inflateRawSync } from 'node:zlib';
 import { docx, pptx, rels, xlsx, zipOf } from './office-fixtures.mjs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -260,6 +260,19 @@ describe('the door in wasmoon', () => {
     assert.equal(call('zip', { op: 'dir', blob: 1 }, [new Uint8Array(40)]).code, 'unreadable');
     assert.equal(call('zip', { op: 'nope', blob: 1 }, [tail]).code, 'bad_request');
     assert.equal(call('zip', { op: 'dir' }).code, 'bad_request');
+  });
+
+  test('log_names and gz: the logs of a folder as :Case log view offers them, and what a .gz declares', () => {
+    const named = ok('log_names', { paths: ['a.log', 'b.log.1', 'c.log.gz', 'd.zip', 'e.png', 'f.redacted.log', 'g.md.gz'] }).logs;
+    assert.deepEqual(named.map((n) => `${n.path} ${n.kind} ${n.inner}`), ['a.log log a.log', 'b.log.1 log b.log.1', 'c.log.gz gz c.log', 'd.zip zip d.zip']);
+    assert.deepEqual(ok('log_names', { paths: ['x.log', 'y.log.gz'], member: true }).logs.map((n) => n.path), ['x.log']);
+    assert.equal(call('log_names', {}).code, 'bad_request');
+    assert.equal(call('log_names', { paths: [3] }).code, 'bad_request');
+    const gz = gzipSync(Buffer.from('an invented line\n'));
+    const ends = (b) => new Uint8Array([...b.subarray(0, 10), ...b.subarray(b.length - 4)]);
+    assert.equal(ok('zip', { op: 'gz', packed: gz.length, blob: 1 }, [ends(gz)]).result.size, 17);
+    assert.equal(call('zip', { op: 'gz', packed: 10, blob: 1 }, [ends(Buffer.from('PK\u0003\u0004 not a gzip'))]).code, 'unreadable');
+    assert.equal(call('zip', { op: 'gz', packed: 10, blob: 1 }, [new Uint8Array(3)]).code, 'bad_request');
   });
 
   test('stream_files: the streams of Research/, each with its mapping when it is there', () => {
