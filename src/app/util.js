@@ -478,7 +478,7 @@ export function knownRefs(item) {
 export const NAV_VIEWS = ['start', 'area', 'numbers', 'case', 'logs', 'assets', 'stream', 'boards'];
 
 /** The sections of the assets view. */
-export const NAV_SECTIONS = ['assets', 'diagrams', 'trash'];
+export const NAV_SECTIONS = ['assets', 'diagrams', 'all', 'trash'];
 
 /** The version of `history.state` this page writes: an entry of another shape is the start page. */
 export const NAV_VERSION = 1;
@@ -492,6 +492,7 @@ export const NAV_TITLES = {
   logs: 'Logs',
   assets: 'Assets',
   diagrams: 'Diagramme',
+  all: 'Ganzer Fall',
   trash: 'Papierkorb',
   stream: 'Activity Stream',
   boards: 'Whiteboards',

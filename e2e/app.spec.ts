@@ -1046,3 +1046,45 @@ test('packed logs: a rotated one, a .gz and the logs in a zip are listed and ope
   await expect(page.locator('#message')).toContainText('huge.log.gz: entpackt größer als 64');
   await clean(page, watch);
 });
+
+test('the whole case in a tab of its own: replies, notes and research beside the assets, no trash; each opens in the preview', async ({ page }) => {
+  await spyOnIndexedDb(page);
+  const tree = {
+    ...TREE,
+    'Replies/01_Reply.md': '# Antwort an den Kunden\n\nEin erfundener Entwurf.',
+    'Notes.md': 'notes of an invented case',
+    '_Papierkorb/assets/old.txt': 'removed before',
+  };
+  await fakeCase(page, { name: '4711-folder', tree });
+  const watch = await watchPage(page, 'casedesk.html');
+  await page.goto(pageUrl('casedesk.html'));
+  await expect(page.locator('body')).toHaveAttribute('data-state', 'ready', { timeout: 30_000 });
+  await page.locator('#pick').click();
+  await expect(page.locator('#where')).toHaveText('4711-TEST');
+  await page.locator('#menubutton-case').click();
+  await page.getByRole('menuitem', { name: /Assets/ }).click();
+
+  await page.locator('#tab-all').click();
+  await expect(page).toHaveURL(/#view=assets&section=all$/);
+  await expect(page).toHaveTitle('casedesk · Ganzer Fall');
+  const tree_ = page.locator('#tree');
+  for (const folder of ['Replies/', 'Research/', 'assets/', 'Diagrams/']) await expect(tree_).toContainText(folder);
+  await expect(tree_.locator('li.file[data-path="Notes.md"]')).toHaveCount(1);
+  // the trash has a tab of its own, not a folder in this one
+  await expect(tree_).not.toContainText('_Papierkorb');
+  await expect(tree_).not.toContainText('old.txt');
+
+  // a reply opens in the preview as Markdown, a log of the assets in the log viewer
+  await tree_.getByRole('button', { name: '01_Reply.md', exact: true }).click();
+  await expect(page.locator('#doc-body h3')).toHaveText('Antwort an den Kunden');
+  await tree_.getByRole('button', { name: 'browserstack-device.log', exact: true }).click();
+  await page.locator('#as-log').click();
+  await expect(page.locator('#where')).toHaveText('4711-TEST · browserstack-device.log');
+
+  // Back: the reply again, in the whole case
+  await page.goBack();
+  await page.goBack();
+  await expect(page).toHaveURL(/#view=assets&section=all$/);
+  await expect(page.locator('#tab-all')).toHaveAttribute('aria-selected', 'true');
+  await clean(page, watch);
+});

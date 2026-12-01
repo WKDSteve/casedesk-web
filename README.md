@@ -91,7 +91,8 @@ line is unknown (–), never zero. The counting is casedesk.nvim's (`casedesk.we
 ### Assets and diagrams
 
 *Fall → Assets …* lists every folder and file under `assets/` (one folder per delivery, e.g. `00_2026-11-25/`), *Fall → Diagramme …* the
-drawings under `Research/Diagrams/` (the first picture is shown at once). A click shows the file where the page can: a picture
+drawings under `Research/Diagrams/` (the first picture is shown at once). The tab *Ganzer Fall* lists every folder and
+file of the case (replies, notes, research, `assets/`; the trash has its own tab), each shown the same way. A click shows the file where the page can: a picture
 (SVG too, always through an `<img>`, so a drawing runs no script of the page) and the first 512 kB of a text. A log, and any
 other text that is no Markdown, has *Im Log-Viewer öffnen*: the reading copy of *Datei → Logs*, without the way through the
 menu. A PDF opens in a new tab (Chrome's viewer; the page's policy may stop it, then use the copy). Word, Excel

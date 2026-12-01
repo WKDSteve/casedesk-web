@@ -669,6 +669,15 @@ async function scanCase(handle) {
     console.warn(e);
   }
   const streams = research ? await findStreams(research) : [];
+  // every folder and file of the case (replies, notes, research, ...), without the trash, which has a tab of its own;
+  // a folder that cannot be read leaves the case readable without this list
+  let all = [];
+  try {
+    const bin = await trashName();
+    all = (await listTree(handle)).filter((e) => e.path !== bin && !e.path.startsWith(`${bin}/`));
+  } catch (e) {
+    console.warn(e);
+  }
   let trash = [];
   try {
     const bin = await childFolder(handle, await trashName());
@@ -676,7 +685,7 @@ async function scanCase(handle) {
   } catch (e) {
     console.warn(e);
   }
-  return { handle, name: displayName(handle.name), caseName: await caseName(handle), logs, assets: Boolean(assets), tree, diagrams, streams, boards, trash };
+  return { handle, name: displayName(handle.name), caseName: await caseName(handle), logs, assets: Boolean(assets), tree, diagrams, streams, boards, trash, all };
 }
 
 /**
@@ -798,6 +807,14 @@ function dropPreview() {
  * a copy for the system app. The page reads a file only when it is clicked.
  * @param {'assets' | 'diagrams'} section
  */
+/** The entries a tab of the file view lists: `assets/`, the drawings, the trash, or the whole case. */
+function sectionEntries(f, section) {
+  if (section === 'diagrams') return f.diagrams;
+  if (section === 'trash') return f.trash;
+  if (section === 'all') return list(f.all);
+  return f.tree;
+}
+
 function showAssets(section = 'assets') {
   const f = st.folder;
   if (!f) return renderStart();
@@ -805,7 +822,7 @@ function showAssets(section = 'assets') {
   navCommit('assets', { section });
   dropPreview();
   previewSeq++;
-  const entries = section === 'diagrams' ? f.diagrams : section === 'trash' ? f.trash : f.tree;
+  const entries = sectionEntries(f, section);
   const files = entries.filter((e) => e.kind === 'file');
   const tab = (id, label, n) =>
     h('button', { type: 'button', class: 'tab', id: `tab-${id}`, role: 'tab', 'aria-selected': String(id === section), onclick: () => showAssets(id) }, `${label} (${num(n)})`);
@@ -864,6 +881,7 @@ function showAssets(section = 'assets') {
       { class: 'tabs', role: 'tablist' },
       tab('assets', 'Assets', f.tree.filter((e) => e.kind === 'file').length),
       tab('diagrams', 'Diagramme', f.diagrams.length),
+      tab('all', 'Ganzer Fall', (f.all ?? []).filter((e) => e.kind === 'file').length),
       f.trash.length ? tab('trash', 'Papierkorb', f.trash.filter((e) => e.kind === 'file').length) : null,
     ),
     tools,
@@ -1229,7 +1247,7 @@ async function unpackZip(zip, level, entries) {
     if ($('dialog').open) $('dialog').close();
     const summary = `${num(done - failed.length)} von ${num(entries.length)} Datei(en) entpackt nach ${target}/`;
     say(stop.signal.aborted ? `Abgebrochen: ${summary}` : failed.length ? `${summary}; nicht entpackt: ${failed.join(', ')}` : summary);
-    if (last) await rescan(zip.section === 'diagrams' ? 'diagrams' : 'assets', last);
+    if (last) await rescan(zip.section === 'diagrams' || zip.section === 'all' ? zip.section : 'assets', last);
   }, 'entpacken');
 }
 
@@ -1363,7 +1381,7 @@ async function imageUrl(image, ctx) {
   const f = st.folder;
   const path = ctx.entry && relativePath(ctx.entry.path, image.src ?? '');
   if (!f || path === null || path === undefined) return null;
-  const entries = ctx.section === 'diagrams' ? f.diagrams : f.tree;
+  const entries = ctx.section === 'trash' ? f.tree : sectionEntries(f, ctx.section);
   const hit = entries.find((x) => x.kind === 'file' && x.path === path);
   const kind = hit && fileKind(hit.name);
   if (!hit || kind.kind !== 'image') return null;
@@ -2381,6 +2399,7 @@ async function moveFile(fromPath, toPath) {
 /** The case path of an entry of a section: `assets/…`, `Research/Diagrams/…`, the trash's `_Papierkorb/…`. */
 async function casePath(e, section) {
   if (section === 'diagrams') return joinPath('Research', DIAGRAMS_DIR, e.path);
+  if (section === 'all') return e.path;
   if (section === 'trash') return joinPath(await trashName(), e.path);
   return joinPath(ASSETS, e.path);
 }
@@ -2392,7 +2411,7 @@ async function rescan(section, select) {
   await navInPlaceOf(async () => {
     showAssets(section);
     if (!select) return;
-    const entries = section === 'diagrams' ? st.folder.diagrams : section === 'trash' ? st.folder.trash : st.folder.tree;
+    const entries = sectionEntries(st.folder, section);
     for (const e of entries) {
       if (e.kind === 'file' && (await casePath(e, section)) === select) {
         const button = [...document.querySelectorAll('#tree .link')].find((b) => b.textContent === e.name && b.closest('li')?.dataset.path === e.path);
@@ -3675,7 +3694,8 @@ function contextTarget(el) {
   const li = el.closest?.('li.file[data-path]');
   if (li && li.dataset.section !== 'trash') {
     const path = li.dataset.path;
-    return { kind: 'file', name: path.split('/').at(-1), path: li.dataset.section === 'diagrams' ? joinPath('Research', DIAGRAMS_DIR, path) : joinPath(ASSETS, path) };
+    const section = li.dataset.section;
+    return { kind: 'file', name: path.split('/').at(-1), path: section === 'diagrams' ? joinPath('Research', DIAGRAMS_DIR, path) : section === 'all' ? path : joinPath(ASSETS, path) };
   }
   const tile = el.closest?.('.tile');
   if (tile) {
