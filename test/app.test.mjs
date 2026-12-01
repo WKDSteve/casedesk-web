@@ -3,7 +3,7 @@
 
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
-import { baseOf, SHAPES, shapeStrokes, columnName, fileKind, fitScale, joinPath, parentOf, zoomStep, fileTimes, findCaseFolders, formatNumber, formatSize, formatWhen, inPool, relativePath, isLogFile, listTree, pageLocale, KeyReader, keyName, knownRefs, linkKind, listLogs, pieces } from '../src/app/util.js';
+import { baseOf, SHAPES, shapeStrokes, columnName, fileKind, fitScale, joinPath, parentOf, zoomStep, fileTimes, findCaseFolders, formatNumber, formatSize, formatWhen, inPool, relativePath, isLogFile, listTree, pageLocale, KeyReader, keyName, knownRefs, linkKind, listLogs, pieces, readNavState, viewHash, viewTitle, sameNavView, NAV_VERSION } from '../src/app/util.js';
 
 /** Extensions as the door's `logfiles` answers them (the list itself is the core's, checked in engine.test.mjs). */
 const EXT = ['csv', 'json', 'jsonl', 'log', 'ndjson', 'out', 'txt', 'xml'];
@@ -301,5 +301,48 @@ describe('writing into the case and zoom', () => {
     assert.deepEqual(shapeStrokes('line', 5, 5, 5, 5), [], 'a click draws no shape');
     assert.deepEqual(shapeStrokes('circle', 0, 0, 9, 9), []);
     assert.deepEqual(SHAPES, ['line', 'rect', 'arrow']);
+  });
+});
+
+describe('the entries of the browser history', () => {
+  const caseState = { cd: NAV_VERSION, view: 'assets', folder: 'f-1', token: 't-1', ident: { area: 'SAP', short: '1571772', repoPath: 'SAP/Open/1571772' }, section: 'diagrams', file: 'Research/Diagrams/flow.png' };
+
+  test('a state comes back as it was written, and only the views the page knows', () => {
+    assert.deepEqual(readNavState(caseState), caseState);
+    assert.deepEqual(readNavState({ cd: NAV_VERSION, view: 'start', folder: 'f-1' }), { cd: NAV_VERSION, view: 'start' });
+    assert.deepEqual(readNavState({ cd: NAV_VERSION, view: 'logs', token: 't', logs: ['a.log', 7, 'b.log'] }), { cd: NAV_VERSION, view: 'logs', folder: null, token: 't', ident: null, logs: ['a.log', 'b.log'] });
+    assert.deepEqual(readNavState({ cd: NAV_VERSION, view: 'stream', folder: 'f', stream: -1 }).stream, 0);
+    assert.equal(readNavState({ cd: NAV_VERSION, view: 'assets', folder: 'f', section: '../x' }).section, 'assets');
+  });
+
+  test('what is not an entry of this page is none', () => {
+    for (const raw of [null, 'start', {}, { view: 'start' }, { cd: 2, view: 'start' }, { cd: NAV_VERSION, view: 'settings' }]) assert.equal(readNavState(raw), null);
+    // a view of a case without its folder, logs without a log, an area without a name
+    assert.equal(readNavState({ cd: NAV_VERSION, view: 'case' }), null);
+    assert.equal(readNavState({ cd: NAV_VERSION, view: 'logs', folder: 'f', logs: [] }), null);
+    assert.equal(readNavState({ cd: NAV_VERSION, view: 'area', area: '' }), null);
+  });
+
+  test('the address and the title name the view, never the case, a path or a file', () => {
+    const hash = viewHash(caseState);
+    const title = viewTitle(caseState);
+    assert.equal(hash, '#view=assets&section=diagrams');
+    assert.equal(title, 'casedesk · Diagramme');
+    for (const secret of ['1571772', 'SAP', 'flow', 'Research', 'f-1', 't-1']) {
+      assert.ok(!hash.includes(secret), `${secret} in ${hash}`);
+      assert.ok(!title.includes(secret), `${secret} in ${title}`);
+    }
+    assert.equal(viewHash({ view: 'area', area: 'SAP' }), '#view=area');
+    assert.equal(viewHash({ view: 'assets', section: 'assets' }), '#view=assets');
+    assert.equal(viewHash({ view: 'nothing' }), '#view=start');
+    assert.equal(viewTitle({ view: 'start' }), 'casedesk');
+    assert.equal(viewTitle({ view: 'logs' }), 'casedesk · Logs');
+  });
+
+  test('the same view drawn again is the same entry; another file of the assets is another', () => {
+    assert.ok(sameNavView(caseState, { ...caseState }));
+    assert.ok(!sameNavView(caseState, { ...caseState, file: 'Research/Diagrams/other.png' }));
+    assert.ok(!sameNavView(caseState, { ...caseState, token: 't-2' }));
+    assert.ok(!sameNavView(null, caseState));
   });
 });

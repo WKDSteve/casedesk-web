@@ -17,12 +17,14 @@ import { root } from './bundle.mjs';
  * casedesk.html measured again 2026-11-30 at 526,091 B, after the cases of the work repo on the start page, the
  * Activity Stream, the Office and Markdown preview, and writing into a case (zoom, marking, files, a trash,
  * whiteboards), plus 10 %.
+ * casedesk.html measured again 2026-12-01 at 579,212 B, after the tasks of a case (tasks-web), the log viewer from the
+ * preview, and Back and Forward through the views (the browser's history), plus 10 %.
  * engine-check.html measured again 2026-11-30 at 357,392 B: it carries the whole pure core, which gained the rules of a
  * case task and the requests to tasks-web (casedesk.task_rules, casedesk.web.tasklink); plus 10 %.
  * @type {Record<string, number>}
  */
 export const BUDGET = {
-  'casedesk.html': 579_000,
+  'casedesk.html': 638_000,
   'engine-check.html': 394_000,
   'probe.html': 599_000,
 };

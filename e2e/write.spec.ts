@@ -27,6 +27,8 @@ async function openAssets(page: Page, opts: { noMove?: boolean; moveFails?: bool
   await page.goto(pageUrl('casedesk.html'));
   await expect(page.locator('body')).toHaveAttribute('data-state', 'ready', { timeout: 30_000 });
   await page.locator('#pick').click();
+  // the menu is built when it opens: the case must be open by then
+  await expect(page.locator('#where')).not.toBeEmpty();
   await page.locator('#menubutton-case').click();
   await page.getByRole('menuitem', { name: /Assets/ }).click();
   return watch;
@@ -67,6 +69,7 @@ test('a picture zooms: buttons, keys, fit', async ({ page }) => {
 
 test('a new file, files added and dropped, never written over; removed to the trash and back', async ({ page }) => {
   const watch = await openAssets(page);
+  const steps = await page.evaluate(() => history.length);
 
   // a new Markdown file, written and shown
   await page.locator('#new-file').click();
@@ -75,6 +78,14 @@ test('a new file, files added and dropped, never written over; removed to the tr
   await page.locator('#new-save').click();
   await expect.poll(async () => (await caseFiles(page))['assets/Notiz.md']).toBe('# Hallo\n\n- [ ] eins\n- [x] zwei');
   await expect(page.locator('#doc-body h3')).toHaveText('Hallo');
+  // the assets read again after the write are no step of the history, and still the case's: Back goes to the case
+  expect(await page.evaluate(() => history.length)).toBe(steps);
+  expect(await page.evaluate(() => [history.state?.view, history.state?.file, Boolean(history.state?.token)])).toEqual(['assets', 'Notiz.md', true]);
+  await page.goBack();
+  await expect(page.locator('#logs')).toBeVisible();
+  await page.goForward();
+  await expect(page.locator('#tab-assets')).toHaveAttribute('aria-selected', 'true');
+  await expect(page.locator('#tree [aria-current="true"]')).toHaveText('Notiz.md');
 
   // the same name again: a new file beside it, the first one unchanged
   await page.locator('#new-file').click();

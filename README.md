@@ -35,6 +35,13 @@ the case folder you pick and nothing else, and writes nothing.
 3. Click a log. Tick several and press *Angekreuzte zusammenlegen* to read them as one, merged by time (UTC, a column
    names the log of each row).
 
+Back and Forward of the browser (the keys, the mouse buttons, Alt+arrow) go through the views as on any web page: the
+start page, an area's cases, a case, its logs, the assets with the file chosen, the drawings, the Activity Stream and
+the whiteboards. A dialog, a menu, a filter or the cursor make no step of their own; Back with a dialog open closes it.
+A reload stays in its view. When Chrome asks again for the case folder (after a restart), the start page offers
+*Zugriff erlauben und weiter*, and the view follows. The address and the title of the tab name the view only
+(`#view=assets`, *casedesk · Assets*), never the case, a path or a file: Chrome keeps both in its history on disk.
+
 ### The cases of the work repo
 
 On the start page, *Arbeits-Repo wählen …* picks the root of the work repo (`WKDBook-Tricentis`) once. The page then
@@ -247,6 +254,10 @@ The Lua sources come from casedesk.nvim and lib.nvim at the commits of `engine.l
 - Case data never go into the browser's storage. Only the handles of the folders used and of the catalog file, and
   settings of the view, are kept there; the browser tests check every write for the text of the logs and the catalog.
 - A link of the catalog to a web page opens in a new tab when you click it; the page itself loads nothing.
+- The browser's history (address and title of each step, kept on disk) names the view only. What a step needs to show
+  its view again (the folder's id in the list of folders used, the case number, the paths of the logs and of the file)
+  stays in the state of the tab's history entry (`history.state`): Chrome keeps it with the tab's session (also to
+  reopen a closed tab), not in the history.
 
 Update with `git pull`, then check the sums again.
 

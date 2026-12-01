@@ -15,7 +15,7 @@ describe('the size budget of the pages', () => {
     assert.deepEqual(judge(at), []);
     const over = { ...at, 'casedesk.html': BUDGET['casedesk.html'] + 1 };
     assert.equal(judge(over).length, 1);
-    assert.match(judge(over)[0], /casedesk\.html: 579001 B is over the budget of 579000 B/);
+    assert.match(judge(over)[0], /casedesk\.html: 638001 B is over the budget of 638000 B/);
   });
 
   test('a page that is not there is a problem, not a pass', () => {

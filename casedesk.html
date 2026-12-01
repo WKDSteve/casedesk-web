@@ -7,7 +7,7 @@
 <meta name="referrer" content="no-referrer">
 <meta name="color-scheme" content="light dark">
 <title>casedesk</title>
-<!-- casedesk-web, the reading copy of case logs, build 5c839fd3badb, casedesk.nvim c6a48ec, lib.nvim 8217e4c. Third-party code inside: Lua 5.4 and wasmoon 1.16.0 (MIT); see THIRD-PARTY-NOTICES.md -->
+<!-- casedesk-web, the reading copy of case logs, build 56048288d4b1, casedesk.nvim c6a48ec, lib.nvim 8217e4c. Third-party code inside: Lua 5.4 and wasmoon 1.16.0 (MIT); see THIRD-PARTY-NOTICES.md -->
 <style>/* casedesk.html: menu bar on top, the reading copy, the side bar on the right, the status line at the bottom. */
 
 :root {
@@ -249,6 +249,20 @@ button {
 .recent ul {
   list-style: none;
   padding: 0;
+}
+
+/* after a reload into a view whose folder needs the permission again */
+.pending {
+  margin-block: 0.75rem;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--line);
+  border-inline-start: 4px solid var(--accent);
+  border-radius: 6px;
+  background: var(--panel);
+}
+
+.pending p {
+  margin-block: 0 0.5rem;
 }
 
 /* ── the Activity Stream: one tile per entry ── */
@@ -4146,7 +4160,7 @@ xUt3hHugeW6eTMcJdV+ACgK77Igan/lNNM9zjauOuh7nlBbqxGkHcIrxNJddAPnxXntKtYV3eYsQFDpx
 +fsEX5OgziSJpCUCq0DmqBrZfDlfYgPmLzmn9ya1fd64SDF1cdoqFyHMoIv9fnZW0QC5FtuKWwyT2FeX0d2GHmoIe9IQnJQfZpVdthV+NQSTFxccFZXPOOAW
 /Dvu1ZRLRoyMh48JGXPmQBjRygk7737HI7BnN6ewcYds5UyyMw8CalQ/+Umdf1gIlj3vrLr38eP/BX0ATeMjRgYA
 </script>
-<script type="module">const PAGE = {"build":"5c839fd3badb","engine":"casedesk.nvim c6a48ec, lib.nvim 8217e4c","icons":[{"type":"image/svg+xml","href":"data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2212%22%20fill%3D%22%231B1B1A%22%2F%3E%3Cpath%20d%3D%22M0%2012A12%2012%200%200%201%2012%200H52A12%2012%200%200%201%2064%2012V18H0Z%22%20fill%3D%22%23854985%22%2F%3E%3Crect%20x%3D%228%22%20y%3D%225%22%20width%3D%2248%22%20height%3D%228%22%20rx%3D%224%22%20fill%3D%22%23fff%22%20fill-opacity%3D%220.9%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2252%22%20text-anchor%3D%22middle%22%20font-family%3D%22Consolas%2C%20'Cascadia%20Mono'%2C%20Menlo%2C%20'DejaVu%20Sans%20Mono'%2C%20monospace%22%20font-size%3D%2230%22%20font-weight%3D%22700%22%20fill%3D%22%23e7ade6%22%3Ecd%3C%2Ftext%3E%3C%2Fsvg%3E"},{"type":"image/png","sizes":"192x192","href":"data:image/png;base64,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"}]};
+<script type="module">const PAGE = {"build":"56048288d4b1","engine":"casedesk.nvim c6a48ec, lib.nvim 8217e4c","icons":[{"type":"image/svg+xml","href":"data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2212%22%20fill%3D%22%231B1B1A%22%2F%3E%3Cpath%20d%3D%22M0%2012A12%2012%200%200%201%2012%200H52A12%2012%200%200%201%2064%2012V18H0Z%22%20fill%3D%22%23854985%22%2F%3E%3Crect%20x%3D%228%22%20y%3D%225%22%20width%3D%2248%22%20height%3D%228%22%20rx%3D%224%22%20fill%3D%22%23fff%22%20fill-opacity%3D%220.9%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2252%22%20text-anchor%3D%22middle%22%20font-family%3D%22Consolas%2C%20'Cascadia%20Mono'%2C%20Menlo%2C%20'DejaVu%20Sans%20Mono'%2C%20monospace%22%20font-size%3D%2230%22%20font-weight%3D%22700%22%20fill%3D%22%23e7ade6%22%3Ecd%3C%2Ftext%3E%3C%2Fsvg%3E"},{"type":"image/png","sizes":"192x192","href":"data:image/png;base64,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"}]};
 // The folder the person works in, in an app's web variant: choosing it (File System Access API), the folders used
 // before (their handles in IndexedDB), and the permission to read them, which the browser asks again after a restart.
 //
@@ -5063,6 +5077,91 @@ function knownRefs(item) {
   return out;
 }
 
+// ── the browser's history ────────────────────────────────────────────────────────────────────────────────────────
+//
+// Each view of the page is one entry of the browser's history. What the entry needs to show the view again lives in
+// `history.state` of this tab (the folder's id in the list of folders used, the case, the logs, the file); the address
+// names the view only. The browser keeps the address and the title of every entry in its history on disk (and Chrome
+// sync sends it on), so neither holds a case number, a path or a name of a file.
+
+/** The views that are an entry of the history. */
+const NAV_VIEWS = ['start', 'area', 'case', 'logs', 'assets', 'stream', 'boards'];
+
+/** The sections of the assets view. */
+const NAV_SECTIONS = ['assets', 'diagrams', 'trash'];
+
+/** The version of `history.state` this page writes: an entry of another shape is the start page. */
+const NAV_VERSION = 1;
+
+/** What the title says of a view (`casedesk · Assets`): the words of the page, never the case. */
+const NAV_TITLES = {
+  start: 'Start',
+  area: 'Fälle',
+  case: 'Fall',
+  logs: 'Logs',
+  assets: 'Assets',
+  diagrams: 'Diagramme',
+  trash: 'Papierkorb',
+  stream: 'Activity Stream',
+  boards: 'Whiteboards',
+};
+
+const navText = (v, max = 4096) => (typeof v === 'string' && v !== '' && v.length <= max ? v : null);
+
+/**
+ * The state of an entry as the page reads it back, or null: `history.state` is this page's own, but what comes back
+ * from the browser is checked like any input (another version, a hand-made entry).
+ */
+function readNavState(raw) {
+  if (typeof raw !== 'object' || raw === null || raw.cd !== NAV_VERSION || !NAV_VIEWS.includes(raw.view)) return null;
+  const s = { cd: NAV_VERSION, view: raw.view };
+  if (raw.view === 'start') return s;
+  if (raw.view === 'area') {
+    const area = navText(raw.area, 64);
+    return area ? { ...s, area } : null;
+  }
+  s.folder = navText(raw.folder, 128);
+  s.token = navText(raw.token, 128);
+  if (!s.folder && !s.token) return null;
+  const ident = raw.ident;
+  s.ident =
+    typeof ident === 'object' && ident !== null && navText(ident.area, 64) && navText(String(ident.short ?? ''), 64)
+      ? { area: ident.area, short: String(ident.short), repoPath: navText(ident.repoPath) }
+      : null;
+  if (raw.view === 'logs') {
+    const logs = Array.isArray(raw.logs) ? raw.logs.map((p) => navText(p)).filter(Boolean) : [];
+    if (!logs.length || logs.length > 64) return null;
+    s.logs = logs;
+  } else if (raw.view === 'assets') {
+    s.section = NAV_SECTIONS.includes(raw.section) ? raw.section : 'assets';
+    const file = navText(raw.file);
+    if (file) s.file = file;
+  } else if (raw.view === 'stream') {
+    s.stream = Number.isInteger(raw.stream) && raw.stream >= 0 && raw.stream < 1000 ? raw.stream : 0;
+  }
+  return s;
+}
+
+/** The address of an entry: the view and, in the assets, the section; nothing of the case. */
+function viewHash(state) {
+  const view = NAV_VIEWS.includes(state?.view) ? state.view : 'start';
+  const section = view === 'assets' && NAV_SECTIONS.includes(state.section) && state.section !== 'assets' ? `&section=${state.section}` : '';
+  return `#view=${view}${section}`;
+}
+
+/** The title of an entry (tab, history list): the view in the words of the page. */
+function viewTitle(state) {
+  const view = NAV_VIEWS.includes(state?.view) ? state.view : 'start';
+  const key = view === 'assets' && NAV_SECTIONS.includes(state.section) ? state.section : view;
+  return view === 'start' ? 'casedesk' : `casedesk · ${NAV_TITLES[key]}`;
+}
+
+/** Whether two states show the same view: then a view drawn again replaces its entry instead of adding one. */
+function sameNavView(a, b) {
+  if (!a || !b) return false;
+  return JSON.stringify(readNavState(a)) === JSON.stringify(readNavState(b));
+}
+
 ;
 // casedesk.html: the reading copy of a case's logs in the browser. A menu bar on top (File / View / Filter / Catalog /
 // Settings), the reading copy in the middle, a side bar on the right with the errors, warnings, exceptions, gaps,
@@ -5561,33 +5660,36 @@ async function refreshRecent() {
 
 async function chooseFolder() {
   let handle;
+  let id = null;
   if (pickerSupport(window) === 'ok') {
     const r = await pickFolder(window, { id: 'casedesk-web', mode: 'read' });
     if (r.kind === 'cancelled') return;
     if (r.kind !== 'picked') return say(`Ordner nicht gewählt: ${r.message}`);
     handle = r.handle;
-    await busy(async () => {
-      await st.recent.remember(handle, Date.now());
-      await refreshRecent();
-    });
+    id = await rememberFolder(handle);
   } else {
     const r = await pickFolderByInput(document);
     if (r.kind === 'cancelled') return;
     if (r.kind !== 'picked') return say(`Ordner nicht gewählt (${r.kind})`);
     handle = r.folder;
   }
-  await useFolder(handle);
+  await useFolder(handle, null, id);
+}
+
+/** Put a folder on top of the list of folders used; its id there, or null. */
+async function rememberFolder(handle) {
+  return busy(async () => {
+    const entry = await st.recent.remember(handle, Date.now());
+    await refreshRecent();
+    return entry.id;
+  }).then((id) => id ?? null);
 }
 
 async function openRecent(r) {
   const p = await grantAccess(r.handle, 'read');
   if (p === 'gone') return say(`${r.name}: der Ordner ist nicht mehr da`);
   if (p !== 'granted') return say(`${r.name}: kein Zugriff erlaubt`);
-  await busy(async () => {
-    await st.recent.remember(r.handle, Date.now());
-    await refreshRecent();
-  });
-  await useFolder(r.handle);
+  await useFolder(r.handle, null, await rememberFolder(r.handle));
 }
 
 async function forgetRecent() {
@@ -5647,11 +5749,15 @@ async function scanCase(handle) {
  * Open a case folder. `ident` (from the start page) is the case's area, short number and path below the work repo; a
  * folder picked by hand has none, and the tasks of the case ask for the area then.
  */
-async function useFolder(handle, ident = null) {
+async function useFolder(handle, ident = null, id = null) {
   await busy(async () => {
     st.stream = null;
     st.folder = await scanCase(handle);
     st.folder.case = ident;
+    // the entries of the history name the folder by its id in the list of folders used (a reload finds it there) and
+    // by a token of this opening (a folder from the fallback input has no id)
+    st.folder.id = id;
+    st.folder.token = crypto.randomUUID();
     closeLog(true);
     renderWhere();
     showLogPicker();
@@ -5661,6 +5767,7 @@ async function useFolder(handle, ident = null) {
 function showLogPicker() {
   const f = st.folder;
   if (!f) return renderStart();
+  navCommit('case');
   dropPreview();
   const log = $('log');
   const checks = [];
@@ -5760,6 +5867,7 @@ function showAssets(section = 'assets') {
   const f = st.folder;
   if (!f) return renderStart();
   closeLog(true);
+  navCommit('assets', { section });
   dropPreview();
   previewSeq++;
   const entries = section === 'diagrams' ? f.diagrams : section === 'trash' ? f.trash : f.tree;
@@ -5850,7 +5958,8 @@ function showAssets(section = 'assets') {
   // the drawings are what one came for: the first one is shown at once
   if (section === 'diagrams') {
     const first = files.find((e) => fileKind(e.name).kind === 'image');
-    if (first) previewAsset(first, section, buttons.get(first));
+    // shown at once, not chosen: the entry of the view stays one entry
+    if (first) previewAsset(first, section, buttons.get(first), { replace: true });
   }
 }
 
@@ -5865,9 +5974,10 @@ function saveCopy(file, name) {
   say(`${name}: Kopie an den Download-Ordner übergeben`);
 }
 
-async function previewAsset(e, section, button) {
+async function previewAsset(e, section, button, { replace = false } = {}) {
   const pane = $('asset-preview');
   if (!pane) return;
+  navCommit('assets', { section, file: e.path }, { replace });
   const seq = ++previewSeq;
   dropPreview();
   for (const b of document.querySelectorAll('#tree .link[aria-current]')) b.removeAttribute('aria-current');
@@ -6210,6 +6320,7 @@ async function openLogs(chosen) {
     st.timeOverride = summary.merged && st.settings.time === 'original' ? 'utc' : null;
     st.open = { paths: chosen.map((l) => l.path), files: chosen, summary };
     st.filters = [];
+    navCommit('logs', { logs: st.open.paths });
     await refreshView({ keep: false });
     renderWhere();
     say(`${chosen.map((l) => l.path).join(' + ')}: ${num(summary.entries)} Einträge in ${num(Math.round(performance.now() - t0))} ms`);
@@ -6370,11 +6481,8 @@ function renderCasesProgress() {
 async function openCase(c) {
   const handle = st.cases?.handles.get(caseKey(c));
   if (!handle) return;
-  await busy(async () => {
-    await st.recent.remember(handle, Date.now());
-    await refreshRecent();
-  });
-  await useFolder(handle, { area: c.area, short: c.short, repoPath: st.cases?.paths?.get(caseKey(c)) ?? null });
+  const id = await rememberFolder(handle);
+  await useFolder(handle, { area: c.area, short: c.short, repoPath: st.cases?.paths?.get(caseKey(c)) ?? null }, id);
 }
 
 /** One case in a list: its number (opens it), title, company, and where wanted its state and when it was touched. */
@@ -6435,6 +6543,7 @@ function casesSection() {
 function goStart() {
   st.stream = null;
   closeLog(true);
+  navCommit('start');
   dropPreview();
   renderStart();
 }
@@ -6444,6 +6553,7 @@ function showCaseList(name) {
   const a = list(st.cases?.areas).find((x) => x.name === name);
   if (!a) return goStart();
   closeLog(true);
+  navCommit('area', { area: name });
   dropPreview();
   const groups = list(a.groups);
   $('log').replaceChildren(
@@ -6509,6 +6619,7 @@ async function showStream(index = 0) {
     }
     const view = await door('stream_view', params, blobs);
     st.stream = { index, view, plain: false, newestFirst: true };
+    navCommit('stream', { stream: index });
     renderStream();
     if (unreadMapping) say(`${s.mapping.name} ist nicht lesbar: der Stream steht ohne Klartext-Schalter da.`);
   });
@@ -6716,16 +6827,25 @@ async function casePath(e, section) {
 
 /** Read the case again and show `section`, with the file at the case path `select` previewed. */
 async function rescan(section, select) {
-  st.folder = { ...(await scanCase(st.folder.handle)), case: st.folder.case ?? null };
-  showAssets(section);
-  if (!select) return;
-  const entries = section === 'diagrams' ? st.folder.diagrams : section === 'trash' ? st.folder.trash : st.folder.tree;
-  for (const e of entries) {
-    if (e.kind === 'file' && (await casePath(e, section)) === select) {
-      const button = [...document.querySelectorAll('#tree .link')].find((b) => b.textContent === e.name && b.closest('li')?.dataset.path === e.path);
-      return previewAsset(e, section, button);
+  st.folder = await readFolderAgain();
+  // the view read again after a write: no step of the history
+  await navInPlaceOf(async () => {
+    showAssets(section);
+    if (!select) return;
+    const entries = section === 'diagrams' ? st.folder.diagrams : section === 'trash' ? st.folder.trash : st.folder.tree;
+    for (const e of entries) {
+      if (e.kind === 'file' && (await casePath(e, section)) === select) {
+        const button = [...document.querySelectorAll('#tree .link')].find((b) => b.textContent === e.name && b.closest('li')?.dataset.path === e.path);
+        return previewAsset(e, section, button);
+      }
     }
-  }
+  });
+}
+
+/** The open case read again: still the same case for the history (its id, token and ident stay). */
+async function readFolderAgain() {
+  const old = st.folder;
+  return { ...(await scanCase(old.handle)), case: old.case ?? null, id: old.id ?? null, token: old.token ?? null };
 }
 
 /** Remove a file: ask, then move it to the trash with its path. */
@@ -7188,6 +7308,7 @@ function showBoards() {
   const f = st.folder;
   if (!f) return;
   closeLog(true);
+  navCommit('boards');
   dropPreview();
   const boards = f.boards.filter((b) => /\.ink\.json$/.test(b.name));
   const svgs = new Map(f.boards.filter((b) => /\.svg$/.test(b.name)).map((b) => [b.name.replace(/\.svg$/, ''), b]));
@@ -7514,8 +7635,8 @@ async function openBoard(entry) {
       // the case may be another one by now (or none): read again only the one the board belongs to
       const handle = caseHandle;
       if (!st.folder || st.folder.handle !== handle) return;
-      st.folder = { ...(await scanCase(handle)), case: st.folder.case ?? null };
-      if ($('log').querySelector(':scope > .boards')) showBoards();
+      st.folder = await readFolderAgain();
+      if ($('log').querySelector(':scope > .boards')) navInPlaceOf(() => showBoards());
     },
     { once: true },
   );
@@ -8192,7 +8313,8 @@ function renderWhere() {
   if (st.folder) parts.push(st.folder.caseName);
   if (st.open) parts.push(st.open.paths.map((p) => p.split('/').at(-1)).join(' + '));
   $('where').textContent = parts.join(' · ');
-  document.title = parts.length ? `${parts.join(' · ')} — casedesk` : 'casedesk';
+  // the title goes into the browser's history with every entry: it names the view, the case stays on the page
+  document.title = viewTitle(navShown);
 }
 
 function renderStart() {
@@ -8208,6 +8330,7 @@ function renderStart() {
         'Fallordner wählen, dann ein Log aus assets/. Die Seite liest nur den gewählten Ordner, schickt nichts ins Netz ' +
           'und speichert keine Inhalte im Browser (nur den Ordner-Verweis und Ansichtseinstellungen).',
       ),
+      pendingNotice(),
       h('button', { type: 'button', id: 'pick', class: 'primary', onclick: () => chooseFolder() }, 'Fallordner wählen …'),
       casesSection(),
       recent.length
@@ -8223,6 +8346,18 @@ function renderStart() {
   );
   renderSidebar();
   renderStatus();
+}
+
+/** After a reload into a view whose folder the browser asks for again: one click gives the view back. */
+function pendingNotice() {
+  const r = navPending && (st.recentList ?? []).find((x) => x.id === navPending.folder);
+  if (!r) return null;
+  return h(
+    'div',
+    { class: 'pending', role: 'status' },
+    h('p', {}, 'Die Ansicht vor dem Neuladen braucht den Zugriff auf ', nt(r.name), ' wieder.'),
+    h('button', { type: 'button', id: 'grant-pending', class: 'primary', onclick: () => grantPending() }, 'Zugriff erlauben und weiter'),
+  );
 }
 
 function lnumWidth() {
@@ -8879,6 +9014,176 @@ function focusNode(n) {
   if (i >= 0) setCursor(i);
 }
 
+// ── Back and Forward ─────────────────────────────────────────────────────────────────────────────────────────────
+//
+// Every view the person goes to is an entry of the browser's history (`navCommit`); Back and Forward (keys, mouse
+// buttons, Alt+arrow) draw the entry's view again (`popstate` → `restoreView`). A dialog, a menu, a filter or the cursor
+// make no entry; Back with a dialog open closes the dialog. The entry holds the case and its files in `history.state`
+// only; the address and the title name the view (util.js, `viewHash`, `viewTitle`).
+
+/** The state of the entry on show. */
+let navShown = { cd: NAV_VERSION, view: 'start' };
+/** Counts the restores: a Back pressed while one runs makes the older one stop. */
+let navToken = 0;
+/**
+ * While above 0 (an entry drawn again, a view read again after a write), the views drawn replace the entry instead of
+ * adding one.
+ */
+let navInPlace = 0;
+/** The restores run one after the other: one still reading a folder must not draw over a newer one. */
+let navChain = Promise.resolve();
+/** An entry that needs the folder's permission again (after a reload): the start page offers the click for it. */
+let navPending = null;
+
+/** Make the view on show the entry of the history: a new entry, or the same view drawn again in its place. */
+function navCommit(view, extra = {}, { replace = false } = {}) {
+  const f = st.folder;
+  const caseBound = view !== 'start' && view !== 'area';
+  const raw = { cd: NAV_VERSION, view, ...extra };
+  if (caseBound && f) Object.assign(raw, { folder: f.id ?? null, token: f.token ?? null, ident: f.case ?? null });
+  const state = readNavState(raw) ?? { cd: NAV_VERSION, view: 'start' };
+  const same = sameNavView(history.state, state);
+  try {
+    if (navInPlace > 0 || replace || same) history.replaceState(state, '', viewHash(state));
+    else history.pushState(state, '', viewHash(state));
+  } catch (e) {
+    // a browser that refuses the entry (too many at once) keeps the view; Back is then the page's
+    console.warn(e);
+  }
+  if (navInPlace === 0 && !same) navPending = null;
+  navShown = state;
+  document.title = viewTitle(state);
+}
+
+/** The folder of an entry: the one open, or the one of the list of folders used, while the browser still allows it. */
+async function navFolder(state, my) {
+  if (st.folder && state.token && st.folder.token === state.token) return true;
+  if (st.folder && state.folder && st.folder.id === state.folder) return true;
+  const r = (st.recentList ?? []).find((x) => x.id === state.folder);
+  if (!r) {
+    say('Der Ordner dieser Ansicht ist nicht mehr in der Liste der zuletzt benutzten Ordner.');
+    return false;
+  }
+  if ((await permissionOf(r.handle, 'read')) !== 'granted') {
+    // a request needs a click: the start page offers it, and the view follows
+    navPending = state;
+    return false;
+  }
+  if (my !== navToken) return false;
+  await useFolder(r.handle, state.ident, r.id);
+  return Boolean(st.folder) && my === navToken;
+}
+
+/** Run `fn` as a redraw of the view on show: what it draws replaces the entry. */
+async function navInPlaceOf(fn) {
+  navInPlace++;
+  try {
+    return await fn();
+  } finally {
+    navInPlace--;
+  }
+}
+
+/** Draw the view of an entry again: Back, Forward, a reload. A restore a newer one overtook while it waited is skipped. */
+function restoreView(state) {
+  const my = ++navToken;
+  const run = navChain.then(() => (my === navToken ? navInPlaceOf(() => restoreNow(state, my)) : undefined));
+  navChain = run.catch((e) => console.warn(e));
+  return run;
+}
+
+async function restoreNow(state, my) {
+  // a notice of another entry goes: it comes back when this one needs the click too
+  navPending = null;
+  try {
+    closeMenus();
+    if (state.view === 'start') return goStart();
+    if (state.view === 'area') return st.cases ? showCaseList(state.area) : goStart();
+    if (!(await navFolder(state, my))) {
+      if (my !== navToken) return;
+      // the entry stays as it is: a click on the start page (or a Forward) can still bring its view
+      st.stream = null;
+      closeLog(true);
+      dropPreview();
+      return renderStart();
+    }
+    if (my !== navToken) return;
+    st.stream = null;
+    switch (state.view) {
+      case 'case':
+        closeLog(true);
+        return showLogPicker();
+      case 'logs': {
+        const chosen = state.logs.map((p) => st.folder.logs.find((l) => l.path === p)).filter(Boolean);
+        if (chosen.length !== state.logs.length) {
+          say('Ein Log dieser Ansicht ist nicht mehr da: der Fall wird gezeigt.');
+          closeLog(true);
+          return showLogPicker();
+        }
+        if (st.open && st.open.paths.join('\n') === state.logs.join('\n')) return navCommit('logs', { logs: state.logs });
+        return await openLogs(chosen);
+      }
+      case 'assets': {
+        showAssets(state.section);
+        if (!state.file) return;
+        const item = [...document.querySelectorAll('#tree li.file')].find((li) => li.dataset.path === state.file);
+        const button = item?.querySelector('button');
+        if (button) return button.click();
+        return say('Die Datei dieser Ansicht ist nicht mehr da.');
+      }
+      case 'stream':
+        return list(st.folder.streams)[state.stream] ? await showStream(state.stream) : showLogPicker();
+      case 'boards':
+        return showBoards();
+    }
+  } finally {
+    if (my === navToken) $('log')?.focus({ preventScroll: true });
+  }
+}
+
+function onPopState(ev) {
+  // Back with a dialog open closes the dialog (a dialog with input asks first): the view under it keeps its entry
+  if ($('dialog').open) {
+    history.pushState(navShown, '', viewHash(navShown));
+    requestClose();
+    return;
+  }
+  closeMenus();
+  restoreView(readNavState(ev.state) ?? { cd: NAV_VERSION, view: 'start' });
+}
+
+/**
+ * The first entry of the tab: the start page, or -- after a reload -- the view the entry holds. Returns the view to draw
+ * once the core runs (`navResume`), or null.
+ */
+function navStart() {
+  const first = readNavState(history.state);
+  window.addEventListener('popstate', onPopState);
+  if (!first || first.view === 'start') {
+    navCommit('start', {}, { replace: true });
+    return null;
+  }
+  navShown = first;
+  document.title = viewTitle(first);
+  return first;
+}
+
+/** Draw the view of a reload, unless the person went elsewhere while the core started. */
+async function navResume(first) {
+  if (first && navShown === first) await restoreView(first);
+}
+
+/** The view after a reload that waits for the folder's permission: the click of the start page asks for it. */
+async function grantPending() {
+  const state = navPending;
+  const r = (st.recentList ?? []).find((x) => x.id === state?.folder);
+  if (!state || !r) return;
+  const p = await grantAccess(r.handle, 'read');
+  if (p !== 'granted') return say(`${r.name}: kein Zugriff erlaubt`);
+  navPending = null;
+  await restoreView(state);
+}
+
 // ── start ────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 /** The icon of the tab and of a page installed from the browser: the markup may name no href, so it comes from here. */
@@ -8895,6 +9200,7 @@ async function main() {
   await refreshRecent();
   await loadCatalogHandle();
   if (pickerSupport(window) === 'ok') await loadWorkHandle();
+  const first = navStart();
   renderStart();
   say('Lua-Kern startet …');
   try {
@@ -8910,6 +9216,7 @@ async function main() {
   }
   // the cases of the work repo, when the browser still allows reading it (a reload; after a restart it asks: a click)
   if (st.work?.permission === 'granted') await loadCases();
+  await navResume(first);
 }
 
 main();

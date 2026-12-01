@@ -495,33 +495,36 @@ async function refreshRecent() {
 
 async function chooseFolder() {
   let handle;
+  let id = null;
   if (pickerSupport(window) === 'ok') {
     const r = await pickFolder(window, { id: 'casedesk-web', mode: 'read' });
     if (r.kind === 'cancelled') return;
     if (r.kind !== 'picked') return say(`Ordner nicht gewählt: ${r.message}`);
     handle = r.handle;
-    await busy(async () => {
-      await st.recent.remember(handle, Date.now());
-      await refreshRecent();
-    });
+    id = await rememberFolder(handle);
   } else {
     const r = await pickFolderByInput(document);
     if (r.kind === 'cancelled') return;
     if (r.kind !== 'picked') return say(`Ordner nicht gewählt (${r.kind})`);
     handle = r.folder;
   }
-  await useFolder(handle);
+  await useFolder(handle, null, id);
+}
+
+/** Put a folder on top of the list of folders used; its id there, or null. */
+async function rememberFolder(handle) {
+  return busy(async () => {
+    const entry = await st.recent.remember(handle, Date.now());
+    await refreshRecent();
+    return entry.id;
+  }).then((id) => id ?? null);
 }
 
 async function openRecent(r) {
   const p = await grantAccess(r.handle, 'read');
   if (p === 'gone') return say(`${r.name}: der Ordner ist nicht mehr da`);
   if (p !== 'granted') return say(`${r.name}: kein Zugriff erlaubt`);
-  await busy(async () => {
-    await st.recent.remember(r.handle, Date.now());
-    await refreshRecent();
-  });
-  await useFolder(r.handle);
+  await useFolder(r.handle, null, await rememberFolder(r.handle));
 }
 
 async function forgetRecent() {
@@ -581,11 +584,15 @@ async function scanCase(handle) {
  * Open a case folder. `ident` (from the start page) is the case's area, short number and path below the work repo; a
  * folder picked by hand has none, and the tasks of the case ask for the area then.
  */
-async function useFolder(handle, ident = null) {
+async function useFolder(handle, ident = null, id = null) {
   await busy(async () => {
     st.stream = null;
     st.folder = await scanCase(handle);
     st.folder.case = ident;
+    // the entries of the history name the folder by its id in the list of folders used (a reload finds it there) and
+    // by a token of this opening (a folder from the fallback input has no id)
+    st.folder.id = id;
+    st.folder.token = crypto.randomUUID();
     closeLog(true);
     renderWhere();
     showLogPicker();
@@ -595,6 +602,7 @@ async function useFolder(handle, ident = null) {
 function showLogPicker() {
   const f = st.folder;
   if (!f) return renderStart();
+  navCommit('case');
   dropPreview();
   const log = $('log');
   const checks = [];
@@ -694,6 +702,7 @@ function showAssets(section = 'assets') {
   const f = st.folder;
   if (!f) return renderStart();
   closeLog(true);
+  navCommit('assets', { section });
   dropPreview();
   previewSeq++;
   const entries = section === 'diagrams' ? f.diagrams : section === 'trash' ? f.trash : f.tree;
@@ -784,7 +793,8 @@ function showAssets(section = 'assets') {
   // the drawings are what one came for: the first one is shown at once
   if (section === 'diagrams') {
     const first = files.find((e) => fileKind(e.name).kind === 'image');
-    if (first) previewAsset(first, section, buttons.get(first));
+    // shown at once, not chosen: the entry of the view stays one entry
+    if (first) previewAsset(first, section, buttons.get(first), { replace: true });
   }
 }
 
@@ -799,9 +809,10 @@ function saveCopy(file, name) {
   say(`${name}: Kopie an den Download-Ordner übergeben`);
 }
 
-async function previewAsset(e, section, button) {
+async function previewAsset(e, section, button, { replace = false } = {}) {
   const pane = $('asset-preview');
   if (!pane) return;
+  navCommit('assets', { section, file: e.path }, { replace });
   const seq = ++previewSeq;
   dropPreview();
   for (const b of document.querySelectorAll('#tree .link[aria-current]')) b.removeAttribute('aria-current');
@@ -1144,6 +1155,7 @@ async function openLogs(chosen) {
     st.timeOverride = summary.merged && st.settings.time === 'original' ? 'utc' : null;
     st.open = { paths: chosen.map((l) => l.path), files: chosen, summary };
     st.filters = [];
+    navCommit('logs', { logs: st.open.paths });
     await refreshView({ keep: false });
     renderWhere();
     say(`${chosen.map((l) => l.path).join(' + ')}: ${num(summary.entries)} Einträge in ${num(Math.round(performance.now() - t0))} ms`);
@@ -1304,11 +1316,8 @@ function renderCasesProgress() {
 async function openCase(c) {
   const handle = st.cases?.handles.get(caseKey(c));
   if (!handle) return;
-  await busy(async () => {
-    await st.recent.remember(handle, Date.now());
-    await refreshRecent();
-  });
-  await useFolder(handle, { area: c.area, short: c.short, repoPath: st.cases?.paths?.get(caseKey(c)) ?? null });
+  const id = await rememberFolder(handle);
+  await useFolder(handle, { area: c.area, short: c.short, repoPath: st.cases?.paths?.get(caseKey(c)) ?? null }, id);
 }
 
 /** One case in a list: its number (opens it), title, company, and where wanted its state and when it was touched. */
@@ -1369,6 +1378,7 @@ function casesSection() {
 function goStart() {
   st.stream = null;
   closeLog(true);
+  navCommit('start');
   dropPreview();
   renderStart();
 }
@@ -1378,6 +1388,7 @@ function showCaseList(name) {
   const a = list(st.cases?.areas).find((x) => x.name === name);
   if (!a) return goStart();
   closeLog(true);
+  navCommit('area', { area: name });
   dropPreview();
   const groups = list(a.groups);
   $('log').replaceChildren(
@@ -1443,6 +1454,7 @@ async function showStream(index = 0) {
     }
     const view = await door('stream_view', params, blobs);
     st.stream = { index, view, plain: false, newestFirst: true };
+    navCommit('stream', { stream: index });
     renderStream();
     if (unreadMapping) say(`${s.mapping.name} ist nicht lesbar: der Stream steht ohne Klartext-Schalter da.`);
   });
@@ -1650,16 +1662,25 @@ async function casePath(e, section) {
 
 /** Read the case again and show `section`, with the file at the case path `select` previewed. */
 async function rescan(section, select) {
-  st.folder = { ...(await scanCase(st.folder.handle)), case: st.folder.case ?? null };
-  showAssets(section);
-  if (!select) return;
-  const entries = section === 'diagrams' ? st.folder.diagrams : section === 'trash' ? st.folder.trash : st.folder.tree;
-  for (const e of entries) {
-    if (e.kind === 'file' && (await casePath(e, section)) === select) {
-      const button = [...document.querySelectorAll('#tree .link')].find((b) => b.textContent === e.name && b.closest('li')?.dataset.path === e.path);
-      return previewAsset(e, section, button);
+  st.folder = await readFolderAgain();
+  // the view read again after a write: no step of the history
+  await navInPlaceOf(async () => {
+    showAssets(section);
+    if (!select) return;
+    const entries = section === 'diagrams' ? st.folder.diagrams : section === 'trash' ? st.folder.trash : st.folder.tree;
+    for (const e of entries) {
+      if (e.kind === 'file' && (await casePath(e, section)) === select) {
+        const button = [...document.querySelectorAll('#tree .link')].find((b) => b.textContent === e.name && b.closest('li')?.dataset.path === e.path);
+        return previewAsset(e, section, button);
+      }
     }
-  }
+  });
+}
+
+/** The open case read again: still the same case for the history (its id, token and ident stay). */
+async function readFolderAgain() {
+  const old = st.folder;
+  return { ...(await scanCase(old.handle)), case: old.case ?? null, id: old.id ?? null, token: old.token ?? null };
 }
 
 /** Remove a file: ask, then move it to the trash with its path. */
@@ -2122,6 +2143,7 @@ function showBoards() {
   const f = st.folder;
   if (!f) return;
   closeLog(true);
+  navCommit('boards');
   dropPreview();
   const boards = f.boards.filter((b) => /\.ink\.json$/.test(b.name));
   const svgs = new Map(f.boards.filter((b) => /\.svg$/.test(b.name)).map((b) => [b.name.replace(/\.svg$/, ''), b]));
@@ -2448,8 +2470,8 @@ async function openBoard(entry) {
       // the case may be another one by now (or none): read again only the one the board belongs to
       const handle = caseHandle;
       if (!st.folder || st.folder.handle !== handle) return;
-      st.folder = { ...(await scanCase(handle)), case: st.folder.case ?? null };
-      if ($('log').querySelector(':scope > .boards')) showBoards();
+      st.folder = await readFolderAgain();
+      if ($('log').querySelector(':scope > .boards')) navInPlaceOf(() => showBoards());
     },
     { once: true },
   );
@@ -3126,7 +3148,8 @@ function renderWhere() {
   if (st.folder) parts.push(st.folder.caseName);
   if (st.open) parts.push(st.open.paths.map((p) => p.split('/').at(-1)).join(' + '));
   $('where').textContent = parts.join(' · ');
-  document.title = parts.length ? `${parts.join(' · ')} — casedesk` : 'casedesk';
+  // the title goes into the browser's history with every entry: it names the view, the case stays on the page
+  document.title = viewTitle(navShown);
 }
 
 function renderStart() {
@@ -3142,6 +3165,7 @@ function renderStart() {
         'Fallordner wählen, dann ein Log aus assets/. Die Seite liest nur den gewählten Ordner, schickt nichts ins Netz ' +
           'und speichert keine Inhalte im Browser (nur den Ordner-Verweis und Ansichtseinstellungen).',
       ),
+      pendingNotice(),
       h('button', { type: 'button', id: 'pick', class: 'primary', onclick: () => chooseFolder() }, 'Fallordner wählen …'),
       casesSection(),
       recent.length
@@ -3157,6 +3181,18 @@ function renderStart() {
   );
   renderSidebar();
   renderStatus();
+}
+
+/** After a reload into a view whose folder the browser asks for again: one click gives the view back. */
+function pendingNotice() {
+  const r = navPending && (st.recentList ?? []).find((x) => x.id === navPending.folder);
+  if (!r) return null;
+  return h(
+    'div',
+    { class: 'pending', role: 'status' },
+    h('p', {}, 'Die Ansicht vor dem Neuladen braucht den Zugriff auf ', nt(r.name), ' wieder.'),
+    h('button', { type: 'button', id: 'grant-pending', class: 'primary', onclick: () => grantPending() }, 'Zugriff erlauben und weiter'),
+  );
 }
 
 function lnumWidth() {
@@ -3813,6 +3849,176 @@ function focusNode(n) {
   if (i >= 0) setCursor(i);
 }
 
+// ── Back and Forward ─────────────────────────────────────────────────────────────────────────────────────────────
+//
+// Every view the person goes to is an entry of the browser's history (`navCommit`); Back and Forward (keys, mouse
+// buttons, Alt+arrow) draw the entry's view again (`popstate` → `restoreView`). A dialog, a menu, a filter or the cursor
+// make no entry; Back with a dialog open closes the dialog. The entry holds the case and its files in `history.state`
+// only; the address and the title name the view (util.js, `viewHash`, `viewTitle`).
+
+/** The state of the entry on show. */
+let navShown = { cd: NAV_VERSION, view: 'start' };
+/** Counts the restores: a Back pressed while one runs makes the older one stop. */
+let navToken = 0;
+/**
+ * While above 0 (an entry drawn again, a view read again after a write), the views drawn replace the entry instead of
+ * adding one.
+ */
+let navInPlace = 0;
+/** The restores run one after the other: one still reading a folder must not draw over a newer one. */
+let navChain = Promise.resolve();
+/** An entry that needs the folder's permission again (after a reload): the start page offers the click for it. */
+let navPending = null;
+
+/** Make the view on show the entry of the history: a new entry, or the same view drawn again in its place. */
+function navCommit(view, extra = {}, { replace = false } = {}) {
+  const f = st.folder;
+  const caseBound = view !== 'start' && view !== 'area';
+  const raw = { cd: NAV_VERSION, view, ...extra };
+  if (caseBound && f) Object.assign(raw, { folder: f.id ?? null, token: f.token ?? null, ident: f.case ?? null });
+  const state = readNavState(raw) ?? { cd: NAV_VERSION, view: 'start' };
+  const same = sameNavView(history.state, state);
+  try {
+    if (navInPlace > 0 || replace || same) history.replaceState(state, '', viewHash(state));
+    else history.pushState(state, '', viewHash(state));
+  } catch (e) {
+    // a browser that refuses the entry (too many at once) keeps the view; Back is then the page's
+    console.warn(e);
+  }
+  if (navInPlace === 0 && !same) navPending = null;
+  navShown = state;
+  document.title = viewTitle(state);
+}
+
+/** The folder of an entry: the one open, or the one of the list of folders used, while the browser still allows it. */
+async function navFolder(state, my) {
+  if (st.folder && state.token && st.folder.token === state.token) return true;
+  if (st.folder && state.folder && st.folder.id === state.folder) return true;
+  const r = (st.recentList ?? []).find((x) => x.id === state.folder);
+  if (!r) {
+    say('Der Ordner dieser Ansicht ist nicht mehr in der Liste der zuletzt benutzten Ordner.');
+    return false;
+  }
+  if ((await permissionOf(r.handle, 'read')) !== 'granted') {
+    // a request needs a click: the start page offers it, and the view follows
+    navPending = state;
+    return false;
+  }
+  if (my !== navToken) return false;
+  await useFolder(r.handle, state.ident, r.id);
+  return Boolean(st.folder) && my === navToken;
+}
+
+/** Run `fn` as a redraw of the view on show: what it draws replaces the entry. */
+async function navInPlaceOf(fn) {
+  navInPlace++;
+  try {
+    return await fn();
+  } finally {
+    navInPlace--;
+  }
+}
+
+/** Draw the view of an entry again: Back, Forward, a reload. A restore a newer one overtook while it waited is skipped. */
+function restoreView(state) {
+  const my = ++navToken;
+  const run = navChain.then(() => (my === navToken ? navInPlaceOf(() => restoreNow(state, my)) : undefined));
+  navChain = run.catch((e) => console.warn(e));
+  return run;
+}
+
+async function restoreNow(state, my) {
+  // a notice of another entry goes: it comes back when this one needs the click too
+  navPending = null;
+  try {
+    closeMenus();
+    if (state.view === 'start') return goStart();
+    if (state.view === 'area') return st.cases ? showCaseList(state.area) : goStart();
+    if (!(await navFolder(state, my))) {
+      if (my !== navToken) return;
+      // the entry stays as it is: a click on the start page (or a Forward) can still bring its view
+      st.stream = null;
+      closeLog(true);
+      dropPreview();
+      return renderStart();
+    }
+    if (my !== navToken) return;
+    st.stream = null;
+    switch (state.view) {
+      case 'case':
+        closeLog(true);
+        return showLogPicker();
+      case 'logs': {
+        const chosen = state.logs.map((p) => st.folder.logs.find((l) => l.path === p)).filter(Boolean);
+        if (chosen.length !== state.logs.length) {
+          say('Ein Log dieser Ansicht ist nicht mehr da: der Fall wird gezeigt.');
+          closeLog(true);
+          return showLogPicker();
+        }
+        if (st.open && st.open.paths.join('\n') === state.logs.join('\n')) return navCommit('logs', { logs: state.logs });
+        return await openLogs(chosen);
+      }
+      case 'assets': {
+        showAssets(state.section);
+        if (!state.file) return;
+        const item = [...document.querySelectorAll('#tree li.file')].find((li) => li.dataset.path === state.file);
+        const button = item?.querySelector('button');
+        if (button) return button.click();
+        return say('Die Datei dieser Ansicht ist nicht mehr da.');
+      }
+      case 'stream':
+        return list(st.folder.streams)[state.stream] ? await showStream(state.stream) : showLogPicker();
+      case 'boards':
+        return showBoards();
+    }
+  } finally {
+    if (my === navToken) $('log')?.focus({ preventScroll: true });
+  }
+}
+
+function onPopState(ev) {
+  // Back with a dialog open closes the dialog (a dialog with input asks first): the view under it keeps its entry
+  if ($('dialog').open) {
+    history.pushState(navShown, '', viewHash(navShown));
+    requestClose();
+    return;
+  }
+  closeMenus();
+  restoreView(readNavState(ev.state) ?? { cd: NAV_VERSION, view: 'start' });
+}
+
+/**
+ * The first entry of the tab: the start page, or -- after a reload -- the view the entry holds. Returns the view to draw
+ * once the core runs (`navResume`), or null.
+ */
+function navStart() {
+  const first = readNavState(history.state);
+  window.addEventListener('popstate', onPopState);
+  if (!first || first.view === 'start') {
+    navCommit('start', {}, { replace: true });
+    return null;
+  }
+  navShown = first;
+  document.title = viewTitle(first);
+  return first;
+}
+
+/** Draw the view of a reload, unless the person went elsewhere while the core started. */
+async function navResume(first) {
+  if (first && navShown === first) await restoreView(first);
+}
+
+/** The view after a reload that waits for the folder's permission: the click of the start page asks for it. */
+async function grantPending() {
+  const state = navPending;
+  const r = (st.recentList ?? []).find((x) => x.id === state?.folder);
+  if (!state || !r) return;
+  const p = await grantAccess(r.handle, 'read');
+  if (p !== 'granted') return say(`${r.name}: kein Zugriff erlaubt`);
+  navPending = null;
+  await restoreView(state);
+}
+
 // ── start ────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 /** The icon of the tab and of a page installed from the browser: the markup may name no href, so it comes from here. */
@@ -3829,6 +4035,7 @@ async function main() {
   await refreshRecent();
   await loadCatalogHandle();
   if (pickerSupport(window) === 'ok') await loadWorkHandle();
+  const first = navStart();
   renderStart();
   say('Lua-Kern startet …');
   try {
@@ -3844,6 +4051,7 @@ async function main() {
   }
   // the cases of the work repo, when the browser still allows reading it (a reload; after a restart it asks: a click)
   if (st.work?.permission === 'granted') await loadCases();
+  await navResume(first);
 }
 
 main();

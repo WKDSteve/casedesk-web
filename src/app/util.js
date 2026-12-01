@@ -479,3 +479,88 @@ export function knownRefs(item) {
   if (typeof item?.ticket === 'string' && item.ticket) out.push({ label: 'Ticket', ...linkKind(item.ticket) });
   return out;
 }
+
+// ── the browser's history ────────────────────────────────────────────────────────────────────────────────────────
+//
+// Each view of the page is one entry of the browser's history. What the entry needs to show the view again lives in
+// `history.state` of this tab (the folder's id in the list of folders used, the case, the logs, the file); the address
+// names the view only. The browser keeps the address and the title of every entry in its history on disk (and Chrome
+// sync sends it on), so neither holds a case number, a path or a name of a file.
+
+/** The views that are an entry of the history. */
+export const NAV_VIEWS = ['start', 'area', 'case', 'logs', 'assets', 'stream', 'boards'];
+
+/** The sections of the assets view. */
+export const NAV_SECTIONS = ['assets', 'diagrams', 'trash'];
+
+/** The version of `history.state` this page writes: an entry of another shape is the start page. */
+export const NAV_VERSION = 1;
+
+/** What the title says of a view (`casedesk · Assets`): the words of the page, never the case. */
+export const NAV_TITLES = {
+  start: 'Start',
+  area: 'Fälle',
+  case: 'Fall',
+  logs: 'Logs',
+  assets: 'Assets',
+  diagrams: 'Diagramme',
+  trash: 'Papierkorb',
+  stream: 'Activity Stream',
+  boards: 'Whiteboards',
+};
+
+const navText = (v, max = 4096) => (typeof v === 'string' && v !== '' && v.length <= max ? v : null);
+
+/**
+ * The state of an entry as the page reads it back, or null: `history.state` is this page's own, but what comes back
+ * from the browser is checked like any input (another version, a hand-made entry).
+ */
+export function readNavState(raw) {
+  if (typeof raw !== 'object' || raw === null || raw.cd !== NAV_VERSION || !NAV_VIEWS.includes(raw.view)) return null;
+  const s = { cd: NAV_VERSION, view: raw.view };
+  if (raw.view === 'start') return s;
+  if (raw.view === 'area') {
+    const area = navText(raw.area, 64);
+    return area ? { ...s, area } : null;
+  }
+  s.folder = navText(raw.folder, 128);
+  s.token = navText(raw.token, 128);
+  if (!s.folder && !s.token) return null;
+  const ident = raw.ident;
+  s.ident =
+    typeof ident === 'object' && ident !== null && navText(ident.area, 64) && navText(String(ident.short ?? ''), 64)
+      ? { area: ident.area, short: String(ident.short), repoPath: navText(ident.repoPath) }
+      : null;
+  if (raw.view === 'logs') {
+    const logs = Array.isArray(raw.logs) ? raw.logs.map((p) => navText(p)).filter(Boolean) : [];
+    if (!logs.length || logs.length > 64) return null;
+    s.logs = logs;
+  } else if (raw.view === 'assets') {
+    s.section = NAV_SECTIONS.includes(raw.section) ? raw.section : 'assets';
+    const file = navText(raw.file);
+    if (file) s.file = file;
+  } else if (raw.view === 'stream') {
+    s.stream = Number.isInteger(raw.stream) && raw.stream >= 0 && raw.stream < 1000 ? raw.stream : 0;
+  }
+  return s;
+}
+
+/** The address of an entry: the view and, in the assets, the section; nothing of the case. */
+export function viewHash(state) {
+  const view = NAV_VIEWS.includes(state?.view) ? state.view : 'start';
+  const section = view === 'assets' && NAV_SECTIONS.includes(state.section) && state.section !== 'assets' ? `&section=${state.section}` : '';
+  return `#view=${view}${section}`;
+}
+
+/** The title of an entry (tab, history list): the view in the words of the page. */
+export function viewTitle(state) {
+  const view = NAV_VIEWS.includes(state?.view) ? state.view : 'start';
+  const key = view === 'assets' && NAV_SECTIONS.includes(state.section) ? state.section : view;
+  return view === 'start' ? 'casedesk' : `casedesk · ${NAV_TITLES[key]}`;
+}
+
+/** Whether two states show the same view: then a view drawn again replaces its entry instead of adding one. */
+export function sameNavView(a, b) {
+  if (!a || !b) return false;
+  return JSON.stringify(readNavState(a)) === JSON.stringify(readNavState(b));
+}

@@ -300,9 +300,14 @@ test('the catalog of known messages, and a reload keeps the folder and the catal
   expect(before.some((w) => w.json.includes('4711-folder'))).toBe(true);
   expect(before.some((w) => w.json.includes('log-patterns.conf'))).toBe(true);
 
-  // a reload: the folder is in the list of folders used, the catalog is still chosen, no log is open
+  // a reload stays in its view: the log is read again, with the catalog still chosen
   await page.reload();
   await expect(page.locator('body')).toHaveAttribute('data-state', 'ready', { timeout: 30_000 });
+  await expect(page.locator('#where')).toHaveText('4711-TEST · browserstack-device.log');
+  await expect(page.locator('#rows .row[data-id="e11"] .known')).toHaveText('⚑ known: Invented idle timeout');
+  // the start page: the folder is in the list of folders used
+  await page.locator('#menubutton-file').click();
+  await page.getByRole('menuitem', { name: 'Startseite' }).click();
   await expect(page.locator('.recent')).toContainText('4711-folder');
   await page.locator('.recent').getByRole('button', { name: '4711-folder' }).click();
   await openLog(page, 'agent/tbox-agent.log');
@@ -746,4 +751,141 @@ test('Word, Excel, PowerPoint and Markdown in the preview, drawn from text; an o
   // nothing of a document in the browser's storage
   const writes = await clean(page, watch);
   for (const w of writes) for (const s of ['Invented title', 'cell one', 'Invented slide', 'Invented notes', 'Datum']) expect(w.json).not.toContain(s);
+});
+
+test('Back and Forward go through the views, a dialog closes on Back, a reload stays in its view; the address names no case', async ({ page }) => {
+  await spyOnIndexedDb(page);
+  const tree = { ...TREE, 'Research/01_ActivityStream.md': STREAM_CASE['Research/01_ActivityStream.md'] };
+  await fakeCase(page, { name: '4711-folder', tree });
+  const watch = await watchPage(page, 'casedesk.html');
+  await page.goto(pageUrl('casedesk.html'));
+  await expect(page.locator('body')).toHaveAttribute('data-state', 'ready', { timeout: 30_000 });
+  const at = async (hash: string, title: string) => {
+    await expect(page).toHaveURL(new RegExp(`${hash.replace(/[?&]/g, '\$&')}$`));
+    await expect(page).toHaveTitle(title);
+    // the address and the title go into the browser's history on disk: nothing of the case
+    for (const s of ['4711', 'browserstack', 'trace', 'Research', 'assets/']) {
+      expect(new URL(page.url()).hash).not.toContain(s);
+      expect(await page.title()).not.toContain(s);
+    }
+  };
+  await at('#view=start', 'casedesk');
+
+  // forward through the views: case, a log, the assets, the drawings, a file of them, the stream
+  await page.locator('#pick').click();
+  await at('#view=case', 'casedesk · Fall');
+  await expect(page.locator('#where')).toHaveText('4711-TEST');
+  await openLog(page, 'browserstack-device.log');
+  await at('#view=logs', 'casedesk · Logs');
+  await page.locator('#menubutton-case').click();
+  await page.getByRole('menuitem', { name: /Assets/ }).click();
+  await at('#view=assets', 'casedesk · Assets');
+  await page.locator('#tab-diagrams').click();
+  await at('#view=assets&section=diagrams', 'casedesk · Diagramme');
+  await page.locator('#tree').getByRole('button', { name: 'trace.txt', exact: true }).click();
+  await expect(page.locator('#as-log')).toBeVisible();
+  await openStream(page);
+  await at('#view=stream', 'casedesk · Activity Stream');
+
+  // a dialog makes no entry, and Back closes it: the stream stays
+  await page.locator('#menubutton-settings').click();
+  await page.getByRole('menuitem', { name: 'Startzeile für Chrome …' }).click();
+  await expect(page.locator('#dialog')).toBeVisible();
+  await page.goBack();
+  await expect(page.locator('#dialog')).toBeHidden();
+  await expect(page.locator('#tiles')).toBeVisible();
+  await at('#view=stream', 'casedesk · Activity Stream');
+
+  // Back, one view after the other
+  await page.goBack();
+  await at('#view=assets&section=diagrams', 'casedesk · Diagramme');
+  await expect(page.locator('#tree [aria-current="true"]')).toHaveText('trace.txt');
+  await expect(page.locator('#as-log')).toBeVisible();
+  await page.goBack();
+  await at('#view=assets&section=diagrams', 'casedesk · Diagramme');
+  await expect(page.locator('#tree [aria-current="true"]')).toHaveText('01_architecture.svg');
+  await page.goBack();
+  await at('#view=assets', 'casedesk · Assets');
+  await expect(page.locator('#tab-assets')).toHaveAttribute('aria-selected', 'true');
+  await page.goBack();
+  await at('#view=logs', 'casedesk · Logs');
+  await expect(page.locator('.loghead')).toBeVisible();
+  await expect(page.locator('#where')).toHaveText('4711-TEST · browserstack-device.log');
+  await page.goBack();
+  await at('#view=case', 'casedesk · Fall');
+  await expect(page.locator('#logs')).toBeVisible();
+  await page.goBack();
+  await at('#view=start', 'casedesk');
+  await expect(page.locator('.start')).toBeVisible();
+
+  // and Forward again
+  await page.goForward();
+  await at('#view=case', 'casedesk · Fall');
+  await page.goForward();
+  await at('#view=logs', 'casedesk · Logs');
+  await expect(page.locator('#where')).toHaveText('4711-TEST · browserstack-device.log');
+
+  // a reload stays in the view of its entry (the browser still allows the folder)
+  await page.reload();
+  await expect(page.locator('body')).toHaveAttribute('data-state', 'ready', { timeout: 30_000 });
+  await expect(page.locator('.loghead')).toBeVisible();
+  await expect(page.locator('#where')).toHaveText('4711-TEST · browserstack-device.log');
+  await at('#view=logs', 'casedesk · Logs');
+  // and Back after the reload still knows the case
+  await page.goBack();
+  await at('#view=case', 'casedesk · Fall');
+  await expect(page.locator('#logs')).toBeVisible();
+
+  await clean(page, watch);
+});
+
+test('a reload whose folder needs the permission again: the start page asks with one click, then the view is back', async ({ page }) => {
+  await spyOnIndexedDb(page);
+  await fakeCase(page, { name: '4711-folder', tree: TREE, askReadAfterReload: true });
+  const watch = await watchPage(page, 'casedesk.html');
+  await page.goto(pageUrl('casedesk.html'));
+  await expect(page.locator('body')).toHaveAttribute('data-state', 'ready', { timeout: 30_000 });
+  await page.locator('#pick').click();
+  await openLog(page, 'agent/tbox-agent.log');
+  await expect(page).toHaveURL(/#view=logs$/);
+
+  await page.reload();
+  await expect(page.locator('body')).toHaveAttribute('data-state', 'ready', { timeout: 30_000 });
+  await expect(page.locator('.pending')).toContainText('4711-folder');
+  // the entry keeps its view until the click: nothing was drawn over it
+  await expect(page).toHaveURL(/#view=logs$/);
+  await page.locator('#grant-pending').click();
+  await expect(page.locator('.loghead')).toBeVisible();
+  await expect(page.locator('#where')).toHaveText('4711-TEST · tbox-agent.log');
+  await expect(page.locator('.pending')).toHaveCount(0);
+  await clean(page, watch);
+});
+
+test('two Backs in a row: a slow view on the way is not drawn over the one Back ended at', async ({ page }) => {
+  await spyOnIndexedDb(page);
+  // reading a file takes a while: drawing the log again is slower than drawing the case
+  await fakeCase(page, { name: '4711-folder', tree: TREE, delayMs: 700 });
+  const watch = await watchPage(page, 'casedesk.html');
+  await page.goto(pageUrl('casedesk.html'));
+  await expect(page.locator('body')).toHaveAttribute('data-state', 'ready', { timeout: 30_000 });
+  await page.locator('#pick').click();
+  await expect(page.locator('#where')).toHaveText('4711-TEST');
+  await openLog(page, 'browserstack-device.log');
+  await page.locator('#menubutton-case').click();
+  await page.getByRole('menuitem', { name: /Assets/ }).click();
+  await expect(page).toHaveURL(/#view=assets$/);
+
+  // Back to the log (slow), and at once Back to the case
+  await page.evaluate(() => history.back());
+  await expect(page).toHaveURL(/#view=logs$/);
+  await page.evaluate(() => history.back());
+  await expect(page).toHaveURL(/#view=case$/);
+  await expect(page.locator('#logs')).toBeVisible();
+  // once the log would have been read, the case is still what is shown, and the entry is still the case's
+  await page.waitForTimeout(2000);
+  await expect(page.locator('#logs')).toBeVisible();
+  await expect(page.locator('.loghead')).toHaveCount(0);
+  expect(await page.evaluate(() => history.state?.view)).toBe('case');
+  await expect(page).toHaveURL(/#view=case$/);
+  await clean(page, watch);
 });

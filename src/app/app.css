@@ -241,6 +241,20 @@ button {
   padding: 0;
 }
 
+/* after a reload into a view whose folder needs the permission again */
+.pending {
+  margin-block: 0.75rem;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--line);
+  border-inline-start: 4px solid var(--accent);
+  border-radius: 6px;
+  background: var(--panel);
+}
+
+.pending p {
+  margin-block: 0 0.5rem;
+}
+
 /* ── the Activity Stream: one tile per entry ── */
 
 .stream {

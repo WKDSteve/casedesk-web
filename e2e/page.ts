@@ -125,6 +125,8 @@ export type FakeCaseOpts = {
    * only while the page has a user activation (a click), as Chrome does; without one it throws.
    */
   askWrite?: boolean;
+  /** After a reload of the tab, reading asks again (as after a restart of Chrome): granted only within a click. */
+  askReadAfterReload?: boolean;
 };
 
 export async function fakeCase(page: Page, opts: FakeCaseOpts): Promise<void> {
@@ -201,6 +203,24 @@ export async function fakeCase(page: Page, opts: FakeCaseOpts): Promise<void> {
     const rootHandle = dirHandle(root);
     const catalogHandle = o.catalog ? fileHandle({ kind: 'file', ...o.catalog }) : null;
     const w = window as unknown as Record<string, unknown>;
+    if (o.askReadAfterReload) {
+      // the first load of the tab may read; after a reload reading is `prompt` until a click grants it again
+      const reloaded = sessionStorage.getItem('e2e-loaded') === '1';
+      sessionStorage.setItem('e2e-loaded', '1');
+      if (reloaded) {
+        const dirProto = FakeDir.prototype as unknown as Record<string, unknown>;
+        let granted = false;
+        dirProto.queryPermission = async function () {
+          return granted ? 'granted' : 'prompt';
+        };
+        dirProto.requestPermission = async function () {
+          if (granted) return 'granted';
+          if (!navigator.userActivation?.isActive) throw Object.assign(new Error('needs a user gesture'), { name: 'SecurityError' });
+          granted = true;
+          return 'granted';
+        };
+      }
+    }
     if (o.writable) {
       const notFound = (name: string) => Object.assign(new Error(`${name} not found`), { name: 'NotFoundError' });
       const dirProto = FakeDir.prototype as unknown as Record<string, unknown>;
