@@ -30,6 +30,7 @@ const TREE = {
   'Research/01_Notes.md': 'not under assets/',
   'assets/00_2026-11-25/Error Details.docx': 'not parsed by the page',
   'Research/Diagrams/Diagrams.md': '# Diagramme of an invented case',
+  'Research/Diagrams/trace.txt': '2026-11-25 10:00:01 INFO invented trace line\n2026-11-25 10:00:02 ERROR invented failure\n',
   'Research/Diagrams/01_architecture.svg': '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><rect width="40" height="20" fill="#08c"/></svg>',
 };
 
@@ -336,6 +337,40 @@ test('the page has its icon: the SVG for the tab, the PNG for a page installed f
   // The SVG has a viewBox and no width, so the browser gives it its default; the PNG is 192 px.
   expect(sizes[0]).toBeGreaterThan(0);
   expect(sizes[1]).toBe(192);
+  await clean(page, watch);
+});
+
+test('a log or any other text of the assets opens in the log viewer from its preview', async ({ page }) => {
+  const watch = await start(page);
+  await page.locator('#pick').click();
+  await expect(page.locator('#where')).toHaveText('4711-TEST');
+  await page.locator('#menubutton-case').click();
+  await page.getByRole('menuitem', { name: /Assets/ }).click();
+
+  // a log the list knows
+  await page.locator('#tree').getByRole('button', { name: 'tbox-agent.log', exact: true }).click();
+  await expect(page.locator('#as-log')).toHaveText('Im Log-Viewer öffnen');
+  await page.locator('#as-log').click();
+  await expect(page.locator('.loghead')).toBeVisible();
+  await expect(page.locator('#where')).toHaveText('4711-TEST · tbox-agent.log');
+
+  // a text outside assets/ (no log of the list): the button is there all the same
+  await page.locator('#menubutton-case').click();
+  await page.getByRole('menuitem', { name: /Assets/ }).click();
+  await page.locator('#tab-diagrams').click();
+  await page.locator('#tree').getByRole('button', { name: 'trace.txt', exact: true }).click();
+  await page.locator('#as-log').click();
+  await expect(page.locator('#where')).toHaveText('4711-TEST · trace.txt');
+  await expect(page.locator('.loghead')).toContainText('2 Einträge');
+
+  // Markdown is drawn, not offered to the log viewer
+  await page.locator('#menubutton-case').click();
+  await page.getByRole('menuitem', { name: /Assets/ }).click();
+  await page.locator('#tab-diagrams').click();
+  await page.locator('#tree').getByRole('button', { name: 'Diagrams.md', exact: true }).click();
+  await expect(page.locator('#doc-body h3')).toBeVisible();
+  await expect(page.locator('#as-log')).toHaveCount(0);
+
   await clean(page, watch);
 });
 

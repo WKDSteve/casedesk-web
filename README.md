@@ -64,8 +64,9 @@ shown. *Einstellungen → Arbeits-Repo vergessen* drops the handle.
 
 *Fall → Assets …* lists every folder and file under `assets/` (one folder per delivery, e.g. `00_2026-11-25/`), *Fall → Diagramme …* the
 drawings under `Research/Diagrams/` (the first picture is shown at once). A click shows the file where the page can: a picture
-(SVG too, always through an `<img>`, so a drawing runs no script of the page) and the first 512 kB of a text. A log opens as
-the reading copy. A PDF opens in a new tab (Chrome's viewer; the page's policy may stop it, then use the copy). Word, Excel
+(SVG too, always through an `<img>`, so a drawing runs no script of the page) and the first 512 kB of a text. A log, and any
+other text that is no Markdown, has *Im Log-Viewer öffnen*: the reading copy of *Datei → Logs*, without the way through the
+menu. A PDF opens in a new tab (Chrome's viewer; the page's policy may stop it, then use the copy). Word, Excel
 and PowerPoint files and Markdown are shown as described below. Old binary Office files (`.doc`, `.xls`, `.ppt`), mails and
 archives are not: *Kopie speichern* hands a copy to the browser's download folder, from where the system app opens it (a page
 from `file://` cannot start a program). A file is read only when it is clicked; nothing of it goes into the browser's

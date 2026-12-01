@@ -816,8 +816,11 @@ async function previewAsset(e, section, button) {
   if (seq !== previewSeq) return;
   const { kind, mime } = fileKind(e.name);
   const actions = h('div', { class: 'asset-actions' });
-  const log = section === 'assets' && st.folder?.assets ? st.folder.logs.find((l) => l.path === e.path) : null;
-  if (log) actions.append(h('button', { type: 'button', id: 'as-log', onclick: () => openLogs([log]) }, 'Als Lesekopie öffnen'));
+  // the log viewer (the reading copy of Datei > Logs) for a log the list knows, and for any other text that is no
+  // Markdown, in any section: the person need not go the way through the menu
+  const known = section === 'assets' && st.folder?.assets ? st.folder.logs.find((l) => l.path === e.path) : null;
+  const log = known ?? (kind === 'text' && !/\.(md|markdown)$/i.test(e.name) ? { path: e.path, handle: e.handle } : null);
+  if (log) actions.append(h('button', { type: 'button', id: 'as-log', onclick: () => openLogs([log]) }, 'Im Log-Viewer öffnen'));
   if (kind === 'pdf') {
     actions.append(
       h(
