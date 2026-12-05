@@ -79,9 +79,30 @@ wählen …* picks its folder once (`worklog/` under Neovim's data folder, or `w
 `JJJJ-MM_<rechner>.jsonl` files each time it counts and keeps them in memory only. A day before the worklog's first
 line is unknown (–), never zero. The counting is casedesk.nvim's (`casedesk.web.goal`), the same as in Neovim.
 
+### The work time
+
+*Datei → Arbeitszeit …* shows the worklog of casedesk.nvim as calendar entries (the same worklog folder as the numbers):
+
+- a range: a day (today first), its week, or a free one of up to 62 days, and *Zurück* and *Vor*;
+- *zusammengefasst* (one block per sitting of a case: gaps up to 30 minutes filled, the ends on the quarter hour,
+  sittings under 5 minutes left out) or *genau* (every measured stretch to the minute); time entered by hand is a block
+  of its own (*nachgetragen*);
+- *Weg-Zeiten* (away from Neovim), *Pausen* and *Notizen* only when ticked (off on every visit: notes are written by
+  hand and may hold anything);
+- per day a line of the 24 hours and a table: time, kind, case, how sure (*gemessen*, *wahrscheinlich*,
+  *nachgetragen*), note; a case opens from its entry once the cases of the work repo are read; the sum per kind above.
+
+*In den Kalender von tasks übernehmen* hands the entries ticked to tasks-web (as the tasks of a case, below): one
+`time_import` of a `time-blocks/1` document into the area `Zeit` of the vault tasks-web has open. tasks-web shows the
+change and asks; a second import of the same days replaces the entries from here and keeps what was changed by hand
+there. Every day of the range is named in the document, so an entry not ticked now goes from the calendar if an earlier
+import had put it there. A block carries the case only as its tag (`sap-<nr>`) and a title of the core (`SAP <nr>`),
+never the case's title or company. The cutting is casedesk.nvim's (`casedesk.worklog.blocks`, door `time_blocks`), the
+same as `:Cases worklog blocks` in Neovim; the worklog stays in the page's memory.
+
 | Menu | What |
 | --- | --- |
-| Datei | pick a case folder, the start page, the SAP and CS cases, the folders used before, pick a log, reload, close |
+| Datei | pick a case folder, the start page, the numbers, the work time, the SAP and CS cases, the folders used before, pick a log, reload, close |
 | Fall | *Assets …* (every folder and file under `assets/`; Word, Excel, PowerPoint and Markdown shown in the page; add, create, mark and remove files), *Diagramme …* (the drawings of `Research/Diagrams/`), *Whiteboard …* (the boards of `Research/Whiteboard/`), *Activity Stream …* (one tile per entry, the plain text of the mapping on a switch), *Logs …*; *Tasks*: a new task of the case, a file named in a task, a checklist entry, the tasks of the case |
 | Ansicht | time as written / UTC / relative to the first entry; repeats folded; page source labelled / all / clickable; unfold or fold all; side bar; the original lines of a row; the keys |
 | Filter | add a filter (text, level, source, correlation id, direction: a substring, `/…/` a Lua pattern, `!` in front excludes), *only errors*, *errors and warnings*, drop the last, drop all |

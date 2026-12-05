@@ -1486,3 +1486,72 @@ kbd {
 .zip-tree .refused {
   color: var(--dim);
 }
+
+/* ── the work time: a line of the day, the entries in a table ── */
+.time-day h2 {
+  margin-block: 1rem 0.25rem;
+  font-size: 1.05em;
+}
+
+.time-line {
+  position: relative;
+  block-size: 1.1rem;
+  margin-block: 0.25rem 1.1rem;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--panel);
+}
+
+.time-block {
+  position: absolute;
+  inset-block: 0;
+  border-radius: 2px;
+  background: var(--accent);
+}
+
+.time-block.type-break {
+  background: var(--dim);
+}
+
+.time-block.type-away {
+  background: var(--gap);
+}
+
+.time-tick {
+  position: absolute;
+  inset-block-start: 100%;
+  translate: -50% 0;
+  color: var(--dim);
+  font-size: 0.75em;
+}
+
+.time-table {
+  border-collapse: collapse;
+}
+
+.time-table caption {
+  text-align: start;
+  color: var(--dim);
+}
+
+.time-table th,
+.time-table td {
+  padding: 0.15rem 0.6rem 0.15rem 0;
+  border-block-end: 1px solid var(--line);
+  text-align: start;
+  vertical-align: top;
+}
+
+.time-table td.num {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.time-note {
+  max-inline-size: 40ch;
+  white-space: pre-wrap;
+}
+
+.time-send {
+  margin-block-start: 0.75rem;
+}

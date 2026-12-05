@@ -3,7 +3,7 @@
 
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
-import { baseOf, SHAPES, shapeStrokes, columnName, fileKind, fitScale, joinPath, parentOf, zoomStep, fileTimes, findCaseFolders, formatNumber, formatSize, formatWhen, inPool, relativePath, listTree, pageLocale, KeyReader, keyName, knownRefs, linkKind, listFiles, pieces, readNavState, viewHash, viewTitle, sameNavView, NAV_VERSION, rangeOf, shiftAnchor, dayOffsets, hoursText, dayDate, zipRows } from '../src/app/util.js';
+import { baseOf, SHAPES, shapeStrokes, columnName, fileKind, fitScale, joinPath, parentOf, zoomStep, fileTimes, findCaseFolders, formatNumber, formatSize, formatWhen, inPool, relativePath, listTree, pageLocale, KeyReader, keyName, knownRefs, linkKind, listFiles, pieces, readNavState, viewHash, viewTitle, sameNavView, NAV_VERSION, rangeOf, shiftAnchor, dayOffsets, hoursText, dayDate, zipRows, timeRangeOf, clockMinutes, chosenDoc, MAX_TIME_DAYS } from '../src/app/util.js';
 
 
 describe('the files of a folder', () => {
@@ -331,6 +331,40 @@ describe('the entries of the browser history', () => {
     assert.ok(!sameNavView(caseState, { ...caseState, file: 'Research/Diagrams/other.png' }));
     assert.ok(!sameNavView(caseState, { ...caseState, token: 't-2' }));
     assert.ok(!sameNavView(null, caseState));
+  });
+});
+
+describe('the work time', () => {
+  test('a day, its week from Monday, a free range of at most MAX_TIME_DAYS; nothing else', () => {
+    assert.deepEqual(timeRangeOf('day', '2026-12-03'), { since: '2026-12-03', until: '2026-12-03' });
+    assert.deepEqual(timeRangeOf('week', '2026-12-03'), { since: '2026-11-30', until: '2026-12-06' });
+    assert.deepEqual(timeRangeOf('free', '2026-12-01', '2026-12-10'), { since: '2026-12-01', until: '2026-12-10' });
+    assert.equal(timeRangeOf('free', '2026-01-01', '2026-03-04'), null, `more than ${MAX_TIME_DAYS} days`);
+    assert.deepEqual(timeRangeOf('free', '2026-01-01', '2026-03-03'), { since: '2026-01-01', until: '2026-03-03' }, `exactly ${MAX_TIME_DAYS} days`);
+    assert.equal(timeRangeOf('free', '2026-12-10', '2026-12-01'), null);
+    assert.equal(timeRangeOf('month', '2026-12-03'), null);
+    assert.equal(timeRangeOf('day', '2026-02-30'), null);
+  });
+
+  test('a time of day in minutes, 24:00 the end of the day', () => {
+    assert.deepEqual(['00:00', '09:15', '24:00'].map(clockMinutes), [0, 555, 1440]);
+    for (const bad of ['9:15', '24:01', '10:60', '', null]) assert.equal(clockMinutes(bad), null, String(bad));
+  });
+
+  test('the document of the entries chosen keeps every day of the range', () => {
+    const doc = { schema: 'time-blocks/1', source: 'casedesk', days: ['2026-12-02', '2026-12-03'], entries: [{ key: 'a' }, { key: 'b' }, { key: 'c' }] };
+    const out = chosenDoc(doc, new Set([0, 2]));
+    assert.deepEqual(out.entries.map((e) => e.key), ['a', 'c']);
+    assert.deepEqual(out.days, doc.days);
+    assert.equal(doc.entries.length, 3, 'the document shown stays as it is');
+    assert.deepEqual(chosenDoc(doc, new Set()).entries, []);
+  });
+
+  test('the entry of the view: a range of days, no case', () => {
+    assert.deepEqual(readNavState({ cd: NAV_VERSION, view: 'time', kind: 'week', anchor: '2026-12-03', folder: 'f' }), { cd: NAV_VERSION, view: 'time', kind: 'week', anchor: '2026-12-03' });
+    assert.deepEqual(readNavState({ cd: NAV_VERSION, view: 'time', kind: 'year', until: '2026-12-31' }), { cd: NAV_VERSION, view: 'time', kind: 'day' });
+    assert.equal(viewHash({ view: 'time' }), '#view=time');
+    assert.equal(viewTitle({ view: 'time' }), 'casedesk · Arbeitszeit');
   });
 });
 

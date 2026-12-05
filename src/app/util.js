@@ -475,7 +475,7 @@ export function knownRefs(item) {
 // sync sends it on), so neither holds a case number, a path or a name of a file.
 
 /** The views that are an entry of the history. */
-export const NAV_VIEWS = ['start', 'area', 'numbers', 'case', 'logs', 'assets', 'stream', 'boards'];
+export const NAV_VIEWS = ['start', 'area', 'numbers', 'time', 'case', 'logs', 'assets', 'stream', 'boards'];
 
 /** The sections of the assets view. */
 export const NAV_SECTIONS = ['assets', 'diagrams', 'all', 'trash'];
@@ -488,6 +488,7 @@ export const NAV_TITLES = {
   start: 'Start',
   area: 'Fälle',
   numbers: 'Zahlen',
+  time: 'Arbeitszeit',
   case: 'Fall',
   logs: 'Logs',
   assets: 'Assets',
@@ -515,6 +516,13 @@ export function readNavState(raw) {
   if (raw.view === 'numbers') {
     // a range of days: no case in it
     const kind = RANGE_KINDS.includes(raw.kind) ? raw.kind : 'month';
+    const anchor = /^\d{4}-\d{2}-\d{2}$/.test(raw.anchor ?? '') ? raw.anchor : null;
+    const until = /^\d{4}-\d{2}-\d{2}$/.test(raw.until ?? '') ? raw.until : null;
+    return { ...s, kind, ...(anchor ? { anchor } : {}), ...(kind === 'free' && until ? { until } : {}) };
+  }
+  if (raw.view === 'time') {
+    // a range of days of the work time: no case in it
+    const kind = TIME_KINDS.includes(raw.kind) ? raw.kind : 'day';
     const anchor = /^\d{4}-\d{2}-\d{2}$/.test(raw.anchor ?? '') ? raw.anchor : null;
     const until = /^\d{4}-\d{2}-\d{2}$/.test(raw.until ?? '') ? raw.until : null;
     return { ...s, kind, ...(anchor ? { anchor } : {}), ...(kind === 'free' && until ? { until } : {}) };
@@ -646,6 +654,42 @@ export function dayOffsets(since, until) {
 export function hoursText(minutes) {
   const m = Math.max(0, Math.round(Number(minutes) || 0));
   return `${Math.floor(m / 60)}:${pad2(m % 60)}`;
+}
+
+// ── the work time ────────────────────────────────────────────────────────────────────────────────────────────────
+//
+// The worklog of casedesk.nvim as calendar entries is cut by the core (door `time_blocks`); these only name the range
+// of the view, read a time of day, and keep the entries chosen.
+
+/** The kinds of range the work time view offers. */
+export const TIME_KINDS = ['day', 'week', 'free'];
+
+/** The longest range of the work time view in days (the door cuts no more at once). */
+export const MAX_TIME_DAYS = 62;
+
+/** The days of a range of the work time view: one day, its week, or a free range of at most `MAX_TIME_DAYS`; or null. */
+export function timeRangeOf(kind, anchor, until) {
+  if (kind === 'day') return dayDate(anchor) ? { since: anchor, until: anchor } : null;
+  if (kind !== 'week' && kind !== 'free') return null;
+  const r = rangeOf(kind, anchor, until);
+  if (!r) return null;
+  return Math.round((dayDate(r.until) - dayDate(r.since)) / 86400000) + 1 > MAX_TIME_DAYS ? null : r;
+}
+
+/** Minutes since midnight of `HH:MM` (`24:00` is 1440), or null. */
+export function clockMinutes(text) {
+  const m = /^(\d{2}):(\d{2})$/.exec(String(text ?? ''));
+  if (!m) return null;
+  const v = Number(m[1]) * 60 + Number(m[2]);
+  return Number(m[2]) < 60 && v <= 1440 ? v : null;
+}
+
+/**
+ * The `time-blocks/1` document of the entries chosen (`chosen`: their indices). Every day of the range stays named:
+ * an import of it takes away on those days what an earlier import of the same source put there and is not chosen now.
+ */
+export function chosenDoc(doc, chosen) {
+  return { ...doc, days: [...doc.days], entries: doc.entries.filter((_, i) => chosen.has(i)) };
 }
 
 /**

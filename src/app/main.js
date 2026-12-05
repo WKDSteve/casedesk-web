@@ -355,7 +355,7 @@ const sep = () => h('div', { class: 'menu-sep', role: 'separator' });
 const note = (text) => h('div', { class: 'menu-note' }, text);
 
 function fileMenu() {
-  const out = [item('Fallordner wählen …', () => chooseFolder()), item('Startseite', () => goStart()), item('Zahlen …', () => showNumbers({}), { disabled: pickerSupport(window) !== 'ok' })];
+  const out = [item('Fallordner wählen …', () => chooseFolder()), item('Startseite', () => goStart()), item('Zahlen …', () => showNumbers({}), { disabled: pickerSupport(window) !== 'ok' }), item('Arbeitszeit …', () => showTime({}), { disabled: pickerSupport(window) !== 'ok' })];
   for (const a of list(st.cases?.areas)) out.push(item(`${a.name} Cases …`, () => showCaseList(a.name)));
   const recent = st.recentList ?? [];
   if (recent.length) {
@@ -1648,7 +1648,9 @@ function refreshCaseViews() {
   if (log.querySelector(':scope > .start')) renderStart();
   const shown = log.querySelector(':scope > .caselist');
   if (shown) showCaseList(shown.dataset.area);
-  if (log.querySelector(':scope > .numbers')) navInPlaceOf(() => showNumbers(numbersRange ?? {}));
+  // the work time shares the layout of the numbers (class `numbers`): it is drawn again as itself, its cases now links
+  if (log.querySelector(':scope > .worktime')) navInPlaceOf(() => showTime(timeRange ?? {}));
+  else if (log.querySelector(':scope > .numbers')) navInPlaceOf(() => showNumbers(numbersRange ?? {}));
 }
 
 function renderCasesProgress() {
@@ -1999,6 +2001,254 @@ function numbersControls(kind, range) {
     metric,
     h('span', { class: 'nr-band' }, 'Ziel im Monat: ', bound('nr-low', 'von', 'goalLow'), bound('nr-high', 'bis', 'goalHigh')),
   );
+}
+
+// ── the work time ────────────────────────────────────────────────────────────────────────────────────────────────
+//
+// The worklog of casedesk.nvim as calendar entries of a day or a range: the core cuts them (door `time_blocks`,
+// `casedesk.worklog.blocks`, merged or exact, time away, pauses and notes on request), the page shows them on a line of
+// the day and in a table, and hands the ones chosen to tasks-web (`time_import` into the area `Zeit` of the vault
+// tasks-web has open; tasks-web asks and writes). The worklog and the entries stay in this page's memory.
+
+const TIME_WORDS = { work: 'Arbeitszeit', break: 'Pause', away: 'weg', absence: 'Abwesenheit', travel: 'Reise', note: 'Notiz' };
+const CERTAINTY_WORDS = { measured: 'gemessen', likely: 'wahrscheinlich', manual: 'nachgetragen' };
+/** The area of the vault the entries go to (plan ALL/arbeitszeit-aus-casedesk-in-den-tasks-kalender-zeitbloecke). */
+const TIME_AREA = 'Zeit';
+/** The range on show, and how the day is cut (not kept: notes are off again with every visit of the page). */
+let timeRange = null;
+const timeOpts = { mode: 'merged', away: false, breaks: false, notes: false };
+/** What the view shows: the range, the door's answer, the indices of the entries chosen. */
+let timeShown = null;
+
+/** A case of the work repo the page read, by its area and number; null when it is not among them. */
+function knownCase(area, short) {
+  for (const a of list(st.cases?.areas)) for (const g of list(a.groups)) for (const c of list(g.cases)) if (c.area === area && String(c.short) === String(short)) return c;
+  return null;
+}
+
+async function showTime({ kind, anchor, until } = {}) {
+  closeLog(true);
+  dropPreview();
+  st.stream = null;
+  const today = isoDay(new Date());
+  kind = TIME_KINDS.includes(kind) ? kind : (timeRange?.kind ?? 'day');
+  anchor = dayDate(anchor) ? anchor : (timeRange?.anchor ?? today);
+  let range = timeRangeOf(kind, anchor, until ?? timeRange?.until);
+  if (!range) {
+    kind = 'day';
+    range = timeRangeOf(kind, anchor);
+  }
+  timeRange = { kind, anchor, until: kind === 'free' ? range.until : undefined };
+  navCommit('time', { kind, anchor, ...(kind === 'free' ? { until: range.until } : {}) });
+  renderWhere();
+  const view = h('div', { class: 'numbers worktime', id: 'worktime' }, h('h1', {}, 'Arbeitszeit'));
+  $('log').replaceChildren(view);
+  renderSidebar();
+  renderStatus();
+  if (!st.worklog) {
+    view.append(
+      h('p', { class: 'hint' }, 'Die Arbeitszeit kommt aus dem Worklog von casedesk.nvim: einmal seinen Ordner wählen (', nt('worklog.dir'), ', sonst ', nt('nvim-data/casedesk/worklog'), '; Chrome lässt Ordner unter AppData nicht wählen, dann ', nt('worklog.dir'), ' umstellen).'),
+      h('button', { type: 'button', class: 'primary', id: 'time-pick', onclick: () => chooseWorklog().then(() => showTime(timeRange)) }, 'Worklog-Ordner wählen …'),
+    );
+    return;
+  }
+  view.append(timeControls(kind, range));
+  const out = h('div', { class: 'time-body', id: 'time-body', 'aria-live': 'polite' }, h('p', { class: 'hint' }, 'Wird gelesen …'));
+  view.append(out);
+  let r;
+  try {
+    const blobs = await worklogBlobs({ ask: true });
+    if (st.worklog?.permission !== 'granted') {
+      out.replaceChildren(
+        h('p', { class: 'hint' }, 'Chrome fragt wieder nach dem Zugriff auf den Worklog-Ordner.'),
+        h('button', { type: 'button', class: 'primary', id: 'time-allow', onclick: () => showTime(timeRange) }, 'Zugriff erlauben'),
+      );
+      return;
+    }
+    r = await door(
+      'time_blocks',
+      {
+        since: range.since,
+        until: range.until,
+        offset: -new Date().getTimezoneOffset(),
+        offsets: dayOffsets(range.since, range.until),
+        tz: Intl.DateTimeFormat().resolvedOptions().timeZone || null,
+        ...timeOpts,
+        worklogs: blobs.map((_, i) => i + 1),
+      },
+      blobs,
+    );
+  } catch (e) {
+    out.replaceChildren(h('p', { class: 'hint' }, `Nicht gelesen: ${errText(e)}`));
+    return;
+  }
+  if (!$('worktime')?.contains(out)) return;
+  timeShown = { range, result: r, chosen: new Set(list(r.doc.entries).map((_, i) => i)) };
+  out.replaceChildren(...timeBody());
+}
+
+/** The range, the cut of the day and what comes with it: one row above the entries. */
+function timeControls(kind, range) {
+  const kinds = [
+    ['day', 'Tag'],
+    ['week', 'Woche'],
+    ['free', 'Frei'],
+  ];
+  const kindSel = h('select', { id: 'time-kind', onchange: () => showTime({ kind: kindSel.value, anchor: timeRange.anchor, until: range.until }) }, kinds.map(([k, label]) => h('option', { value: k, selected: k === kind ? true : undefined }, label)));
+  const move = (dir) => {
+    const to = kind === 'day' ? range.until : kind === 'free' ? range.until : undefined;
+    showTime({ kind, anchor: shiftAnchor(kind === 'day' ? 'free' : kind, timeRange.anchor, dir, to), until: kind === 'free' ? shiftAnchor('free', range.until, dir, range.until) : undefined });
+  };
+  const free =
+    kind === 'free'
+      ? (() => {
+          const from = h('input', { type: 'date', id: 'time-since', value: range.since, 'aria-label': 'Von' });
+          const to = h('input', { type: 'date', id: 'time-until', value: range.until, 'aria-label': 'Bis' });
+          const apply = () => {
+            if (!timeRangeOf('free', from.value, to.value)) return say(`Ein freier Zeitraum geht von einem Tag bis zu einem späteren, höchstens ${num(MAX_TIME_DAYS)} Tage.`);
+            showTime({ kind: 'free', anchor: from.value, until: to.value });
+          };
+          from.addEventListener('change', apply);
+          to.addEventListener('change', apply);
+          return [from, h('span', { 'aria-hidden': 'true' }, '–'), to];
+        })()
+      : null;
+  const mode = h(
+    'fieldset',
+    { class: 'nr-metric' },
+    h('legend', {}, 'Feinheit'),
+    [
+      ['merged', 'zusammengefasst'],
+      ['exact', 'genau'],
+    ].map(([k, label]) =>
+      h('label', {}, h('input', { type: 'radio', name: 'time-mode', value: k, checked: k === timeOpts.mode ? true : undefined, onchange: () => {
+        timeOpts.mode = k;
+        showTime(timeRange);
+      } }), ` ${label}`),
+    ),
+  );
+  const flag = (key, label, id) =>
+    h('label', {}, h('input', { type: 'checkbox', id, checked: timeOpts[key] ? true : undefined, onchange: (ev) => {
+      timeOpts[key] = ev.target.checked;
+      showTime(timeRange);
+    } }), ` ${label}`);
+  const extra = h('fieldset', { class: 'nr-metric' }, h('legend', {}, 'Dazu'), flag('away', 'Weg-Zeiten', 'time-away'), flag('breaks', 'Pausen', 'time-breaks'), flag('notes', 'Notizen', 'time-notes'));
+  return h(
+    'div',
+    { class: 'nr-controls' },
+    h('label', { for: 'time-kind' }, 'Zeitraum '),
+    kindSel,
+    h('button', { type: 'button', id: 'time-prev', onclick: () => move(-1) }, '‹ Zurück'),
+    h('span', { class: 'nr-range', id: 'time-range' }, range.since === range.until ? formatDay(range.since) : `${formatDay(range.since)} – ${formatDay(range.until)}`),
+    h('button', { type: 'button', id: 'time-next', onclick: () => move(1) }, 'Vor ›'),
+    free,
+    mode,
+    extra,
+    timeOpts.notes ? h('p', { class: 'hint small', id: 'time-notes-hint' }, 'Notizen sind von Hand geschrieben und können alles enthalten: sie gehen nur mit, solange der Haken gesetzt ist.') : null,
+  );
+}
+
+/** The entries of the range: the sums, then per day its line and its table; the way to tasks-web below. */
+function timeBody() {
+  const { range, result: r, chosen } = timeShown;
+  const entries = list(r.doc.entries);
+  const out = [];
+  const minutes = r.minutes ?? {};
+  const sums = Object.keys(TIME_WORDS)
+    .filter((k) => minutes[k])
+    .map((k) => `${TIME_WORDS[k]} ${hoursText(minutes[k])}`);
+  out.push(h('p', { class: 'nr-summary', id: 'time-sum' }, sums.length ? `Summe: ${sums.join(' · ')}` : 'Keine Einträge in diesem Zeitraum.'));
+  if (typeof r.worklog_since === 'string' && r.worklog_since > range.since) out.push(h('p', { class: 'hint small' }, `Das Worklog beginnt am ${formatDay(r.worklog_since)}: davor ist nichts bekannt.`));
+  else if (r.worklog_since === null) out.push(h('p', { class: 'hint small' }, 'Im Worklog-Ordner liegt kein Worklog (Dateien JJJJ-MM_<rechner>.jsonl).'));
+  for (const day of list(r.doc.days)) {
+    const rows = entries.map((e, i) => [e, i]).filter(([e]) => e.date === day);
+    if (!rows.length) continue;
+    const dayWork = rows.reduce((s, [e]) => s + (e.type === 'work' ? (clockMinutes(e.end) ?? 0) - (clockMinutes(e.start) ?? 0) : 0), 0);
+    const line = h(
+      'div',
+      { class: 'time-line', 'aria-hidden': 'true' },
+      rows.map(([e]) => {
+        const a = e.all_day ? 0 : (clockMinutes(e.start) ?? 0);
+        const b = e.all_day ? 1440 : (clockMinutes(e.end) ?? a);
+        const span = h('span', { class: `time-block type-${e.type}`, title: `${e.start}–${e.end} ${e.title || TIME_WORDS[e.type] || e.type}` });
+        span.style.insetInlineStart = `${(a / 1440) * 100}%`;
+        span.style.inlineSize = `${Math.max(0.3, ((b - a) / 1440) * 100)}%`;
+        return span;
+      }),
+      [6, 12, 18].map((hour) => {
+        const tick = h('span', { class: 'time-tick' }, `${hour}`);
+        tick.style.insetInlineStart = `${(hour / 24) * 100}%`;
+        return tick;
+      }),
+    );
+    const caption = h('caption', {}, `${formatDay(day)} · Arbeitszeit ${hoursText(dayWork)}`);
+    const table = h(
+      'table',
+      { class: 'time-table' },
+      caption,
+      h('thead', {}, h('tr', {}, h('th', { scope: 'col' }, h('span', { class: 'sr' }, 'Übernehmen')), h('th', { scope: 'col' }, 'Zeit'), h('th', { scope: 'col' }, 'Art'), h('th', { scope: 'col' }, 'Fall'), h('th', { scope: 'col' }, 'Sicherheit'), h('th', { scope: 'col' }, 'Notiz'))),
+      h('tbody', {}, rows.map(([e, i]) => timeRow(e, i, r.cases?.[i] ?? null, chosen))),
+    );
+    out.push(h('section', { class: 'time-day', 'aria-label': formatDay(day) }, h('h2', {}, `${formatDay(day)}`), line, h('div', { class: 'table-wrap', role: 'region', tabindex: '0', 'aria-label': `Einträge ${formatDay(day)}` }, table)));
+  }
+  if (entries.length) {
+    const send = h('button', { type: 'button', class: 'primary', id: 'time-send', onclick: () => sendTime() }, `In den Kalender von tasks übernehmen (${num(chosen.size)})`);
+    const all = (on) => () => {
+      timeShown.chosen = new Set(on ? entries.map((_, i) => i) : []);
+      $('time-body').replaceChildren(...timeBody());
+    };
+    out.push(
+      h(
+        'div',
+        { class: 'buttons time-send' },
+        h('button', { type: 'button', id: 'time-all', onclick: all(true) }, 'Alle'),
+        h('button', { type: 'button', id: 'time-none', onclick: all(false) }, 'Keine'),
+        send,
+      ),
+      h('p', { class: 'hint small' }, `Übernommen wird, was angezeigt und angehakt ist, in den Bereich ${TIME_AREA} des Vaults, den tasks-web offen hat; tasks-web zeigt die Änderung und fragt. Ein zweiter Import derselben Tage ersetzt die Einträge von hier, von Hand Geändertes bleibt.`),
+    );
+  }
+  return out;
+}
+
+/** One entry: its box, its time, kind, case (a click opens it), certainty and note. */
+function timeRow(e, i, caseRef, chosen) {
+  const box = h('input', { type: 'checkbox', checked: chosen.has(i) ? true : undefined, 'aria-label': `${e.start}–${e.end} ${e.title || TIME_WORDS[e.type] || e.type} übernehmen`, onchange: (ev) => {
+    if (ev.target.checked) chosen.add(i);
+    else chosen.delete(i);
+    const send = $('time-send');
+    if (send) send.textContent = `In den Kalender von tasks übernehmen (${num(chosen.size)})`;
+  } });
+  let caseCell = '';
+  if (typeof caseRef === 'string') {
+    const [area, short] = caseRef.split('/');
+    const c = knownCase(area, short);
+    caseCell = c
+      ? h('button', { type: 'button', class: 'link', translate: 'no', onclick: () => openCase(c) }, e.title || caseRef)
+      : h('span', { translate: 'no', title: st.cases ? 'Der Fall ist nicht unter den Fällen des Arbeits-Repos.' : 'Zum Öffnen erst die Fälle des Arbeits-Repos laden (Startseite).' }, e.title || caseRef);
+  }
+  return h(
+    'tr',
+    { class: `type-${e.type}` },
+    h('td', {}, box),
+    h('td', { class: 'num' }, e.all_day ? 'ganztägig' : `${e.start}–${e.end}`),
+    h('td', {}, TIME_WORDS[e.type] ?? e.type),
+    h('td', {}, caseCell),
+    h('td', {}, CERTAINTY_WORDS[e.certainty] ?? ''),
+    h('td', { class: 'time-note' }, e.note ?? ''),
+  );
+}
+
+/** The entries chosen to tasks-web: `time_import` into the area `Zeit`, written after the yes there. */
+async function sendTime() {
+  const t = timeShown;
+  if (!t || !t.chosen.size) return say('Kein Eintrag angehakt.');
+  const doc = chosenDoc(t.result.doc, t.chosen);
+  const what = `Arbeitszeit ${t.range.since === t.range.until ? formatDay(t.range.since) : `${formatDay(t.range.since)} – ${formatDay(t.range.until)}`}`;
+  await withTasksWeb(async () => {
+    const answer = await sendToTasks({ type: 'ops', op: { op: 'time_import', area: TIME_AREA, doc } }, what);
+    if (!answer.ok && answer.error?.code === 'invalid_argument') say(`${what}: tasks-web nimmt noch keine Arbeitszeit über die Übergabe an (${answer.error.message ?? ''}); dort den Import aus einer Datei nehmen.`);
+  });
 }
 
 /** `1.12.2026` of a day. */
@@ -4618,7 +4868,7 @@ let navPending = null;
 /** Make the view on show the entry of the history: a new entry, or the same view drawn again in its place. */
 function navCommit(view, extra = {}, { replace = false } = {}) {
   const f = st.folder;
-  const caseBound = view !== 'start' && view !== 'area' && view !== 'numbers';
+  const caseBound = view !== 'start' && view !== 'area' && view !== 'numbers' && view !== 'time';
   const raw = { cd: NAV_VERSION, view, ...extra };
   if (caseBound && f) Object.assign(raw, { folder: f.id ?? null, token: f.token ?? null, ident: f.case ?? null });
   const state = readNavState(raw) ?? { cd: NAV_VERSION, view: 'start' };
@@ -4680,6 +4930,7 @@ async function restoreNow(state, my) {
     if (state.view === 'start') return goStart();
     if (state.view === 'area') return st.cases ? showCaseList(state.area) : goStart();
     if (state.view === 'numbers') return showNumbers({ kind: state.kind, anchor: state.anchor, until: state.until });
+    if (state.view === 'time') return showTime({ kind: state.kind, anchor: state.anchor, until: state.until });
     if (!(await navFolder(state, my))) {
       if (my !== navToken) return;
       // the entry stays as it is: a click on the start page (or a Forward) can still bring its view
