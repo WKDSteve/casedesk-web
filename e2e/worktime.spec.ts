@@ -175,3 +175,30 @@ test('tasks-web that does not take the work time yet: the page says so, nothing 
   await page.locator('#time-send').click();
   await expect(page.locator('#message')).toContainText('tasks-web nimmt noch keine Arbeitszeit über die Übergabe an');
 });
+
+test('a vault without the area Zeit: the words of tasks-web shown as they are', async ({ page, context }) => {
+  await page.clock.setFixedTime(new Date('2026-12-03T18:00:00+01:00'));
+  await fakeCase(page, { name: 'WKDBook-Tricentis', tree: WORK });
+  await page.goto(pageUrl('casedesk.html'));
+  await expect(page.locator('body')).toHaveAttribute('data-state', 'ready', { timeout: 30_000 });
+  await page.locator('#menubutton-file').click();
+  await page.getByRole('menuitem', { name: 'Arbeitszeit …' }).click();
+  await page.locator('#time-pick').click();
+  await expect(page.locator('#time-body tbody tr')).toHaveCount(3);
+  const words = 'the vault tricentis-vault has no area Zeit: a folder Zeit/ROADMAP/ in it makes one (nothing makes it by itself)';
+  const other = await context.newPage();
+  await other.goto(pageUrl('probe.html'));
+  await other.evaluate((message) => {
+    const c = new BroadcastChannel('tasks-web.handoff');
+    c.addEventListener('message', (ev) => {
+      const d = ev.data as Record<string, unknown>;
+      if (d['to'] !== 'tasks-web') return;
+      const reply = (body: Record<string, unknown>) => c.postMessage({ schema: 'tasks-handoff/1', to: 'casedesk-web', from: 'tasks-web', id: d['id'], ...body });
+      if (d['type'] === 'hello') reply({ type: 'here', vault: 'tricentis-vault', writable: true });
+      else reply({ type: 'answer', ok: false, error: { code: 'unknown_area', message } });
+    });
+  }, words);
+  await page.bringToFront();
+  await page.locator('#time-send').click();
+  await expect(page.locator('#message')).toHaveText(`Arbeitszeit 3.12.2026: nicht geschrieben. tasks-web: ${words}`);
+});
