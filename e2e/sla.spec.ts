@@ -211,3 +211,33 @@ test('own SLA values typed as in Neovim, the warning threshold, an sla-dashboard
   await expect(page.locator('body')).toHaveAttribute('data-state', 'ready', { timeout: 30_000 });
   await expect.poll(async () => JSON.stringify((await shown(page)).map((r) => (r[0] === '–' ? r.slice(0, 2) : r)))).toBe(JSON.stringify(imported));
 });
+
+test('two reckonings close together: the table shows the newer one, also when the older one finishes later', async ({ page }) => {
+  await page.clock.setFixedTime(new Date((SUMMER.now as number) * 1000));
+  // the next call `sla` reaches the worker 1.5 s late (once, when the test says so): the older reckoning finishes last
+  await page.addInitScript(() => {
+    const w = window as unknown as { __delaySla?: boolean };
+    const post = Worker.prototype.postMessage;
+    Worker.prototype.postMessage = function (this: Worker, msg: unknown, transfer?: unknown) {
+      const m = msg as { type?: string; method?: string };
+      if (w.__delaySla && m?.type === 'call' && m.method === 'sla') {
+        w.__delaySla = false;
+        setTimeout(() => post.call(this, msg, transfer as Transferable[]), 1500);
+        return;
+      }
+      return post.call(this, msg, transfer as Transferable[]);
+    } as typeof Worker.prototype.postMessage;
+  });
+  await fakeCase(page, { name: 'Cases', tree: slaTree(SUMMER), writable: true });
+  await page.goto(pageUrl('sla.html'));
+  await expect(page.locator('body')).toHaveAttribute('data-state', 'ready', { timeout: 30_000 });
+  await page.locator('#sla-pick').click();
+  await expect(page.locator('#sla-table tbody tr')).toHaveCount((SUMMER.cases as unknown[]).length);
+  await page.evaluate(() => ((window as unknown as { __delaySla: boolean }).__delaySla = true));
+  await page.keyboard.press('2');
+  await page.keyboard.press('3');
+  const want = await expected({ ...SUMMER, view: { priorities: ['1', '4'], hide_waiting: false, sort: 'urgent' } });
+  // after the late answer of the older one has come in
+  await page.waitForTimeout(2500);
+  expect((await shown(page)).map((r) => (r[0] === '–' ? r.slice(0, 2) : r))).toEqual(want);
+});

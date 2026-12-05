@@ -25,6 +25,9 @@ const sla = {
   folder: null, // { handle, name, permission }
   read: null, // { at, cases: [{ id, sidecar?: Uint8Array, stream?: Uint8Array }], missing?: string }
   answer: null,
+  // the newest reading and reckoning: an older one that finishes later is not drawn (two `r`, the minute, a key)
+  readSeq: 0,
+  reckonSeq: 0,
   levelList: null, // the levels as the door writes them (door `sla_levels`, `list`)
   settings: SLA_DEFAULTS,
   timer: 0,
@@ -125,6 +128,7 @@ function zone(nowS) {
 
 async function reckon() {
   if (!sla.read || !sla.engine) return;
+  const my = ++sla.reckonSeq;
   const nowS = Math.floor(Date.now() / 1000);
   const blobs = [];
   // copies: the call hands its blobs to the worker (transferred, so detached here), and the same files are reckoned
@@ -137,8 +141,12 @@ async function reckon() {
   });
   const s = sla.settings;
   const own = Object.keys(s.levels).length ? { overrides: s.levels } : {};
-  sla.answer = await door('sla', { now: nowS, zone: zone(nowS), cases, ...own, warn_at: s.warnAt, view: { priorities: s.priorities, hide_waiting: s.hideWaiting, sort: s.sort } }, blobs);
-  sla.levelList = (await door('sla_levels', { op: 'list', overrides: s.levels })).levels;
+  const answer = await door('sla', { now: nowS, zone: zone(nowS), cases, ...own, warn_at: s.warnAt, view: { priorities: s.priorities, hide_waiting: s.hideWaiting, sort: s.sort } }, blobs);
+  const levels = (await door('sla_levels', { op: 'list', overrides: s.levels })).levels;
+  // a newer reckoning started meanwhile: its answer is the one to show
+  if (my !== sla.reckonSeq) return;
+  sla.answer = answer;
+  sla.levelList = levels;
   draw();
 }
 
@@ -411,7 +419,11 @@ async function refresh() {
   say('Liest die Fälle …');
   document.body.dataset.busy = 'true';
   try {
-    sla.read = await readTree();
+    const my = ++sla.readSeq;
+    const read = await readTree();
+    // a newer reading started meanwhile: it brings the files to reckon with
+    if (my !== sla.readSeq) return;
+    sla.read = read;
     await reckon();
     say(`Gelesen ${new Date(sla.read.at).toLocaleTimeString('de-AT', { hour: '2-digit', minute: '2-digit' })}; die Uhren laufen jede Minute weiter.`);
   } catch (e) {
