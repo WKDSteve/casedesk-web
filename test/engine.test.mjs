@@ -10,7 +10,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import { LuaFactory } from 'wasmoon';
-import { bundle, fixtures, root } from '../build/bundle.mjs';
+import { bundle, fixtures, root, slaRequests } from '../build/bundle.mjs';
+import { slaDoor } from './sla-fixtures.mjs';
 import { WebEngine } from '../src/engine.js';
 
 const CATALOG = readFileSync(join(root, 'e2e', 'fixtures', 'log-patterns.conf'), 'utf8');
@@ -76,6 +77,8 @@ const TIME_LOG = [
   '{"v":1,"kind":"manual","t":"2026-12-02T15:30:00+01:00","minutes":30,"case":"SAP/11","note":"call with the customer"}',
   '{"v":1,"kind":"away","t":"2026-12-02T16:00:00+01:00","to":"2026-12-02T16:20:00+01:00"}',
 ].join('\n');
+/** The requests of op `sla` of casedesk.nvim's tests (invented cases), at the pin. */
+const SLA = slaRequests();
 const TIME_PARAMS = { since: '2026-12-02', until: '2026-12-03', offset: 60, offsets: { '2026-12-02': 60, '2026-12-03': 60 }, worklogs: [1] };
 const XLSX = xlsx();
 const PPTX = pptx();
@@ -269,6 +272,35 @@ describe('the door in wasmoon', () => {
     assert.equal(call('time_blocks', { ...TIME_PARAMS, since: '2026-01-01', until: '2026-12-31' }).code, 'bad_request');
     assert.equal(call('time_blocks', { ...TIME_PARAMS, mode: 'loose' }).code, 'bad_request');
     assert.equal(call('time_blocks', { ...TIME_PARAMS, worklogs: [4] }).code, 'bad_request');
+  });
+
+  test('sla: the requests of casedesk.nvim through the door, each case a row or an error; the refusals', () => {
+    assert.ok(SLA.length >= 3, 'the fixture of casedesk.nvim at the pin');
+    for (const r of SLA) {
+      const { params, blobs } = slaDoor(r.request);
+      if (!r.mustBeOk) {
+        assert.equal(call('sla', params, blobs).code, 'bad_request', r.name);
+        continue;
+      }
+      const doc = ok('sla', params, blobs);
+      assert.equal(doc.kind, 'casedesk-web.sla', r.name);
+      assert.equal(doc.counts.total, r.request.cases.length, r.name);
+      assert.equal(doc.rows.length + doc.hidden, r.request.cases.length, `${r.name}: every case shown, hidden or an error`);
+      for (const row of doc.rows) {
+        assert.ok(r.request.cases.some((c) => c.id === row.id), row.id);
+        if (row.error) continue;
+        for (const k of ['first', 'update', 'fix']) assert.match(row[k].glyph, /^[✓●▲✖·⏸]$/u, `${row.id} ${k}`);
+        assert.ok(['us', 'customer', 'pending', 'development', 'none'].includes(row.ball.kind), row.id);
+      }
+    }
+    // a sidecar that is no text is a row with its error, a stream that is none is left out
+    const first = slaDoor(SLA[0].request);
+    const broken = ok('sla', { ...first.params, cases: [{ id: 'x1', sidecar: 1, stream: 2 }] }, [new Uint8Array([0x41, 0, 0x42]), new Uint8Array([0])]);
+    assert.equal(broken.rows[0].id, 'x1');
+    assert.equal(typeof broken.rows[0].error, 'string');
+    assert.equal(call('sla', {}).code, 'bad_request');
+    assert.equal(call('sla', { ...first.params, cases: [{ sidecar: 1 }] }, ['{}']).code, 'bad_request');
+    assert.equal(call('sla', { ...first.params, cases: [{ id: '1', sidecar: 9 }] }).code, 'bad_request');
   });
 
   test('zip: its directory, safe names only, the refusals, and where a member lies', () => {
@@ -644,6 +676,10 @@ function scenario() {
   calls.push({ method: 'file_rule', params: { op: 'trash', path: 'assets/a b/c.txt' } });
   const stroke = { tool: 'pen', color: 'text', width: 6, points: [10, 10, 0.2, 40, 25, 0.6, 80, 30, 0.9, 120, 80, 0.4, 200, 150, 1] };
   calls.push({ method: 'ink', params: { op: 'path', stroke } });
+  for (const r of SLA.filter((x) => x.mustBeOk)) {
+    const { params, blobs } = slaDoor(r.request);
+    calls.push({ method: 'sla', params, blobs });
+  }
   for (const mode of ['merged', 'exact']) {
     calls.push({ method: 'time_blocks', params: { ...TIME_PARAMS, mode, away: true, breaks: true, notes: true }, blobs: [TIME_LOG] });
   }

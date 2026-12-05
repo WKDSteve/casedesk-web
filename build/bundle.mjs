@@ -145,6 +145,16 @@ export function fixtures(lock = readLock()) {
   return out;
 }
 
+/** The requests of op `sla` casedesk.nvim's tests check (invented cases), at the pinned commit. */
+export const SLA_FIXTURE = 'TESTS/fixtures/web-sla/requests.json';
+
+/** The SLA requests of casedesk.nvim at the pin: `[{ name, mustBeOk?, request }]`. */
+export function slaRequests(lock = readLock()) {
+  const casedeskDir = checkout('CASEDESK_NVIM_DIR', 'casedesk.nvim');
+  const [[, bytes]] = [...gitFiles(casedeskDir, lock.casedesk_commit, [SLA_FIXTURE])];
+  return JSON.parse(bytes.toString('utf8'));
+}
+
 /** The part of a bundle the page carries: the pins, the entry and shim of the core, the sources. */
 export function bundleJson(b) {
   return JSON.stringify({ engine: b.engine, entry: b.entry, shim: b.shim, modules: b.modules });

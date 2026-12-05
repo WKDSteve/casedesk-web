@@ -793,6 +793,61 @@ local function time_blocks(p, blobs)
   }
 end
 
+--- The SLA dashboard of sla.html: op `sla` of the core (`casedesk.web.sla`, the reckoning of `:Cases sla`) over the
+--- cases the page read. Each sidecar and stream comes as a blob and is decoded as a log is read (UTF-8, UTF-16,
+--- Windows-1252); a sidecar that is no text becomes a row with its error, a stream that is none is left out.
+---@param p table  `{ now, zone, cases = { { id, sidecar = blob, stream? = blob } }, levels?, business_hours?,
+---  warn_at?, sla_file_sections?, view? }`
+---@param blobs string[]
+---@return table
+local function sla_call(p, blobs)
+  if type(p) ~= "table" or type(p.cases) ~= "table" then
+    bad("params.cases (a list) is needed")
+  end
+  local function opt(v)
+    if v == vim.NIL then
+      return nil
+    end
+    return v
+  end
+  local cases = {}
+  for i, c in ipairs(p.cases) do
+    if type(c) ~= "table" or (type(c.id) ~= "string" and type(c.id) ~= "number") then
+      bad(("cases[%d] must be { id, sidecar, stream? }"):format(i))
+    end
+    local out = { id = tostring(c.id) }
+    if opt(c.sidecar) ~= nil then
+      -- not a text: an empty sidecar, which the core names as a row with its error
+      out.sidecar = blob(blobs, c.sidecar, "cases[" .. i .. "].sidecar", true) or ""
+    end
+    if opt(c.stream) ~= nil then
+      out.stream_text = blob(blobs, c.stream, "cases[" .. i .. "].stream", true)
+    end
+    cases[i] = out
+  end
+  local ok, r = pcall(require("casedesk.web.sla").run, {
+    now = p.now,
+    zone = p.zone,
+    cases = cases,
+    levels = opt(p.levels),
+    business_hours = opt(p.business_hours),
+    warn_at = opt(p.warn_at),
+    sla_file_sections = opt(p.sla_file_sections),
+    view = opt(p.view),
+  })
+  if not ok then
+    -- without the "file:line: " Lua puts in front of a message
+    bad((tostring(r):gsub("^[^\n]-:%d+: ", "")))
+  end
+  return {
+    kind = "casedesk-web.sla",
+    schema = M.SCHEMA,
+    rows = r.rows,
+    hidden = r.hidden,
+    counts = r.counts,
+  }
+end
+
 --- What the page found below the root of the work repo, as cases: each area by state, and the ones
 --- touched last (`:Cases recent`). A sidecar comes as a blob (its bytes, read as a log is read); one
 --- that is no text shows nothing.
@@ -1295,6 +1350,7 @@ local METHODS = {
   cases = cases_of,
   goal = goal_of,
   time_blocks = time_blocks,
+  sla = sla_call,
   stream_files = stream_files,
   stream_view = stream_view,
   doc_view = doc_view,
