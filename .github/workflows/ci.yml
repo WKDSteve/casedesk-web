@@ -44,6 +44,11 @@ jobs:
         with:
           node-version: 22
 
+      # A control or invisible character in a tracked text file (a tab in a path, a bidirectional override in source)
+      # is refused; it needs no install, so it says red first
+      - name: Control characters
+        run: node build/check-control-chars.mjs
+
       - name: Install
         run: pnpm install --frozen-lockfile
 

@@ -45,3 +45,10 @@ test('ci.yml: the Neovim of the lock, its version checked, before the test step 
   assert.match(s.get('Test'), /CASEDESK_WEB_COMPARE: '1'/);
   assert.doesNotMatch(s.get('Test'), /continue-on-error/);
 });
+
+test('ci.yml: the control character check runs and can fail the job', () => {
+  const step = steps().get('Control characters');
+  assert.ok(step, 'a step "Control characters"');
+  assert.match(step, /run: node build\/check-control-chars\.mjs/);
+  assert.doesNotMatch(step, /continue-on-error/);
+});
