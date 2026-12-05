@@ -2269,9 +2269,11 @@ async function sendTime() {
   const what = `Arbeitszeit ${t.range.since === t.range.until ? formatDay(t.range.since) : `${formatDay(t.range.since)} – ${formatDay(t.range.until)}`}`;
   await withTasksWeb(async () => {
     const answer = await sendToTasks({ type: 'ops', op: { op: 'time_import', area: TIME_AREA, doc } }, what);
-    // the vault has no area for the work time: tasks-web says how to make one, its words shown as they are
-    if (!answer.ok && answer.error?.code === 'unknown_area') say(`${what}: nicht geschrieben. tasks-web: ${answer.error.message ?? `kein Bereich ${TIME_AREA} im Vault`}`);
-    if (!answer.ok && answer.error?.code === 'invalid_argument') say(`${what}: tasks-web nimmt noch keine Arbeitszeit über die Übergabe an (${answer.error.message ?? ''}); dort den Import aus einer Datei nehmen.`);
+    // a refusal of tasks-web about the entries (a field it does not take, a vault without the area Zeit): its words as
+    // they are, they say what is wrong and how to mend it
+    if (!answer.ok && ['invalid_argument', 'unknown_area'].includes(answer.error?.code)) {
+      say(`${what}: nicht geschrieben. tasks-web: ${answer.error.message || answer.error.code}`);
+    }
   });
 }
 

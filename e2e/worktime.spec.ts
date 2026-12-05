@@ -149,7 +149,7 @@ test('the work time of a day: merged or exact, pauses and notes on request, a ca
   }
 });
 
-test('tasks-web that does not take the work time yet: the page says so, nothing else happens', async ({ page, context }) => {
+test('tasks-web refuses the entries as invalid: its words shown as they are, nothing else happens', async ({ page, context }) => {
   await page.clock.setFixedTime(new Date('2026-12-03T18:00:00+01:00'));
   await fakeCase(page, { name: 'WKDBook-Tricentis', tree: WORK });
   await page.goto(pageUrl('casedesk.html'));
@@ -158,7 +158,7 @@ test('tasks-web that does not take the work time yet: the page says so, nothing 
   await page.getByRole('menuitem', { name: 'Arbeitszeit …' }).click();
   await page.locator('#time-pick').click();
   await expect(page.locator('#time-body tbody tr')).toHaveCount(3);
-  // an older tasks-web refuses the operation as handoff.ts does today
+  // tasks-web refuses a field (or, an older one, the operation itself)
   const other = await context.newPage();
   await other.goto(pageUrl('probe.html'));
   await other.evaluate(() => {
@@ -173,7 +173,7 @@ test('tasks-web that does not take the work time yet: the page says so, nothing 
   });
   await page.bringToFront();
   await page.locator('#time-send').click();
-  await expect(page.locator('#message')).toContainText('tasks-web nimmt noch keine Arbeitszeit über die Übergabe an');
+  await expect(page.locator('#message')).toHaveText('Arbeitszeit 3.12.2026: nicht geschrieben. tasks-web: operation not taken');
 });
 
 test('a vault without the area Zeit: the words of tasks-web shown as they are', async ({ page, context }) => {
