@@ -446,6 +446,10 @@ function catalogMenu() {
     sep(),
     item('Nächste bekannte Meldung', () => jump('next_known'), { key: ']k', disabled: !st.open }),
     item('Vorige bekannte Meldung', () => jump('prev_known'), { key: '[k', disabled: !st.open }),
+    item('Als bekannt markieren …', () => showMarkKnown(), {
+      disabled: !st.open || !c || typeof c?.handle?.createWritable !== 'function',
+      title: 'Die Meldung unter dem Cursor als neuen Eintrag in den Katalog schreiben',
+    }),
   ];
   out.push(sep());
   if (!c) out.push(note('Kein Katalog gewählt (WKDBook-Tricentis/Workflow/log-patterns.conf)'));
@@ -459,7 +463,6 @@ function catalogMenu() {
       }
     }
   }
-  out.push(item('Als bekannt markieren …', () => {}, { disabled: true, title: 'Katalogeinträge schreiben kommt mit einer eigenen Stufe' }));
   return out;
 }
 
@@ -1498,6 +1501,8 @@ async function openLogs(chosen) {
     // the name the core recognises a log by: a packed one's name inside (`run.log` of `run.log.gz`)
     const params = { logs: chosen.map((l, i) => ({ name: l.name ?? l.path.split('/').at(-1), blob: i + 1 })) };
     const blobs = [...files];
+    // the bytes go to the worker (transferred, empty here afterwards): a copy is kept for the check before a write
+    const catalogCopy = catalog === null ? null : catalog.slice();
     if (catalog !== null) {
       blobs.push(catalog);
       params.catalog = { blob: blobs.length };
@@ -1506,7 +1511,8 @@ async function openLogs(chosen) {
     const summary = await door('open', params, blobs);
     // a merged view starts in UTC (as :Case log merge), without changing the setting
     st.timeOverride = summary.merged && st.settings.time === 'original' ? 'utc' : null;
-    st.open = { paths: chosen.map((l) => l.path), files: chosen, summary };
+    // the catalog as it was read, for the check before an entry is written into it (`writeKnown`)
+    st.open = { paths: chosen.map((l) => l.path), files: chosen, summary, catalogBytes: catalogCopy };
     st.timelineKey = null;
     // a new open starts without a range (the door forgets it too)
     st.range = null;
@@ -4125,6 +4131,125 @@ async function chooseCatalog() {
   st.catalog = { handle, name: displayName(handle.name), permission: 'granted' };
   if (st.open) await openLogs(st.open.files);
   else say(`Katalog ${st.catalog.name} gewählt`);
+}
+
+/** The bytes of a file now, as a Uint8Array. */
+async function bytesOf(handle) {
+  return new Uint8Array(await (await handle.getFile()).arrayBuffer());
+}
+
+const sameBytes = (a, b) => a instanceof Uint8Array && b instanceof Uint8Array && a.length === b.length && a.every((x, i) => x === b[i]);
+
+/** Today as YYYY-MM-DD, on the clock of this computer (the `added` of a catalog entry). */
+function today() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+/**
+ * "Als bekannt markieren …": the message under the cursor as a new entry of the catalog. The block, its id and its
+ * check come from the core (door `catalog_entry`); the page writes the whole file at once, and only when it is still
+ * the file the log was opened with -- else nothing is written, the page says so and reads the log and catalog again.
+ */
+function showMarkKnown() {
+  const c = st.catalog;
+  if (!st.open || !c) return;
+  let row = st.flat[st.cursor];
+  while (row && row.type !== 'entry') row = row.parent;
+  if (!row) return say('Kein Eintrag unter dem Cursor.');
+  const title = h('input', { id: 'known-title', type: 'text', size: '50', autocomplete: 'off' });
+  const kind = h('select', { id: 'known-kind' }, h('option', { value: 'literal' }, 'wörtlich'), h('option', { value: 'pattern' }, 'Lua-Muster'));
+  // 60 characters stay below the core's 200 bytes of a literal (MAX_PATTERN) in any script
+  const text = h('input', { id: 'known-text', type: 'text', size: '50', autocomplete: 'off', spellcheck: 'false', translate: 'no', value: String(row.text ?? '').slice(0, 60) });
+  const explain = h('textarea', { id: 'known-explain', rows: '4', cols: '50' });
+  const severity = h('select', { id: 'known-severity' }, ['warn', 'error', 'info'].map((s) => h('option', { value: s }, s)));
+  const links = h('input', { id: 'known-links', type: 'text', size: '50', autocomplete: 'off', placeholder: 'KB0012345, case:1451858' });
+  const submit = h('button', { type: 'submit', class: 'primary', id: 'known-save' }, 'In den Katalog schreiben');
+  const form = h(
+    'form',
+    {
+      method: 'dialog',
+      novalidate: true,
+      class: 'known-form',
+      onsubmit: async (ev) => {
+        ev.preventDefault();
+        clearFieldError(title);
+        clearFieldError(text);
+        if (!title.value.trim()) return fieldErrors([[title, 'Bitte einen Titel eintragen.']]);
+        if (!text.value.trim()) return fieldErrors([[text, 'Bitte den Text der Meldung eintragen.']]);
+        // the right to write the catalog first: a request needs the click that is still running
+        if ((await grantAccess(c.handle, 'readwrite')) !== 'granted') return say('Kein Schreibrecht für den Katalog: Chrome hat es nicht erlaubt.');
+        submit.disabled = true;
+        try {
+          const written = await writeKnown({
+            [kind.value]: text.value.trim(),
+            title: title.value.trim(),
+            explain: explain.value.trim(),
+            severity: severity.value,
+            links: links.value.split(',').map((s) => s.trim()).filter(Boolean),
+          }, (e) => fieldErrors([[text, errText(e)]]));
+          if (written) {
+            dialogDirty = null;
+            $('dialog').close();
+          }
+        } finally {
+          submit.disabled = false;
+        }
+      },
+    },
+    h('p', { class: 'hint' }, 'Neuer Eintrag in ', nt(c.name), ' für die Meldung unter dem Cursor.'),
+    h('label', {}, 'Titel ', title),
+    h('label', {}, 'Erkennen ', kind, ' ', text),
+    h('label', {}, 'Erklärung ', explain),
+    h('label', {}, 'Schwere ', severity),
+    h('label', {}, 'Links ', links),
+    h('div', { class: 'buttons' }, submit, h('button', { type: 'button', onclick: requestClose }, 'Abbrechen')),
+  );
+  dialog('Als bekannt markieren', form, () => title.value.trim() !== '' || explain.value.trim() !== '');
+  title.focus();
+}
+
+/** Write `entry` into the catalog; whether it was written. A refusal of the core goes to `onRefused`. */
+async function writeKnown(entry, onRefused) {
+  const c = st.catalog;
+  const seen = st.open?.catalogBytes;
+  const changed = async () => {
+    st.message = null;
+    await reload();
+    say(`Der Katalog ${c.name} hat sich geändert, seit das Log geöffnet wurde: nichts geschrieben, Log und Katalog sind neu gelesen.`);
+    return true;
+  };
+  let now = await bytesOf(c.handle);
+  if (!sameBytes(now, seen)) return changed();
+  let doc;
+  try {
+    doc = await door('catalog_entry', { blob: 1, entry, added: today() }, [now]);
+  } catch (e) {
+    onRefused(e);
+    return false;
+  }
+  // right before writing: still the file the entry was made for
+  now = await bytesOf(c.handle);
+  if (!sameBytes(now, seen)) return changed();
+  const ok = await busy(async () => {
+    const w = await c.handle.createWritable();
+    try {
+      await w.write(doc.text);
+      await w.close();
+    } catch (err) {
+      try {
+        await w.abort?.();
+      } catch {
+        // closed already: the browser keeps the file as it was when close fails
+      }
+      throw err;
+    }
+    return true;
+  });
+  if (!ok) return true;
+  await reload();
+  say(`Eintrag [${doc.id}] in ${c.name} geschrieben`);
+  return true;
 }
 
 async function forgetCatalog() {

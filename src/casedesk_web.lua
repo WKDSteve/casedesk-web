@@ -736,6 +736,112 @@ local function export_call(p, blobs)
   }
 end
 
+--- An id for `text` not yet in `taken` (`catalog.new_id` of casedesk.nvim): lower case, runs of other characters
+--- `-`, at most 60 characters, `-2`, `-3`, ... when taken.
+---@param text string
+---@param taken table<string, true>
+---@return string
+local function catalog_id(text, taken)
+  local base = text:lower():gsub("[^%w]+", "-"):gsub("^%-+", ""):gsub("%-+$", "")
+  if base == "" then
+    base = "entry"
+  end
+  base = base:sub(1, 60)
+  local id, n = base, 2
+  while taken[id] do
+    id = ("%s-%d"):format(base, n)
+    n = n + 1
+  end
+  return id
+end
+
+--- A new entry of the catalog ("als bekannt markieren …"): the block `catalog.render` writes, appended to the
+--- catalog file as it was read (`blob`), checked by reading the whole file again with `catalog.parse` -- the entry
+--- must be there and nothing else may change. The file must be UTF-8 already: its bytes are kept as they are.
+---@param p table  `{ blob, entry = { literal? | pattern?, title, explain?, severity?, links?, formats? }, added }`
+---@param blobs string[]
+---@return table  `{ id, text }`
+local function catalog_entry(p, blobs)
+  if type(p) ~= "table" or type(p.entry) ~= "table" then
+    bad("params.entry is needed")
+  end
+  local bytes = type(p.blob) == "number" and blobs[p.blob] or nil
+  if type(bytes) ~= "string" then
+    bad("catalog: blob " .. tostring(p.blob) .. " is not there")
+  end
+  local text = blob(blobs, p.blob, "catalog")
+  if text ~= bytes then
+    bad("the catalog is not UTF-8: change it in Neovim")
+  end
+  if type(p.added) ~= "string" or not p.added:match("^%d%d%d%d%-%d%d%-%d%d$") then
+    bad("params.added (YYYY-MM-DD) is needed")
+  end
+  local e = p.entry
+  local function str(key, need)
+    local v = e[key]
+    if v == nil or v == vim.NIL or v == "" then
+      if need then
+        bad("entry." .. key .. " is needed")
+      end
+      return nil
+    end
+    if type(v) ~= "string" then
+      bad("entry." .. key .. " must be text")
+    end
+    return v
+  end
+  local function strings(key)
+    local v = e[key]
+    if v == nil or v == vim.NIL then
+      return nil
+    end
+    if type(v) ~= "table" then
+      bad("entry." .. key .. " must be a list")
+    end
+    local out = {}
+    for _, s in ipairs(v) do
+      if type(s) ~= "string" then
+        bad("entry." .. key .. " holds text only")
+      end
+      if s ~= "" then
+        out[#out + 1] = s
+      end
+    end
+    return #out > 0 and out or nil
+  end
+  local catalog = require("casedesk.logview.core.catalog")
+  local before, problems_before = catalog.parse(text, "log-patterns.conf")
+  local taken = {}
+  for _, it in ipairs(before) do
+    taken[it.id] = true
+  end
+  local title = str("title", true) --[[@as string]]
+  local item = {
+    literal = str("literal"),
+    pattern = str("pattern"),
+    title = title,
+    explain = str("explain"),
+    severity = str("severity") or "warn",
+    links = strings("links"),
+    formats = strings("formats"),
+    added = p.added,
+  }
+  item.id = catalog_id(title, taken)
+  local block = catalog.render(item)
+  -- a file whose last line has no newline would glue it to the block (`log_catalog.append`)
+  local sep = (text ~= "" and text:sub(-1) ~= "\n") and "\n\n" or "\n"
+  local new = text .. sep .. table.concat(block, "\n") .. "\n"
+  local after, problems_after = catalog.parse(new, "log-patterns.conf")
+  if #problems_after > #problems_before then
+    -- the problem the new block brings, without the file's name and line
+    bad((problems_after[#problems_after]:gsub("^[^:]*:%d+: ", "")))
+  end
+  if #after ~= #before + 1 or after[#after].id ~= item.id then
+    bad("the entry is not read back from the catalog")
+  end
+  return { kind = "casedesk-web.catalog_entry", schema = M.SCHEMA, id = item.id, text = new }
+end
+
 --- The original lines `from` .. `to` of file `file` (1 without one), at most `MAX_ORIGINAL`.
 ---@param p table  `{ from, to, file? }`
 ---@return table
@@ -1815,6 +1921,7 @@ local METHODS = {
   view = view,
   children = children,
   export = export_call,
+  catalog_entry = catalog_entry,
   original = original,
   close = function()
     S = nil

@@ -401,6 +401,41 @@ describe('the door in wasmoon', () => {
     assert.equal(call('export', { short: '7', taken: [] }).code, 'not_open');
   });
 
+  test('catalog_entry: a new block appended to the catalog as read, read back by the core; refusals', () => {
+    const entry = { literal: 'Unknown mobile command', title: 'Mobile command not known', explain: 'two\nlines "quoted"', severity: 'error', links: ['KB0012345', ''] };
+    const r = ok('catalog_entry', { blob: 1, entry, added: '2026-12-05' }, [CATALOG]);
+    assert.equal(r.kind, 'casedesk-web.catalog_entry');
+    assert.equal(r.id, 'mobile-command-not-known');
+    assert.ok(r.text.startsWith(CATALOG), 'the file as it was, the block after it');
+    const block = r.text.slice(CATALOG.length);
+    assert.match(block, /\n\[mobile-command-not-known\]\nliteral {2}= "Unknown mobile command"\n/);
+    assert.match(block, /links {4}= \["KB0012345"\]/);
+    assert.match(block, /added {4}= "2026-12-05"\n$/);
+    // the core reads the new file with one entry more, the new one matching the log
+    const before = ok('open', { logs: [{ name: 'device.log', blob: 1 }], catalog: { blob: 2 } }, [b.fixture, CATALOG]).catalog;
+    const after = ok('open', { logs: [{ name: 'device.log', blob: 1 }], catalog: { blob: 2 } }, [b.fixture, r.text]).catalog;
+    assert.equal(after.size, before.size + 1);
+    assert.deepEqual(after.problems, before.problems);
+    const mine = after.items.find((it) => it.id === 'mobile-command-not-known');
+    assert.ok(mine, JSON.stringify(after.items.map((it) => it.id)));
+    assert.equal(mine.explain, 'two\nlines "quoted"');
+    const k = after.items.indexOf(mine) + 1;
+    assert.ok(ok('view', {}).rows.some((row) => list(row.known).includes(k)), 'a row of the log is known by the new entry');
+    // the same title again gets -2; a file without a newline at its end is not glued to the block
+    const twice = ok('catalog_entry', { blob: 1, entry, added: '2026-12-05' }, [r.text]);
+    assert.equal(twice.id, 'mobile-command-not-known-2');
+    assert.match(ok('catalog_entry', { blob: 1, entry, added: '2026-12-05' }, ['# head']).text, /^# head\n\n\[mobile-command-not-known\]\n/);
+    // refusals: no title, both or neither of literal and pattern, a pattern the core refuses, no date, not UTF-8
+    const refused = (e, blobs = [CATALOG], added = '2026-12-05') => call('catalog_entry', { blob: 1, entry: e, added }, blobs);
+    assert.equal(refused({ literal: 'x' }).code, 'bad_request');
+    assert.match(refused({ title: 't' }).doc.message, /literal and pattern/);
+    assert.match(refused({ title: 't', literal: 'x', pattern: '^x' }).doc.message, /literal and pattern/);
+    assert.equal(refused({ title: 't', pattern: '(a' }).code, 'bad_request');
+    assert.equal(refused({ title: 't', literal: 'x', severity: 'loud' }).code, 'bad_request');
+    assert.equal(refused({ title: 't', literal: 'x' }, [CATALOG], 'heute').code, 'bad_request');
+    assert.match(refused({ title: 't', literal: 'x' }, [new Uint8Array([0x23, 0x20, 0xe4, 0x0a])]).doc.message, /UTF-8/);
+  });
+
   test('sla_levels: the shipped values as Neovim writes them, typed values, own values, a file of Neovim', () => {
     const shipped = ok('sla_levels', { op: 'list' }).levels;
     assert.deepEqual(shipped.map((l) => l.digit), ['1', '2', '3', '4']);
@@ -817,6 +852,7 @@ function scenario() {
   calls.push({ method: 'stream_view', params: { stream: 1, mapping: 2 }, blobs: [STREAM, MAPPING] });
   calls.push({ method: 'file_rule', params: { op: 'new', name: 'Notiz', kind: 'markdown', taken: ['Notiz.md', 'notiz-2.md'] } });
   calls.push({ method: 'file_rule', params: { op: 'trash', path: 'assets/a b/c.txt' } });
+  calls.push({ method: 'catalog_entry', params: { blob: 1, entry: { pattern: '^Unknown mobile %w+', title: 'Mobile: unknown', links: ['case:1'] }, added: '2026-12-05' }, blobs: [CATALOG] });
   const stroke = { tool: 'pen', color: 'text', width: 6, points: [10, 10, 0.2, 40, 25, 0.6, 80, 30, 0.9, 120, 80, 0.4, 200, 150, 1] };
   calls.push({ method: 'ink', params: { op: 'path', stroke } });
   for (const r of SLA.filter((x) => x.mustBeOk)) {
