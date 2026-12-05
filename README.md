@@ -10,10 +10,11 @@ folder you pick in the browser. The logic is the Lua core of casedesk.nvim, run 
 This repository holds the sources and the built pages with their sums. The pages are built here (`pnpm build`), never
 edited by hand.
 
-Three pages:
+Four pages:
 
 - `casedesk.html`: the **reading copy of case logs**, with a menu bar and a side bar of errors, warnings, exceptions,
   gaps, repeats and known error messages.
+- `sla.html`: the **SLA dashboard**, the open cases of an area and their SLA clocks, as `:Cases sla dashboard`.
 - `probe.html`: whether pages like these work on a machine at all.
 - `engine-check.html`: whether the Lua core starts in the browser.
 
@@ -252,6 +253,28 @@ Never a log, a line of it, a case file, a case's title or company, a stream, its
 lists of cases and the stream live in the page's memory only. Exporting to `Research/` and writing catalog entries
 from the page come with a stage of their own.
 
+## The SLA dashboard (`sla.html`)
+
+The same table as `:Cases sla dashboard` in Neovim: per open case its priority, number, company, whose turn it is
+(*Wir*, *Kunde*, *Entwicklung*, *vereinbart bis …*) and the three clocks *Erstreaktion*, *Rückmeldung* and *Korrektur*,
+each with `✓` met, `●` on track, `▲` under the warning threshold, `✖` overdue or `⏸` stopped, the time left and a bar of
+what is left of its budget (`PF`: the update at the pace of a product defect).
+
+1. Check the file against `SHA256SUMS` and open it in Chrome: `file:///C:/repos/casedesk-web/sla.html`.
+2. *Fall-Ordner wählen …* and pick the folder of the cases of one area (`…/Cases/SAP_Support/Cases`). The page reads
+   below its folder of open cases (`Open`, a setting) each case's `.case.json` and newest
+   `Research/NN_ActivityStream.md`, and nothing else; Chrome asks once per visit for the permission.
+3. The clocks move on every minute and when the tab comes back; *Neu lesen* (`r`) reads the files again.
+
+*Einstellungen* (`s`) folds open above the table: the priorities shown (`1` to `4` switch them), the waiting cases
+hidden (`w`), the order (`o`: most urgent first, by priority, by company) and the name of the folder of open cases;
+kept in `localStorage`, never a case. A case that cannot be read is a row with why.
+
+The reckoning is casedesk.nvim's (op `sla`, `casedesk.web.sla`: the same core as `:Cases sla`), with the clock and the
+zone of the browser (its transitions from `Intl`, so business hours and summer time count as in Neovim); the SLA
+numbers and the warning threshold are the shipped ones of casedesk.nvim. Not yet in the page: the columns *Kunde* and
+*Gesendet* of Neovim (the core does not hand them out yet), SLA numbers of one's own, and opening a case from its row.
+
 ## The probe
 
 `probe.html` checks whether pages like these work on a machine at all. It reads nothing but the folder you pick.
@@ -332,7 +355,7 @@ objects of the pinned commits, not from the working tree).
 
 ```
 pnpm install
-pnpm build                          # casedesk.html, probe.html, engine-check.html, SHA256SUMS
+pnpm build                          # casedesk.html, sla.html, probe.html, engine-check.html, SHA256SUMS
 node build/pack.mjs --check         # the files in the repository are the build of the sources
 node build/check-size.mjs           # each page inside its size budget (--measure prints the sizes)
 node build/check-control-chars.mjs  # no control or invisible character in a tracked text file
@@ -340,7 +363,7 @@ pnpm test                           # Node: the door in wasmoon, the same answer
 CASEDESK_WEB_COMPARE=1 pnpm test    # the same, a missing nvim is an error instead of a skipped test
 pnpm e2e                            # Playwright with the system's Chrome: every page from disk
 node build/bundle.mjs --report      # the bundled modules and the vim.* names they use
-testing sheets run --all            # the test sheets of testing.nvim: the three pages from disk in Chrome
+testing sheets run --all            # the test sheets of testing.nvim: the four pages from disk in Chrome
 ```
 
 The test sheets (`TESTS/sheets/*.sheet.lua`, `.testing.lua`) are the hand runs of this README as data: each page from

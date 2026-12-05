@@ -30,7 +30,7 @@ import { bundle, bundleJson, root } from './bundle.mjs';
 
 export const PART_IDS = ['worker', 'wasm', 'bundle', 'fixture'];
 export const APP_PART_IDS = ['worker', 'wasm', 'bundle'];
-export const PAGES = ['casedesk.html', 'probe.html', 'engine-check.html'];
+export const PAGES = ['casedesk.html', 'sla.html', 'probe.html', 'engine-check.html'];
 
 /** The scripts of casedesk.html, in order: appkit-web's folder modules, then this repository's. */
 export const APP_SCRIPTS = [
@@ -39,6 +39,14 @@ export const APP_SCRIPTS = [
   ['src', 'client.js'],
   ['src', 'app', 'util.js'],
   ['src', 'app', 'main.js'],
+];
+
+/** The scripts of sla.html, in order: appkit-web's folder module, then this repository's. */
+export const SLA_SCRIPTS = [
+  ['node_modules', 'appkit-web', 'src', 'folder.js'],
+  ['src', 'client.js'],
+  ['src', 'sla', 'util.js'],
+  ['src', 'sla', 'main.js'],
 ];
 
 const PROBE_ALLOW = ['https://example.invalid/'];
@@ -292,6 +300,32 @@ export function app(b) {
   return html;
 }
 
+/** The SLA dashboard page: the same engine parts and policy as the reading copy, its own script and style. */
+export function slaPage(b) {
+  const parts = engineParts(b);
+  const css = src('src', 'sla', 'sla.css');
+  const script = slimChecked(SLA_SCRIPTS.map((p) => classic(readFileSync(join(root, ...p), 'utf8'))).join('\n;\n'), 'sla.html');
+  const icons = iconLinks(src('src', 'app', 'favicon.svg'), readFileSync(join(root, 'src', 'app', 'icon-192.png')));
+  const build = sha([css, script, JSON.stringify(icons), ...APP_PART_IDS.map((id) => sha(parts[id]))].join('\n')).slice(0, 12);
+  const engine = engineLabel(b);
+  const js = `const PAGE = ${JSON.stringify({ build, engine, icons })};\n${script}`;
+  const html = assemble({
+    css,
+    js,
+    partIds: APP_PART_IDS,
+    parts,
+    csp: CSP_WASM_WORKER,
+    title: 'casedesk SLA',
+    lang: 'de',
+    comment:
+      `casedesk-web, the SLA dashboard, build ${build}, ${engine}. Third-party code inside: Lua 5.4 and wasmoon 1.16.0 ` +
+      '(MIT); see THIRD-PARTY-NOTICES.md',
+  });
+  const problems = verifyShell(html, { partIds: APP_PART_IDS });
+  if (problems.length) throw new Error('sla: ' + problems.join('; '));
+  return html;
+}
+
 /** The engine check page. */
 export function engineCheck(b) {
   const parts = { ...engineParts(b), fixture: Buffer.from(b.fixture, 'utf8') };
@@ -349,7 +383,7 @@ export function probe() {
 /** Every page: name -> html. */
 export async function pages() {
   const b = await bundle();
-  return { 'casedesk.html': app(b), 'probe.html': probe(), 'engine-check.html': engineCheck(b) };
+  return { 'casedesk.html': app(b), 'sla.html': slaPage(b), 'probe.html': probe(), 'engine-check.html': engineCheck(b) };
 }
 
 /** The text of SHA256SUMS for these pages, in the order of PAGES. */

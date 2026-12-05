@@ -1,0 +1,115 @@
+// sla.html, the parts without the page: the zone of the browser as its transitions, the texts of a cell as the SLA
+// dashboard of Neovim writes them (casedesk.sla.dashboard), the newest stream of a case, the settings of the view.
+// The reckoning is the core's (door `sla`); these only turn its data into words. build/pack.mjs puts this file in front
+// of src/sla/main.js as one classic script; test/sla.test.mjs imports it as a module.
+
+/** The sorts of the table, as Neovim names them. */
+export const SLA_SORTS = { urgent: 'dringendste zuerst', priority: 'nach Priorität', company: 'nach Firma' };
+
+/** The settings of the view (localStorage; never a case). */
+export const SLA_DEFAULTS = { priorities: ['1', '2', '3', '4'], hideWaiting: false, sort: 'urgent', open: 'Open', expanded: false };
+
+/** The settings as kept, checked field by field; anything else is the default. */
+export function readSlaSettings(raw) {
+  const s = { ...SLA_DEFAULTS, priorities: [...SLA_DEFAULTS.priorities] };
+  if (typeof raw !== 'object' || raw === null) return s;
+  if (Array.isArray(raw.priorities)) s.priorities = ['1', '2', '3', '4'].filter((d) => raw.priorities.includes(d));
+  if (typeof raw.hideWaiting === 'boolean') s.hideWaiting = raw.hideWaiting;
+  if (Object.hasOwn(SLA_SORTS, raw.sort)) s.sort = raw.sort;
+  // the name of the folder of the open cases: one name, no path
+  if (typeof raw.open === 'string' && /^[^/\\:*?"<>|]{1,64}$/.test(raw.open) && raw.open !== '.' && raw.open !== '..') s.open = raw.open;
+  if (typeof raw.expanded === 'boolean') s.expanded = raw.expanded;
+  return s;
+}
+
+/**
+ * The zone as its transitions `[{ at, offset }]` (epoch seconds; offset in seconds east of UTC) from `from` to `to`
+ * (epoch seconds), read from `offsetAt(epochMs)` (minutes east, as `-Date#getTimezoneOffset()`): the first entry is the
+ * offset at `from`, then one per change, found to the second.
+ */
+export function zoneTransitions(from, to, offsetAt) {
+  const off = (s) => offsetAt(s * 1000) * 60;
+  const out = [{ at: from, offset: off(from) }];
+  const step = 6 * 3600;
+  for (let a = from; a < to; a += step) {
+    const b = Math.min(a + step, to);
+    if (off(a) === off(b)) continue;
+    // the change lies in (a, b]: the first second with the new offset
+    let lo = a;
+    let hi = b;
+    while (hi - lo > 1) {
+      const mid = Math.floor((lo + hi) / 2);
+      if (off(mid) === off(a)) lo = mid;
+      else hi = mid;
+    }
+    out.push({ at: hi, offset: off(hi) });
+  }
+  return out;
+}
+
+/** A duration as Neovim writes it (`casedesk.sla.clock.format_duration`): `2T 3h`, `3h 20m`, `45m`, `-1h 5m`. */
+export function formatDuration(seconds) {
+  const sign = seconds < 0 ? '-' : '';
+  const s = Math.abs(seconds);
+  const days = Math.floor(s / 86400);
+  const hours = Math.floor((s % 86400) / 3600);
+  const minutes = Math.floor((s % 3600) / 60);
+  const parts = [];
+  if (days > 0) parts.push(`${days}T`);
+  if (hours > 0 || days > 0) parts.push(`${hours}h`);
+  if (days === 0) parts.push(`${minutes}m`);
+  return sign + parts.join(' ');
+}
+
+const pad2 = (n) => String(n).padStart(2, '0');
+
+/** `31.03.` or `31.03. 14:05` of an epoch in the browser's zone, as Neovim writes `%d.%m.` and `%d.%m. %H:%M`. */
+export function formatAt(epoch, withTime) {
+  const d = new Date(epoch * 1000);
+  const day = `${pad2(d.getDate())}.${pad2(d.getMonth() + 1)}.`;
+  return withTime ? `${day} ${pad2(d.getHours())}:${pad2(d.getMinutes())}` : day;
+}
+
+/** The text of a cell (`casedesk.sla.dashboard`, as_cell): the time left, `erfüllt`, `bis …`, `-`, `?`; `PF` behind. */
+export function cellText(c) {
+  let text;
+  if (c.state === 'none') text = '-';
+  else if (c.state === 'unknown') text = '?';
+  else if (c.state === 'met') text = 'erfüllt';
+  else if (c.state === 'stopped') text = typeof c.until_at === 'number' ? `bis ${formatAt(c.until_at, true)}` : 'Kunde';
+  else text = formatDuration(typeof c.remaining === 'number' ? c.remaining : 0);
+  return c.product_defect ? `${text} PF` : text;
+}
+
+/** The bar of what is left of the budget (`███░░░`), or ''. */
+export function cellBar(c) {
+  return typeof c.fill === 'number' ? '█'.repeat(c.fill) + '░'.repeat(Math.max(0, 6 - c.fill)) : '';
+}
+
+/** Whose turn, as Neovim writes it: `Wir`, `Kunde`, `Entwicklung`, `vereinbart bis 31.03.`, `keine Priorität`. */
+export function ballText(b) {
+  if (!b || b.kind === 'none') return 'keine Priorität';
+  if (b.kind === 'customer') return 'Kunde';
+  if (b.kind === 'pending') return typeof b.until_at === 'number' ? `vereinbart bis ${formatAt(b.until_at, false)}` : 'vereinbart';
+  if (b.kind === 'development') return 'Entwicklung';
+  return 'Wir';
+}
+
+/** The newest Activity Stream among the names of `Research/` (`NN_ActivityStream.md`, the highest NN), or null. */
+export function newestStream(names) {
+  let best = null;
+  let at = -1;
+  for (const name of names) {
+    const m = /^(\d{1,4})_ActivityStream\.md$/.exec(name);
+    if (m && Number(m[1]) > at) {
+      at = Number(m[1]);
+      best = name;
+    }
+  }
+  return best;
+}
+
+/** Whether a folder below the open cases is a case (`_archive`, `.git` and the like are not). */
+export function isCaseFolder(name) {
+  return !/^[._]/.test(name);
+}

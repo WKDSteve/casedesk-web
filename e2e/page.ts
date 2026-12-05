@@ -9,7 +9,7 @@ import { idbWrites, spyOnIndexedDb, violations, watchPage as watchKitPage, type 
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
-export type PageName = 'casedesk.html' | 'probe.html' | 'engine-check.html';
+export type PageName = 'casedesk.html' | 'sla.html' | 'probe.html' | 'engine-check.html';
 
 /** The address of a built page. */
 export function pageUrl(name: PageName): string {

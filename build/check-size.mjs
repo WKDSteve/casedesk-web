@@ -21,10 +21,13 @@ import { root } from './bundle.mjs';
  * preview, and Back and Forward through the views (the browser's history), plus 10 %.
  * engine-check.html measured again 2026-11-30 at 357,392 B: it carries the whole pure core, which gained the rules of a
  * case task and the requests to tasks-web (casedesk.task_rules, casedesk.web.tasklink); plus 10 %.
+ * sla.html measured 2026-12-05 at 400,061 B, the SLA dashboard (the engine of the reading copy, its own script and
+ * style); plus 10 %.
  * @type {Record<string, number>}
  */
 export const BUDGET = {
   'casedesk.html': 638_000,
+  'sla.html': 441_000,
   'engine-check.html': 394_000,
   'probe.html': 599_000,
 };

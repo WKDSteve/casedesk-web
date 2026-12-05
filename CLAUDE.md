@@ -6,7 +6,7 @@ casedesk.nvim running in wasmoon (Lua 5.4 in WebAssembly). See [README.md](READM
 ## What an agent must know
 
 - Sources live in `src/` (vanilla JS, CSS, the Lua door `src/casedesk_web.lua`); `build/` packs them.
-  `casedesk.html`, `probe.html`, `engine-check.html` and `SHA256SUMS` are build output: never edit them by hand,
+  `casedesk.html`, `sla.html`, `probe.html`, `engine-check.html` and `SHA256SUMS` are build output: never edit them by hand,
   run `pnpm build` and commit them with the sources.
 - The pages make no network request: a meta Content-Security-Policy forbids every request and the build refuses a page
   whose markup loads anything. No CDN, no remote font, no `fetch` to a server; everything is inlined.

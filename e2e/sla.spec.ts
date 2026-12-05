@@ -1,0 +1,144 @@
+// sla.html in Chrome, from disk: a case tree of the invented cases of casedesk.nvim's SLA fixture
+// (TESTS/fixtures/web-sla/requests.json at the pin) gives the rows the core gives for the same request: the same cases
+// in the same order, each cell with the same glyph and text. The expected rows come from the door in Node (wasmoon,
+// the same bundle); the comparison with Neovim itself is test/engine.test.mjs. Also: the view's settings and keys, the
+// clock moving on, no request, nothing of a case in the browser's storage.
+
+import { expect, test } from '@playwright/test';
+import { LuaFactory } from 'wasmoon';
+import { bundle, slaRequests } from '../build/bundle.mjs';
+import { WebEngine } from '../src/engine.js';
+import { ballText, cellText } from '../src/sla/util.js';
+import { slaDoor, slaTree } from '../test/sla-fixtures.mjs';
+import { fakeCase, idbWrites, OWN_DB, pageUrl, spyOnIndexedDb, violations, watchPage } from './page';
+
+type Cell = { glyph: string; state: string; until_at?: number; remaining?: number; product_defect?: boolean };
+type Row = { id: string; digit?: string; company: string; ball: { kind: string; until_at?: number }; first: Cell; update: Cell; fix: Cell; error?: string };
+
+// the fixture's zone is that of Vienna (CET/CEST); the page reads its zone from the browser
+test.use({ timezoneId: 'Europe/Vienna' });
+process.env.TZ = 'Europe/Vienna';
+
+const REQUESTS = slaRequests();
+const SUMMER = REQUESTS.find((r) => r.mustBeOk && r.name.includes('summer time'))!.request;
+
+/** The rows the door gives for a request, in Node, written as the page writes them. */
+async function expected(request: Record<string, unknown>): Promise<string[][]> {
+  const engine = await WebEngine.create({ factory: new LuaFactory(), bundle: await bundle() });
+  try {
+    const { params, blobs } = slaDoor(request);
+    const r = engine.call('sla', JSON.stringify({ params }), blobs);
+    expect(r.code, r.text).toBeNull();
+    const rows = JSON.parse(r.text).rows as Row[];
+    return rows.map((row) =>
+      row.error
+        ? ['–', row.id]
+        : [row.digit ? `P${row.digit}` : 'P?', row.id, row.company, ballText(row.ball), ...[row.first, row.update, row.fix].map((c) => `${c.glyph} ${cellText(c)}`)],
+    );
+  } finally {
+    engine.close();
+  }
+}
+
+/** The rows of the page's table: the cells as text, a cell of a clock as its glyph and text (no bar). */
+async function shown(page: import('@playwright/test').Page): Promise<string[][]> {
+  return page.locator('#sla-table tbody tr').evaluateAll((trs) =>
+    trs.map((tr) =>
+      [...tr.querySelectorAll('td')].map((td) => {
+        const glyph = td.querySelector('.glyph')?.textContent;
+        return glyph ? `${glyph} ${td.querySelector('.text')?.textContent ?? ''}` : (td.textContent ?? '').trim();
+      }),
+    ),
+  );
+}
+
+test('the cases of the fixture give the rows of the core; settings and keys; no request, nothing of a case kept', async ({ page }) => {
+  await page.clock.setFixedTime(new Date((SUMMER.now as number) * 1000));
+  await spyOnIndexedDb(page);
+  // the stand-in with getDirectoryHandle and getFileHandle (the real API the page uses to walk); the page writes nothing
+  await fakeCase(page, { name: 'Cases', tree: slaTree(SUMMER), writable: true });
+  const watch = await watchPage(page, 'sla.html');
+  await page.goto(pageUrl('sla.html'));
+  await expect(page.locator('body')).toHaveAttribute('data-state', 'ready', { timeout: 30_000 });
+  await expect(page).toHaveTitle('casedesk SLA');
+
+  await page.locator('#sla-pick').click();
+  await expect(page.locator('#sla-folder')).toHaveText('Cases');
+  const want = await expected({ ...SUMMER, view: { priorities: ['1', '2', '3', '4'], hide_waiting: false, sort: 'urgent' } });
+  await expect(page.locator('#sla-table tbody tr')).toHaveCount(want.length);
+  const got = await shown(page);
+  // an error row: its number and why; the page writes the why, the comparison takes the number
+  expect(got.map((r) => (r[0] === '–' ? r.slice(0, 2) : r))).toEqual(want);
+  await expect(page.locator('#sla-counts')).toContainText(`von ${(SUMMER.cases as unknown[]).length} Cases`);
+
+  // P2 off with its key, the waiting hidden in the settings, sorted by company: as the core does with that view
+  await page.keyboard.press('2');
+  await page.locator('#sla-settings summary').click();
+  await page.locator('#sla-hide-waiting').check();
+  await page.locator('#sla-sort').selectOption('company');
+  const filtered = await expected({ ...SUMMER, view: { priorities: ['1', '3', '4'], hide_waiting: true, sort: 'company' } });
+  await expect(page.locator('#sla-table tbody tr')).toHaveCount(filtered.length);
+  expect((await shown(page)).map((r) => (r[0] === '–' ? r.slice(0, 2) : r))).toEqual(filtered);
+  await expect(page.locator('#sla-settings-summary')).toHaveText('P1 P3 P4 · Wartende ausgeblendet · nach Firma');
+  // the settings are kept over a reload; the folder's permission holds here, so the table is read again
+  await page.reload();
+  await expect(page.locator('body')).toHaveAttribute('data-state', 'ready', { timeout: 30_000 });
+  await expect(page.locator('#sla-table tbody tr')).toHaveCount(filtered.length);
+  await expect(page.locator('#sla-p2')).not.toBeChecked();
+
+  // the clock moves on: a minute later the table is reckoned again with the new time
+  const before = await shown(page);
+  await page.clock.setFixedTime(new Date(((SUMMER.now as number) + 3 * 3600) * 1000));
+  await page.clock.runFor(61_000);
+  await expect.poll(async () => JSON.stringify(await shown(page))).not.toBe(JSON.stringify(before));
+
+  expect(watch.requests, 'requests that left the page').toEqual([]);
+  expect(watch.errors, 'errors of the page').toEqual([]);
+  expect(await violations(page), 'violations of the policy').toEqual([]);
+  for (const w of await idbWrites(page)) {
+    expect(w.db, 'only the own database').toBe(OWN_DB);
+    for (const s of ['Alpha', 'priority', 'Assigned to']) expect(w.json).not.toContain(s);
+  }
+  for (const [k, v] of await page.evaluate(() => Object.entries(localStorage))) {
+    expect(k).toBe('casedesk-web.sla');
+    for (const s of ['Alpha', '200001']) expect(v).not.toContain(s);
+  }
+});
+
+test('a folder without the folder of open cases says so; another name in the settings finds them', async ({ page }) => {
+  await page.clock.setFixedTime(new Date((SUMMER.now as number) * 1000));
+  await fakeCase(page, { name: 'Cases', tree: slaTree(SUMMER, 'Offen'), writable: true });
+  await page.goto(pageUrl('sla.html'));
+  await expect(page.locator('body')).toHaveAttribute('data-state', 'ready', { timeout: 30_000 });
+  await page.locator('#sla-pick').click();
+  await expect(page.locator('#sla-missing')).toContainText('Open');
+  await expect(page.locator('#sla-empty')).toHaveText('Keine offenen Cases mit SLA.');
+  await page.locator('#sla-settings summary').click();
+  await page.locator('#sla-open').fill('Offen');
+  await page.locator('#sla-open').dispatchEvent('change');
+  await expect(page.locator('#sla-table tbody tr')).toHaveCount((SUMMER.cases as unknown[]).length);
+  await expect(page.locator('#sla-missing')).toHaveCount(0);
+});
+
+test('every control is a target of at least 24 px, every field writes 16 px (start, table, settings open)', async ({ page }) => {
+  await page.clock.setFixedTime(new Date((SUMMER.now as number) * 1000));
+  await fakeCase(page, { name: 'Cases', tree: slaTree(SUMMER), writable: true });
+  await page.goto(pageUrl('sla.html'));
+  await expect(page.locator('body')).toHaveAttribute('data-state', 'ready', { timeout: 30_000 });
+  const problems = () =>
+    page.evaluate(() => {
+      const out: string[] = [];
+      for (const el of document.querySelectorAll('button, summary, select, input')) {
+        if ((el as HTMLElement).offsetParent === null) continue;
+        const box = ((el as HTMLInputElement).type === 'checkbox' ? (el.closest('label') ?? el) : el).getBoundingClientRect();
+        if (box.width < 23.5 || box.height < 23.5) out.push(`${el.outerHTML.slice(0, 60)} ${Math.round(box.width)}x${Math.round(box.height)}`);
+        if (el.matches('input:not([type=checkbox]), select') && parseFloat(getComputedStyle(el).fontSize) < 16) out.push(`${el.outerHTML.slice(0, 60)} font ${getComputedStyle(el).fontSize}`);
+      }
+      return out;
+    });
+  expect(await problems(), 'start').toEqual([]);
+  await page.locator('#sla-pick').click();
+  await expect(page.locator('#sla-table tbody tr')).toHaveCount((SUMMER.cases as unknown[]).length);
+  await page.locator('#sla-settings summary').click();
+  expect(await problems(), 'table and settings').toEqual([]);
+});
