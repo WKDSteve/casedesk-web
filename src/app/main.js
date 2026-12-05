@@ -2052,7 +2052,7 @@ async function showTime({ kind, anchor, until } = {}) {
   renderStatus();
   if (!st.worklog) {
     view.append(
-      h('p', { class: 'hint' }, 'Die Arbeitszeit kommt aus dem Worklog von casedesk.nvim: einmal seinen Ordner wählen (', nt('worklog.dir'), ', sonst ', nt('nvim-data/casedesk/worklog'), '; Chrome lässt Ordner unter AppData nicht wählen, dann ', nt('worklog.dir'), ' umstellen).'),
+      h('p', { class: 'hint' }, 'Die Arbeitszeit kommt aus dem Worklog von casedesk.nvim: einmal seinen Ordner wählen (', nt('worklog.dir'), ', sonst ', nt('nvim-data/casedesk/worklog'), '; lässt Chrome den Ordner unter AppData nicht wählen, ', nt('worklog.dir'), ' in casedesk.nvim umstellen).'),
       h('button', { type: 'button', class: 'primary', id: 'time-pick', onclick: () => chooseWorklog().then(() => showTime(timeRange)) }, 'Worklog-Ordner wählen …'),
     );
     return;
