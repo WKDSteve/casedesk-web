@@ -96,7 +96,24 @@ jobs:
       - name: Size budget
         run: node build/check-size.mjs
 
+      # The Neovim of build/nvim.lock, checked by its SHA256 before anything of it is used, then put on the PATH of the
+      # later steps (ahead of a Neovim of the runner's own); its version must be the one of the lock.
+      - name: Neovim of build/nvim.lock
+        uses: WKDSteve/appkit/ci-kit/nvim@f638a71b6b449923d7b0572d9d04c0a4737a01ff # v0.95.0
+        with:
+          lock: build/nvim.lock
+
+      - name: Neovim version
+        run: |
+          want="NVIM $(sed -n 's/^version *= *//p' build/nvim.lock | tr -d '\r')"
+          got="$(nvim --version | sed -n 1p | tr -d '\r')"
+          echo "$(command -v nvim): $got"
+          test "$got" = "$want"
+
+      # CASEDESK_WEB_COMPARE=1: the comparison with Neovim runs, a missing nvim fails it instead of skipping it
       - name: Test
+        env:
+          CASEDESK_WEB_COMPARE: '1'
         run: pnpm test
 
       # Playwright with the system's Chrome (playwright.config.ts: channel chrome), the pages from disk
