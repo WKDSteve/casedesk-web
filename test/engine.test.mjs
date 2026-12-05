@@ -332,6 +332,33 @@ describe('the door in wasmoon', () => {
     assert.equal(ok('timeline', {}).timeline, null);
   });
 
+  test('range: a text as gz reads it, the bounds of a column, taken away; view and timeline inside it', () => {
+    ok('open', { logs: [{ name: 'twoday-import.log', blob: 1 }] }, [fx['twoday-import.log']]);
+    const all = ok('view', {}).rows.filter((r) => r.type !== 'gap').length;
+    const t = ok('timeline', {}).timeline;
+    // after midnight on the log's own clock
+    const night = ok('range', { text: '24:00-25:00' }).range;
+    assert.equal(night.mode, 'original');
+    assert.match(night.label, /00:00/);
+    assert.ok(night.kept > 0 && night.kept < night.total, `${night.kept} of ${night.total}`);
+    const rows = ok('view', {}).rows.filter((r) => r.type !== 'gap');
+    assert.ok(rows.length > 0 && rows.length < all, `${rows.length} rows inside`);
+    const inside = ok('timeline', {}).timeline;
+    assert.ok(inside.total < t.total, 'the timeline counts the range only');
+    // the first column of the timeline, by its bounds
+    const col = ok('range', { from: t.buckets[0].from, to: t.buckets[0].from + t.step, tz: t.mode }).range;
+    assert.deepEqual([col.from, col.to], [t.buckets[0].from, t.buckets[0].from + t.step]);
+    assert.equal(col.kept, t.buckets[0].n, 'the entries of the column');
+    // a text the core cannot read says why; the range before stays
+    const bad = call('range', { text: 'gestern' });
+    assert.equal(bad.code, 'bad_request');
+    assert.ok(bad.doc.message.length > 0);
+    assert.equal(call('range', { from: 5, to: 5 }).code, 'bad_request');
+    assert.equal(call('range', { text: '00:00-01:00', tz: 'local' }).code, 'bad_request');
+    assert.equal(ok('range', { clear: true }).range, null);
+    assert.equal(ok('view', {}).rows.filter((r) => r.type !== 'gap').length, all);
+  });
+
   test('zip: its directory, safe names only, the refusals, and where a member lies', () => {
     const DATE = (2026 - 1980) * 512 + 12 * 32 + 1; // 2026-12-01
     const big = 'A'.repeat(3 * 1024 * 1024);
@@ -700,6 +727,15 @@ function scenario() {
   calls.push({ method: 'view', params: { time: 'utc' }, unfold: 1 });
   calls.push({ method: 'timeline', params: {} });
   calls.push({ method: 'original', params: { from: 1, to: 3, file: 2 } });
+  // a range over midnight: as a text, then as the bounds of a column, then taken away
+  calls.push({ method: 'open', params: { logs: [{ name: 'twoday-import.log', blob: 1 }] }, blobs: [fx['twoday-import.log']] });
+  calls.push({ method: 'range', params: { text: '24:00-25:00' } });
+  calls.push({ method: 'view', params: {} });
+  calls.push({ method: 'timeline', params: {} });
+  calls.push({ method: 'range', params: { from: 0, to: 23 * 3600000, tz: 'utc' } });
+  calls.push({ method: 'view', params: { time: 'utc' } });
+  calls.push({ method: 'range', params: { clear: true } });
+  calls.push({ method: 'view', params: {} });
   calls.push({ method: 'case_layout', params: {} });
   calls.push({ method: 'cases', params: { found: FOUND }, blobs: FOUND_BLOBS });
   calls.push({ method: 'stream_files', params: { names: ['01_ActivityStream.md', '01_ActivityStream.mapping.md'] } });

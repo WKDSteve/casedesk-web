@@ -45,6 +45,13 @@ their colours below, the events (errors, known messages, gaps, sessions, slow re
 the view shows, with the day where midnight lies. A mark names its event on hover and jumps to its entry on a click
 (a folded or filtered one: the row before it). *Ansicht → Zeitstrahl* hides it.
 
+A **time range** shows only the entries between two times, as `gz` in Neovim (`lib.lua.logview.range`): a click on a
+column of the timeline takes that column (the timeline then shows the columns of the range, so a further click zooms
+in), or *Filter → Zeitraum …* (`gz`) takes a text on the clock of the view: `00:00-01:00` on the first day of the log,
+`24:00-25:00` the day after, `2026-10-30 23:00..` from then on, `+2h` from the entry under the cursor. Entries without a
+time stay where the timed ones before and after them are inside. A note above the rows names the range, with
+*Zeitraum aufheben*; opening another log starts without one.
+
 Back and Forward of the browser (the keys, the mouse buttons, Alt+arrow) go through the views as on any web page: the
 start page, an area's cases, a case, its logs, the assets with the file chosen, the drawings, the Activity Stream and
 the whiteboards. A dialog, a menu, a filter or the cursor make no step of their own; Back with a dialog open closes it.
@@ -112,7 +119,7 @@ same as `:Cases worklog blocks` in Neovim; the worklog stays in the page's memor
 | Datei | pick a case folder, the start page, the numbers, the work time, the SAP and CS cases, the folders used before, pick a log, reload, close |
 | Fall | *Assets …* (every folder and file under `assets/`; Word, Excel, PowerPoint and Markdown shown in the page; add, create, mark and remove files), *Diagramme …* (the drawings of `Research/Diagrams/`), *Whiteboard …* (the boards of `Research/Whiteboard/`), *Activity Stream …* (one tile per entry, the plain text of the mapping on a switch), *Logs …*; *Tasks*: a new task of the case, a file named in a task, a checklist entry, the tasks of the case |
 | Ansicht | time as written / UTC / relative to the first entry; repeats folded; page source labelled / all / clickable; unfold or fold all; side bar; the timeline; the original lines of a row; the keys |
-| Filter | add a filter (text, level, source, correlation id, direction: a substring, `/…/` a Lua pattern, `!` in front excludes), *only errors*, *errors and warnings*, drop the last, drop all |
+| Filter | add a filter (text, level, source, correlation id, direction: a substring, `/…/` a Lua pattern, `!` in front excludes), *only errors*, *errors and warnings*, drop the last, drop all; *Zeitraum …* (`gz`) and *Zeitraum aufheben* |
 | Katalog | pick the catalog of known messages (`WKDBook-Tricentis/Workflow/log-patterns.conf`, format: casedesk.nvim `docs/log-patterns.md`), stop using it, next/previous known message, its problems |
 | Einstellungen | from when a distance between rows shows (`250 ms`) and a gap gets its own row (`5 min`), forget the folders used, pick or forget the work repo, the start line |
 

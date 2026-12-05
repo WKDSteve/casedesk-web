@@ -62,6 +62,7 @@ M.MAX_ORIGINAL = 400
 ---@field catalog table|nil  `{ items, problems, by_entry }`
 ---@field mode string  the page source mode
 ---@field nodes table<string, table>  the tree nodes handed out, by id
+---@field range? table  the time range shown (`lib.lua.logview.range`, door `range`), until the next `open`
 ---@type CasedeskWeb.State|nil
 local S = nil
 
@@ -74,6 +75,19 @@ local function need_open()
     error({ code = "not_open", message = "no log is open (open first)" })
   end
   return S
+end
+
+--- The first time of a doc (the zero of the time mode "relative"), or nil when no entry has one.
+---@param doc table
+---@return integer|nil
+local function first_time(doc)
+  local base
+  for _, e in ipairs(doc.entries) do
+    if e.t_ms and (not base or e.t_ms < base) then
+      base = e.t_ms
+    end
+  end
+  return base
 end
 
 --- A file named by `blob` in a request, as text: its bytes read by `core.encoding.to_utf8`. A file that is no text
@@ -381,6 +395,10 @@ local function view(p)
   for k, e in ipairs(list) do
     items[k] = { pos = pos, e = e }
     pos = pos + (e.rep and e.rep.n or 1)
+  end
+  -- the time range (door `range`, `gz` in Neovim) before the filters, as `view.init` does
+  if s.range then
+    items = (require("lib.lua.logview.range").apply(items, s.range, first_time(doc)))
   end
   local h = make_filter(doc, s.tags, set.filters)
   items = h:apply(items)
@@ -718,16 +736,19 @@ local function timeline_call(p)
     bad("params.columns must be a whole number of columns")
   end
   local doc = s.doc
-  local base
+  local base = first_time(doc)
   local items = {}
   for i, e in ipairs(doc.entries) do
-    if e.t_ms and (not base or e.t_ms < base) then
-      base = e.t_ms
-    end
     items[i] = { pos = i, e = e }
+  end
+  -- inside the range, on its clock (as op `logview`): a click on a column zooms in
+  if s.range then
+    items = (range.apply(items, s.range, base))
+    mode = s.range.mode
   end
   local c = s.catalog
   local t = timeline.build(items, {
+    range = s.range,
     mode = mode,
     base = base,
     columns = columns,
@@ -745,6 +766,71 @@ local function timeline_call(p)
     end or nil,
   })
   return { kind = "casedesk-web.timeline", schema = M.SCHEMA, timeline = t or vim.NIL }
+end
+
+--- The time range of the open log (`gz` in Neovim, `lib.lua.logview.range`): a text as the core reads it
+--- (`00:00-01:00`, `24:00-25:00`, `2026-10-30 23:00..`, `+2h` from the entry `cursor`), or the bounds of a column of
+--- the timeline (`from`, `to` in ms on the clock of `tz`); `clear` takes it away. `view` and `timeline` show only the
+--- entries inside it until the next `open`. A text the core cannot read is `bad_request` with its reason.
+---@param p table|nil  `{ text?, cursor?, from?, to?, tz?, clear? }`
+---@return table
+local function range_call(p)
+  local s = need_open()
+  local range = require("lib.lua.logview.range")
+  p = type(p) == "table" and p or {}
+  if p.clear == true then
+    s.range = nil
+    return { kind = "casedesk-web.range", schema = M.SCHEMA, range = vim.NIL }
+  end
+  local mode = (p.tz == nil or p.tz == vim.NIL) and "original" or p.tz
+  if not range.valid_mode(mode) then
+    bad("params.tz must be original, utc or relative")
+  end
+  local doc = s.doc
+  local base = first_time(doc)
+  local r
+  if type(p.text) == "string" then
+    local cursor = type(p.cursor) == "number" and doc.entries[p.cursor] or nil
+    local err
+    r, err = range.parse(p.text, range.context(doc.entries, mode, base, cursor))
+    if not r then
+      bad(tostring(err))
+    end
+  elseif
+    type(p.from) == "number"
+    and type(p.to) == "number"
+    and p.from == math.floor(p.from)
+    and p.to == math.floor(p.to)
+    and p.to > p.from
+  then
+    r = {
+      from = p.from,
+      to = p.to,
+      mode = mode,
+      text = "",
+      undated = range.undated(doc.entries) or nil,
+    }
+  else
+    bad("params.text, or params.from and params.to (whole ms, from before to), is needed")
+  end
+  s.range = r
+  local items = {}
+  for i, e in ipairs(doc.entries) do
+    items[i] = { pos = i, e = e }
+  end
+  local kept = range.apply(items, r, base)
+  return {
+    kind = "casedesk-web.range",
+    schema = M.SCHEMA,
+    range = {
+      from = r.from or vim.NIL,
+      to = r.to or vim.NIL,
+      mode = r.mode,
+      label = range.label(r),
+      kept = #kept,
+      total = #doc.entries,
+    },
+  }
 end
 
 --- The most days one call of `time_blocks` cuts (a free range of the work time view).
@@ -1403,6 +1489,7 @@ local METHODS = {
   time_blocks = time_blocks,
   sla = sla_call,
   timeline = timeline_call,
+  range = range_call,
   stream_files = stream_files,
   stream_view = stream_view,
   doc_view = doc_view,

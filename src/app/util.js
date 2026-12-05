@@ -369,6 +369,7 @@ export const KEYS = {
   prev_gap: ['[g'],
   filter: ['gf'],
   filter_pop: ['gF'],
+  range: ['gz'],
   filter_clear: ['g0'],
   tz: ['tz'],
   repeats: ['gr'],

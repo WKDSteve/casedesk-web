@@ -1671,3 +1671,19 @@ kbd {
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
+
+/* the time range in force, above the rows (door `range`) */
+.range-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.5rem;
+  margin: 0 0.75rem 0.4rem;
+  padding: 0.2rem 0.5rem;
+  border-inline-start: 3px solid var(--accent);
+  background: var(--panel);
+}
+
+.tl-lane {
+  cursor: zoom-in;
+}

@@ -43,7 +43,36 @@ test('the timeline of a log over midnight, its marks jump to their entries, a la
   expect(Number(/^e(\d+)/.exec(at ?? '')?.[1]), 'the cursor on the entry of the mark (or the one before)').toBeLessThanOrEqual(pos);
   expect(Number(/^e(\d+)/.exec(at ?? '')?.[1])).toBeGreaterThan(0);
 
-  // a merge: a lane per log
+  // a click on the first column shows its entries only; the timeline zooms into it; the way back
+  const rows = page.locator('#rows .row:not(.gap)');
+  const all = await rows.count();
+  const lane = tl.locator('.tl-lane');
+  const box = (await lane.boundingBox())!;
+  await lane.click({ position: { x: 2, y: box.height / 2 } });
+  await expect(page.locator('#range-note')).toBeVisible();
+  await expect(page.locator('#range-note')).toContainText('Zeitraum');
+  await expect.poll(() => rows.count()).toBeLessThan(all);
+  await page.locator('#range-clear').click();
+  await expect(page.locator('#range-note')).toHaveCount(0);
+  await expect(rows).toHaveCount(all);
+
+  // typed as gz reads it: after midnight; a text the core cannot read is said at the field, the dialog stays
+  await page.locator('#log').focus();
+  await page.keyboard.press('g');
+  await page.keyboard.press('z');
+  await expect(page.locator('#range-text')).toBeFocused();
+  await page.locator('#range-text').fill('gestern');
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#range-text-error')).toBeVisible();
+  await expect(page.locator('#dialog')).toBeVisible();
+  await page.locator('#range-text').fill('24:00-25:00');
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#dialog')).not.toBeVisible();
+  await expect(page.locator('#range-note strong')).toContainText('00:00');
+  await expect.poll(() => rows.count()).toBeLessThan(all);
+  expect(await rows.count()).toBeGreaterThan(0);
+
+  // a merge: a lane per log (and no range: it belonged to the log before)
   await page.locator('#menubutton-file').click();
   await page.getByRole('menuitem', { name: 'Log wählen …' }).click();
   await page.getByRole('checkbox', { name: 'merge-fileservice.log zusammenlegen' }).check();
@@ -51,6 +80,7 @@ test('the timeline of a log over midnight, its marks jump to their entries, a la
   await page.locator('#merge').click();
   await expect(page.locator('.loghead')).toContainText('2 logs merged');
   await expect(tl.locator('.tl-lane')).toHaveCount(2);
+  await expect(page.locator('#range-note')).toHaveCount(0);
   await expect(tl.locator('.tl-label').first()).not.toHaveText('Einträge');
 
   // off in the menu, kept as a setting of the view

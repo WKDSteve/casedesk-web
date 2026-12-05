@@ -426,6 +426,9 @@ function filterMenu() {
     sep(),
     item('Letzten Filter zurücknehmen', () => popFilter(), { key: 'gF', disabled: st.filters.length === 0 }),
     item('Alle Filter weg', () => clearFilters(), { key: 'g0', disabled: st.filters.length === 0 }),
+    sep(),
+    item('Zeitraum …', () => showRangeDialog(), { key: 'gz', disabled: !st.open }),
+    item('Zeitraum aufheben', () => busy(() => clearRange()), { disabled: !st.range }),
   );
   if (st.filters.length) {
     out.push(sep(), note('Aktiv'));
@@ -1505,6 +1508,8 @@ async function openLogs(chosen) {
     st.timeOverride = summary.merged && st.settings.time === 'original' ? 'utc' : null;
     st.open = { paths: chosen.map((l) => l.path), files: chosen, summary };
     st.timelineKey = null;
+    // a new open starts without a range (the door forgets it too)
+    st.range = null;
     st.filters = [];
     navCommit('logs', { logs: st.open.paths });
     await refreshView({ keep: false });
@@ -4277,7 +4282,7 @@ function renderLog() {
     n.el = rowEl(n, width);
     rows.append(n.el);
   }
-  log.replaceChildren(head, ...(st.settings.timeline && st.timeline ? [timelineEl(st.timeline)] : []), rows);
+  log.replaceChildren(head, ...(st.settings.timeline && st.timeline ? [timelineEl(st.timeline)] : []), ...(st.range ? [rangeNote()] : []), rows);
   if (!st.flat.length) rows.append(h('div', { class: 'empty' }, 'Kein Eintrag (Filter?)'));
   rows.onclick = (ev) => {
     const el = ev.target.closest('.row');
@@ -4534,6 +4539,91 @@ function toggleSidebar() {
 }
 
 /** Move to the row `id` (a side bar jump): its entry is a top-level row, always shown. */
+// ── the time range ───────────────────────────────────────────────────────────────────────────────────────────────
+//
+// Only the entries between two times (`gz` in Neovim, door `range`, `lib.lua.logview.range`): typed as the core reads
+// it, or a click on a column of the timeline. The range holds until another log is opened; the timeline then shows the
+// columns of the range, so a click there zooms in.
+
+/** Set a range (`{ text, cursor, tz }` or `{ from, to, tz }`) and show it; a refusal of the core throws. */
+async function setRange(params) {
+  const r = await door('range', params);
+  st.range = r.range;
+  st.timelineKey = null;
+  await refreshView();
+  say(`Zeitraum ${st.range.label}: ${num(st.range.kept)} von ${num(st.range.total)} Einträgen`);
+}
+
+async function clearRange() {
+  if (!st.range) return;
+  await door('range', { clear: true });
+  st.range = null;
+  st.timelineKey = null;
+  await refreshView();
+  say('Zeitraum aufgehoben: alle Einträge');
+}
+
+/** The column of the timeline under a click on a lane: its range. */
+function rangeFromLane(ev, t) {
+  const box = ev.currentTarget.getBoundingClientRect();
+  const n = list(t.buckets).length;
+  if (!n || box.width <= 0) return;
+  const i = Math.min(n - 1, Math.max(0, Math.floor(((ev.clientX - box.left) / box.width) * n)));
+  const from = t.buckets[i].from;
+  busy(() => setRange({ from, to: from + t.step, tz: t.mode }));
+}
+
+/** The range in force, above the rows, with the way back. */
+function rangeNote() {
+  const r = st.range;
+  return h(
+    'div',
+    { class: 'range-note', id: 'range-note', role: 'status' },
+    'Zeitraum ',
+    h('strong', { translate: 'no' }, r.label),
+    ` · ${num(r.kept)} von ${num(r.total)} Einträgen `,
+    h('button', { type: 'button', id: 'range-clear', onclick: () => busy(() => clearRange()) }, 'Zeitraum aufheben'),
+  );
+}
+
+function showRangeDialog() {
+  if (!st.open) return;
+  const input = h('input', { id: 'range-text', type: 'text', size: '32', autocomplete: 'off', spellcheck: 'false', translate: 'no' });
+  const submit = h('button', { type: 'submit', class: 'primary' }, 'Zeigen');
+  const form = h(
+    'form',
+    {
+      method: 'dialog',
+      novalidate: true,
+      class: 'filter-form',
+      onsubmit: async (ev) => {
+        ev.preventDefault();
+        clearFieldError(input);
+        const text = input.value.trim();
+        if (!text) return fieldErrors([[input, 'Bitte einen Zeitraum eintragen, etwa 00:00-01:00.']]);
+        submit.disabled = true;
+        let ok = true;
+        try {
+          await setRange({ text, tz: viewTime(), cursor: st.flat[st.cursor]?.pos ?? null });
+        } catch (e) {
+          ok = false;
+          fieldErrors([[input, errText(e).replace(/^Error: (bad_request: )?/, '')]]);
+        }
+        submit.disabled = false;
+        if (ok) {
+          dialogDirty = null;
+          $('dialog').close();
+        }
+      },
+    },
+    h('label', {}, 'Zeitraum ', input),
+    h('p', { class: 'hint' }, 'Wie gz in Neovim, auf der Uhr der Ansicht: 00:00-01:00 (am ersten Tag des Logs), 24:00-25:00 (am Tag danach), 2026-10-30 23:00.. (ab da), +2h (ab dem Eintrag unter dem Cursor).'),
+    h('div', { class: 'buttons' }, submit, h('button', { type: 'button', onclick: requestClose }, 'Abbrechen')),
+  );
+  dialog('Zeitraum', form, () => input.value.trim() !== '');
+  input.focus();
+}
+
 // ── the timeline ─────────────────────────────────────────────────────────────────────────────────────────────────
 //
 // What happened when, from the times of the entries (door `timeline`, `lib.lua.logview.timeline`, the same model as
@@ -4569,7 +4659,7 @@ function timelineEl(t) {
       'div',
       { class: 'tl-row' },
       h('span', { class: 'tl-label', translate: 'no' }, l.tag ?? 'Einträge'),
-      h('div', { class: 'tl-track tl-lane' }, l.bars.map((b) => place(h('span', { class: 'tl-bar', title: `${clock(b.from)}: ${num(b.n)} Einträge` }), b.x, b.w, b.h))),
+      h('div', { class: 'tl-track tl-lane', title: 'Klick: nur die Einträge dieser Spalte', onclick: (ev) => rangeFromLane(ev, t) }, l.bars.map((b) => place(h('span', { class: 'tl-bar', title: `${clock(b.from)}: ${num(b.n)} Einträge` }), b.x, b.w, b.h))),
     ),
   );
   const levels = h(
@@ -4686,6 +4776,7 @@ function showHelp() {
     next_gap: 'nächste Lücke',
     prev_gap: 'vorige Lücke',
     filter: 'Filter hinzufügen',
+    range: 'Zeitraum (nur die Einträge darin)',
     filter_pop: 'letzten Filter zurücknehmen',
     filter_clear: 'alle Filter weg',
     tz: 'Zeit: Original → UTC → relativ',
@@ -4901,6 +4992,8 @@ function run(action) {
       return showOriginal();
     case 'filter':
       return showFilterDialog();
+    case 'range':
+      return showRangeDialog();
     case 'filter_pop':
       return popFilter();
     case 'filter_clear':
