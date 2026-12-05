@@ -89,7 +89,8 @@ async function fileBytes(dir, name, max) {
 
 /** One case folder: its sidecar and its newest stream, as bytes (the core decodes them). */
 async function readCase(dir) {
-  const out = { id: dir.name };
+  // the folder's handle stays in memory for the way to casedesk.html (a click on the case's number)
+  const out = { id: dir.name, dir };
   const sidecar = await fileBytes(dir, '.case.json', MAX_SIDECAR_BYTES);
   if (sidecar) out.sidecar = sidecar;
   const research = await childDir(dir, 'Research');
@@ -155,6 +156,11 @@ function cell(c) {
   return h('td', { class: `cell hl-${c.hl}` }, h('span', { class: 'glyph', 'aria-hidden': 'true' }, c.glyph), ' ', h('span', { class: 'text' }, cellText(c)), bar ? h('span', { class: 'bar', 'aria-hidden': 'true' }, ` ${bar}`) : null);
 }
 
+/** The number of a case: a click opens it in casedesk.html. */
+function caseButton(r) {
+  return h('button', { type: 'button', class: 'case-link', 'aria-label': `Fall ${r.id} in casedesk.html öffnen`, onclick: () => openCaseRow(r.id) }, r.id);
+}
+
 function settingsPanel() {
   const s = sla.settings;
   const change = () => {
@@ -213,12 +219,12 @@ function table() {
     {},
     rows.map((r) =>
       r.error
-        ? h('tr', { class: 'broken', 'data-id': r.id }, h('td', { class: 'dim' }, '–'), h('td', { translate: 'no' }, r.id), h('td', { colspan: '7', class: 'hl-over' }, `nicht lesbar: ${r.error}`))
+        ? h('tr', { class: 'broken', 'data-id': r.id }, h('td', { class: 'dim' }, '–'), h('td', { translate: 'no' }, caseButton(r)), h('td', { colspan: '7', class: 'hl-over' }, `nicht lesbar: ${r.error}`))
         : h(
             'tr',
             { 'data-id': r.id },
             h('td', { class: r.digit ? 'pr' : 'pr dim' }, r.digit ? `P${r.digit}` : 'P?'),
-            h('td', { translate: 'no', title: r.title || undefined }, r.id),
+            h('td', { translate: 'no', title: r.title || undefined }, caseButton(r)),
             h('td', { class: 'company', translate: 'no' }, r.company),
             h('td', { class: `hl-${r.ball.hl}` }, ballText(r.ball)),
             cell(r.first),
@@ -264,7 +270,7 @@ function draw() {
       settingsPanel(),
     );
     if (sla.read?.missing) out.push(h('p', { class: 'hint', id: 'sla-missing' }, 'Im Ordner liegt kein Ordner ', h('span', { translate: 'no' }, sla.read.missing), ' der offenen Fälle (Einstellungen).'));
-    out.push(countsLine(), ...table(), h('p', { class: 'dim legend' }, 'PF: Update im Takt für Produktfehler · ✓ erfüllt · ● im Plan · ▲ knapp · ✖ überfällig · ⏸ steht'));
+    out.push(handoverNote(), countsLine(), ...table(), h('p', { class: 'dim legend' }, 'PF: Update im Takt für Produktfehler · ✓ erfüllt · ● im Plan · ▲ knapp · ✖ überfällig · ⏸ steht'));
   }
   main.replaceChildren(...out);
 }
@@ -389,6 +395,95 @@ function levelsBlock() {
         : null,
     ),
     h('div', { class: 'level-row' }, file, h('button', { type: 'button', id: 'sla-import', onclick: () => file.click() }, 'sla-dashboard.json laden …')),
+  );
+}
+
+// ── a case opened in casedesk.html ───────────────────────────────────────────────────────────────────────────────
+//
+// As Enter in Neovim's dashboard: the number of a row opens the case in the reading copy, casedesk.html. The page hands
+// the case folder's handle over a channel of the browser (`casedesk-web.open`); casedesk.html opens it as a folder used
+// before. When no casedesk.html answers, the page offers to open it (beside this file) and hands the case over as soon
+// as it says it is there. Nothing of the case goes into the address, the title or the storage.
+
+const OPEN_CHANNEL = 'casedesk-web.open';
+let openSeq = 0;
+let openChannel = null;
+/** The case waiting for a casedesk.html to answer: `{ id }`, or null. */
+let handover = null;
+/** Who waits for a casedesk.html to say it is there. */
+const hereWaiters = new Set();
+
+function caseChannel() {
+  if (openChannel || typeof BroadcastChannel !== 'function') return openChannel;
+  openChannel = new BroadcastChannel(OPEN_CHANNEL);
+  openChannel.addEventListener('message', (ev) => {
+    const d = ev.data;
+    if (!d || typeof d !== 'object' || d.to !== 'sla') return;
+    if (d.type === 'here') {
+      const waiting = handover;
+      handover = null;
+      for (const w of hereWaiters) w(true);
+      hereWaiters.clear();
+      if (waiting && d.id === null) {
+        // a casedesk.html opened on the offer: the case goes to it now
+        sendCase(waiting.id);
+        draw();
+      }
+    } else if (d.type === 'opened') {
+      if (d.ok) say('Der Fall ist in casedesk.html geöffnet (Tab casedesk).');
+      else if (d.error === 'permission') say('casedesk.html fragt nach dem Zugriff auf den Ordner des Falls: dort auf „Fall öffnen“ klicken.');
+      else say(`casedesk.html hat den Fall nicht geöffnet: ${d.error ?? ''}`);
+    }
+  });
+  return openChannel;
+}
+
+
+/** Whether a casedesk.html answers within `ms`. */
+function casedeskHere(ms) {
+  const c = caseChannel();
+  if (!c) return Promise.resolve(false);
+  return new Promise((resolve) => {
+    const done = (yes) => {
+      clearTimeout(timer);
+      hereWaiters.delete(done);
+      resolve(yes);
+    };
+    const timer = setTimeout(() => done(false), ms);
+    hereWaiters.add(done);
+    c.postMessage({ to: 'casedesk', from: 'sla', type: 'hello', id: `sla-hello-${++openSeq}` });
+  });
+}
+
+function sendCase(id) {
+  const c = sla.read?.cases.find((x) => x.id === id);
+  if (!c?.dir) return say(`Der Ordner von ${id} ist nicht mehr gelesen: Neu lesen (r).`);
+  caseChannel()?.postMessage({ to: 'casedesk', from: 'sla', type: 'open', id: `sla-open-${++openSeq}`, handle: c.dir, short: id });
+  say(`Fall ${id} geht an casedesk.html …`);
+}
+
+async function openCaseRow(id) {
+  if (!caseChannel()) return say('Dieser Browser kann nicht mit casedesk.html sprechen (kein BroadcastChannel).');
+  if (await casedeskHere(800)) return sendCase(id);
+  handover = { id };
+  draw();
+}
+
+/** The offer when no casedesk.html answered: open it, and the case follows. */
+function handoverNote() {
+  if (!handover) return null;
+  return h(
+    'div',
+    { class: 'handover', id: 'sla-handover', role: 'status' },
+    h('span', {}, 'casedesk.html ist nicht offen. '),
+    h('button', { type: 'button', class: 'primary', id: 'sla-open-casedesk', onclick: () => {
+      window.open(new URL('casedesk.html', window.location.href).href, 'casedesk');
+      say('Warte auf casedesk.html: der Fall folgt, sobald die Seite bereit ist.');
+    } }, 'casedesk.html öffnen'),
+    h('button', { type: 'button', id: 'sla-open-cancel', onclick: () => {
+      handover = null;
+      draw();
+    } }, 'Abbrechen'),
   );
 }
 

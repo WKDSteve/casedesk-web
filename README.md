@@ -278,6 +278,9 @@ what is left of its budget (`PF`: the update at the pace of a product defect).
    below its folder of open cases (`Open`, a setting) each case's `.case.json` and newest
    `Research/NN_ActivityStream.md`, and nothing else; Chrome asks once per visit for the permission.
 3. The clocks move on every minute and when the tab comes back; *Neu lesen* (`r`) reads the files again.
+4. The number of a case opens it in the reading copy, as Enter in Neovim: the page hands the case folder to
+   `casedesk.html` over a channel of the browser (`casedesk-web.open`); when none is open, it offers *casedesk.html
+   öffnen* (beside `sla.html`) and the case follows. Chrome may ask there once for the folder.
 
 *Einstellungen* (`s`) folds open above the table: the priorities shown (`1` to `4` switch them), the waiting cases
 hidden (`w`), the order (`o`: most urgent first, by priority, by company) and the name of the folder of open cases;
@@ -288,8 +291,7 @@ kept in `localStorage` as numbers and words of the view, never a case. A case th
 
 The reckoning is casedesk.nvim's (op `sla`, `casedesk.web.sla`: the same core as `:Cases sla`), with the clock and the
 zone of the browser (its transitions from `Intl`, so business hours and summer time count as in Neovim); the numbers
-are the shipped ones of casedesk.nvim unless changed above, read and written by its `casedesk.sla.level_text`. Not yet
-in the page: opening a case from its row.
+are the shipped ones of casedesk.nvim unless changed above, read and written by its `casedesk.sla.level_text`.
 
 ## The probe
 

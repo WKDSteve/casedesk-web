@@ -241,3 +241,67 @@ test('two reckonings close together: the table shows the newer one, also when th
   await page.waitForTimeout(2500);
   expect((await shown(page)).map((r) => (r[0] === '–' ? r.slice(0, 2) : r))).toEqual(want);
 });
+
+/** The case the tests open in casedesk.html: its folder as the stand-in of casedesk.html's tab. */
+const OPENED = { '.case.json': JSON.stringify({ case: '200001', title: 'P2 over the change' }), 'assets/a.log': '2026-03-27 17:00:00 INFO invented\n' };
+
+/**
+ * casedesk.html's tab gets the case folder as its stand-in, and a handle that comes over the channel is that stand-in
+ * again: a structured clone drops the methods of the fakes (a real handle stays whole), as fakeCase does for IndexedDB.
+ */
+async function casedeskTab(target: import('@playwright/test').Page | import('@playwright/test').BrowserContext) {
+  await fakeCase(target as import('@playwright/test').Page, { name: '200001', tree: OPENED });
+  await target.addInitScript(() => {
+    const add = BroadcastChannel.prototype.addEventListener;
+    BroadcastChannel.prototype.addEventListener = function (this: BroadcastChannel, type: string, fn: EventListenerOrEventListenerObject, o?: boolean | AddEventListenerOptions) {
+      if (type !== 'message' || typeof fn !== 'function') return add.call(this, type, fn, o);
+      return add.call(this, type, async (ev: Event) => {
+        const d = (ev as MessageEvent).data as Record<string, unknown> | null;
+        const handle = d?.handle as { kind?: string; name?: string } | undefined;
+        if (handle?.kind === 'directory' && typeof (handle as { values?: unknown }).values !== 'function') {
+          const root = await (window as unknown as { showDirectoryPicker(): Promise<unknown> }).showDirectoryPicker();
+          return fn({ data: { ...d, handle: root } } as unknown as Event);
+        }
+        return fn(ev);
+      }, o);
+    } as typeof BroadcastChannel.prototype.addEventListener;
+  });
+}
+
+test('a case number opens the case in casedesk.html, which is open in another tab', async ({ page, context }) => {
+  await page.clock.setFixedTime(new Date((SUMMER.now as number) * 1000));
+  const other = await context.newPage();
+  await casedeskTab(other);
+  await other.goto(pageUrl('casedesk.html'));
+  await expect(other.locator('body')).toHaveAttribute('data-state', 'ready', { timeout: 30_000 });
+
+  await fakeCase(page, { name: 'Cases', tree: slaTree(SUMMER), writable: true });
+  await page.goto(pageUrl('sla.html'));
+  await expect(page.locator('body')).toHaveAttribute('data-state', 'ready', { timeout: 30_000 });
+  await page.locator('#sla-pick').click();
+  await page.getByRole('button', { name: 'Fall 200001 in casedesk.html öffnen' }).click();
+  await expect(page.locator('#sla-status')).toContainText('in casedesk.html geöffnet');
+  await expect(page.locator('#sla-handover')).toHaveCount(0);
+  await expect(other).toHaveURL(/#view=case$/);
+  await expect(other.locator('#where')).toContainText('200001');
+  // the address and the title name the view, never the case
+  expect(other.url()).not.toContain('200001');
+  expect(await other.title()).not.toContain('200001');
+});
+
+test('without casedesk.html the page offers to open it, and the case follows once it is there', async ({ page, context }) => {
+  await page.clock.setFixedTime(new Date((SUMMER.now as number) * 1000));
+  // the tab casedesk.html opens in gets the case folder (a script of the context reaches the new tab before its page)
+  await casedeskTab(context);
+  await fakeCase(page, { name: 'Cases', tree: slaTree(SUMMER), writable: true });
+  await page.goto(pageUrl('sla.html'));
+  await expect(page.locator('body')).toHaveAttribute('data-state', 'ready', { timeout: 30_000 });
+  await page.locator('#sla-pick').click();
+  await page.getByRole('button', { name: 'Fall 200001 in casedesk.html öffnen' }).click();
+  await expect(page.locator('#sla-handover')).toContainText('casedesk.html ist nicht offen');
+  const [opened] = await Promise.all([context.waitForEvent('page'), page.locator('#sla-open-casedesk').click()]);
+  await expect(opened.locator('body')).toHaveAttribute('data-state', 'ready', { timeout: 30_000 });
+  await expect(opened).toHaveURL(/#view=case$/);
+  await expect(opened.locator('#where')).toContainText('200001');
+  await expect(page.locator('#sla-handover')).toHaveCount(0);
+});

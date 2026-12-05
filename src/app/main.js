@@ -5187,6 +5187,50 @@ function navStart() {
   return first;
 }
 
+// ── a case handed over by sla.html ───────────────────────────────────────────────────────────────────────────────
+//
+// sla.html opens a case from its row here (as Enter in Neovim's dashboard): over a channel of the browser
+// (`casedesk-web.open`, the origin file:// of both pages) it hands the folder's handle, which this page opens as a folder
+// used before. Nothing of the case goes into the address, the title or the storage beyond the handle in the list of
+// folders used, as for every case opened. A handle the browser does not let this page read yet needs a click here.
+
+const OPEN_CHANNEL = 'casedesk-web.open';
+
+function listenForCases() {
+  if (typeof BroadcastChannel !== 'function') return;
+  const channel = new BroadcastChannel(OPEN_CHANNEL);
+  const reply = (body) => channel.postMessage({ to: 'sla', from: 'casedesk', ...body });
+  channel.addEventListener('message', async (ev) => {
+    const d = ev.data;
+    if (!d || typeof d !== 'object' || d.to !== 'casedesk') return;
+    if (d.type === 'hello') return reply({ type: 'here', id: d.id ?? null });
+    if (d.type !== 'open') return;
+    const handle = d.handle;
+    if (!handle || handle.kind !== 'directory' || typeof handle.values !== 'function') return reply({ type: 'opened', id: d.id, ok: false, error: 'kein Ordner' });
+    const short = typeof d.short === 'string' && /^[\w.-]{1,64}$/.test(d.short) ? d.short : null;
+    const area = typeof d.area === 'string' && /^[\w.-]{1,64}$/.test(d.area) ? d.area : null;
+    const go = async () => {
+      const id = await rememberFolder(handle);
+      await useFolder(handle, short && area ? { area, short } : null, id);
+    };
+    if ((await permissionOf(handle, 'read')) === 'granted') {
+      await go();
+      say(`Fall ${short ?? handle.name} aus sla.html geöffnet`);
+      return reply({ type: 'opened', id: d.id, ok: true });
+    }
+    // the browser asks for the permission only after a click on this page
+    const open = h('button', { type: 'button', class: 'primary', id: 'handed-open', onclick: async () => {
+      if ((await grantAccess(handle, 'read')) !== 'granted') return say('Zugriff nicht erlaubt: der Fall bleibt zu.');
+      $('dialog').close();
+      await go();
+    } }, 'Fall öffnen');
+    dialog('Fall aus sla.html', h('div', {}, h('p', {}, 'sla.html übergibt den Fall ', nt(short ?? handle.name), '. Chrome fragt einmal nach dem Zugriff auf seinen Ordner.'), h('div', { class: 'buttons' }, open)));
+    reply({ type: 'opened', id: d.id, ok: false, error: 'permission' });
+  });
+  // a page that waits for this one learns that it is there
+  reply({ type: 'here', id: null });
+}
+
 /** Draw the view of a reload, unless the person went elsewhere while the core started. */
 async function navResume(first) {
   if (first && navShown === first) await restoreView(first);
@@ -5237,6 +5281,7 @@ async function main() {
   // the cases of the work repo, when the browser still allows reading it (a reload; after a restart it asks: a click)
   if (st.work?.permission === 'granted') await loadCases();
   await navResume(first);
+  listenForCases();
 }
 
 main();
