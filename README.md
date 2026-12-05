@@ -281,12 +281,15 @@ what is left of its budget (`PF`: the update at the pace of a product defect).
 
 *Einstellungen* (`s`) folds open above the table: the priorities shown (`1` to `4` switch them), the waiting cases
 hidden (`w`), the order (`o`: most urgent first, by priority, by company) and the name of the folder of open cases;
-kept in `localStorage`, never a case. A case that cannot be read is a row with why.
+below them the SLA numbers of each priority, typed and shown as in Neovim (`4h 3d/2w 6w`: first response, update
+without/with a product defect, fix; `1bd` is a business day), with *geändert* and *Zurücksetzen*, the warning threshold
+in per cent, and *sla-dashboard.json laden …* to take the file of Neovim (its numbers, threshold and view). All of it is
+kept in `localStorage` as numbers and words of the view, never a case. A case that cannot be read is a row with why.
 
 The reckoning is casedesk.nvim's (op `sla`, `casedesk.web.sla`: the same core as `:Cases sla`), with the clock and the
-zone of the browser (its transitions from `Intl`, so business hours and summer time count as in Neovim); the SLA
-numbers and the warning threshold are the shipped ones of casedesk.nvim. Not yet in the page: SLA numbers of one's own,
-and opening a case from its row.
+zone of the browser (its transitions from `Intl`, so business hours and summer time count as in Neovim); the numbers
+are the shipped ones of casedesk.nvim unless changed above, read and written by its `casedesk.sla.level_text`. Not yet
+in the page: opening a case from its row.
 
 ## The probe
 

@@ -7,11 +7,31 @@
 export const SLA_SORTS = { urgent: 'dringendste zuerst', priority: 'nach Priorität', company: 'nach Firma' };
 
 /** The settings of the view (localStorage; never a case). */
-export const SLA_DEFAULTS = { priorities: ['1', '2', '3', '4'], hideWaiting: false, sort: 'urgent', open: 'Open', expanded: false };
+export const SLA_DEFAULTS = { priorities: ['1', '2', '3', '4'], hideWaiting: false, sort: 'urgent', open: 'Open', expanded: false, levels: {}, warnAt: 0.25 };
+
+/** The most seconds an own SLA value may be (as casedesk.sla.level_text: longer than any contract). */
+const MAX_SLA_SECONDS = 5 * 52 * 7 * 86400;
+const slaSeconds = (v) => Number.isInteger(v) && v >= 1 && v <= MAX_SLA_SECONDS;
+
+/** Own SLA values as kept (`{ [digit]: { first_response?, cadence?, fix? } }`, seconds): a wrong field is left out. */
+export function readSlaLevels(raw) {
+  const out = {};
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return out;
+  for (const d of ['1', '2', '3', '4']) {
+    const v = raw[d];
+    if (typeof v !== 'object' || v === null) continue;
+    const clean = {};
+    if (slaSeconds(v.first_response)) clean.first_response = v.first_response;
+    if (slaSeconds(v.fix)) clean.fix = v.fix;
+    if (Array.isArray(v.cadence) && slaSeconds(v.cadence[0])) clean.cadence = slaSeconds(v.cadence[1]) ? [v.cadence[0], v.cadence[1]] : [v.cadence[0]];
+    if (Object.keys(clean).length) out[d] = clean;
+  }
+  return out;
+}
 
 /** The settings as kept, checked field by field; anything else is the default. */
 export function readSlaSettings(raw) {
-  const s = { ...SLA_DEFAULTS, priorities: [...SLA_DEFAULTS.priorities] };
+  const s = { ...SLA_DEFAULTS, priorities: [...SLA_DEFAULTS.priorities], levels: {} };
   if (typeof raw !== 'object' || raw === null) return s;
   if (Array.isArray(raw.priorities)) s.priorities = ['1', '2', '3', '4'].filter((d) => raw.priorities.includes(d));
   if (typeof raw.hideWaiting === 'boolean') s.hideWaiting = raw.hideWaiting;
@@ -19,6 +39,8 @@ export function readSlaSettings(raw) {
   // the name of the folder of the open cases: one name, no path
   if (typeof raw.open === 'string' && /^[^/\\:*?"<>|]{1,64}$/.test(raw.open) && raw.open !== '.' && raw.open !== '..') s.open = raw.open;
   if (typeof raw.expanded === 'boolean') s.expanded = raw.expanded;
+  s.levels = readSlaLevels(raw.levels);
+  if (typeof raw.warnAt === 'number' && raw.warnAt > 0 && raw.warnAt < 1) s.warnAt = raw.warnAt;
   return s;
 }
 

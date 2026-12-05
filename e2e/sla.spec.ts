@@ -35,11 +35,11 @@ const SUMMER = {
 };
 
 /** The rows the door gives for a request, in Node, written as the page writes them. */
-async function expected(request: Record<string, unknown>): Promise<string[][]> {
+async function expected(request: Record<string, unknown>, extra: Record<string, unknown> = {}): Promise<string[][]> {
   const engine = await WebEngine.create({ factory: new LuaFactory(), bundle: await bundle() });
   try {
     const { params, blobs } = slaDoor(request);
-    const r = engine.call('sla', JSON.stringify({ params }), blobs);
+    const r = engine.call('sla', JSON.stringify({ params: { ...params, ...extra } }), blobs);
     expect(r.code, r.text).toBeNull();
     const rows = JSON.parse(r.text).rows as Row[];
     return rows.map((row) =>
@@ -156,4 +156,58 @@ test('every control is a target of at least 24 px, every field writes 16 px (sta
   await expect(page.locator('#sla-table tbody tr')).toHaveCount((SUMMER.cases as unknown[]).length);
   await page.locator('#sla-settings summary').click();
   expect(await problems(), 'table and settings').toEqual([]);
+});
+
+test('own SLA values typed as in Neovim, the warning threshold, an sla-dashboard.json of Neovim; kept as numbers only', async ({ page }) => {
+  await page.clock.setFixedTime(new Date((SUMMER.now as number) * 1000));
+  await fakeCase(page, { name: 'Cases', tree: slaTree(SUMMER), writable: true });
+  await page.goto(pageUrl('sla.html'));
+  await expect(page.locator('body')).toHaveAttribute('data-state', 'ready', { timeout: 30_000 });
+  await page.locator('#sla-pick').click();
+  const rows = page.locator('#sla-table tbody tr');
+  await expect(rows).toHaveCount((SUMMER.cases as unknown[]).length);
+  const view = { view: { priorities: ['1', '2', '3', '4'], hide_waiting: false, sort: 'urgent' } };
+  const same = async (extra: Record<string, unknown>) => {
+    const want = await expected({ ...SUMMER, ...view }, extra);
+    await expect.poll(async () => JSON.stringify((await shown(page)).map((r) => (r[0] === '–' ? r.slice(0, 2) : r)))).toBe(JSON.stringify(want));
+  };
+  await page.locator('#sla-settings summary').click();
+  await expect(page.locator('#sla-level-2')).toHaveValue('2h 6h 3bd');
+
+  // P2 with a fix of two minutes: as the core reckons with the same own values
+  await page.locator('#sla-level-2').fill('2h 6h 2m');
+  await page.locator('#sla-level-2').dispatchEvent('change');
+  await expect(page.locator('#sla-level-2-changed')).toHaveText('geändert');
+  await same({ overrides: { 2: { first_response: 7200, cadence: [21600], fix: 120 } }, warn_at: 0.25 });
+  // a line the core cannot read: its reason at the field, nothing changes
+  await page.locator('#sla-level-3').fill('4h');
+  await page.locator('#sla-level-3').dispatchEvent('change');
+  await expect(page.locator('#sla-level-3-error')).toContainText('drei Werte');
+  await expect(page.locator('#sla-level-3')).toHaveAttribute('aria-invalid', 'true');
+  // back to the values of casedesk.nvim; then a threshold of 50 %
+  await page.locator('#sla-reset-2').click();
+  await expect(page.locator('#sla-level-2')).toHaveValue('2h 6h 3bd');
+  await page.locator('#sla-warn').fill('50');
+  await page.locator('#sla-warn').dispatchEvent('change');
+  await same({ warn_at: 0.5 });
+  await page.locator('#sla-warn').fill('0');
+  await page.locator('#sla-warn').dispatchEvent('change');
+  await expect(page.locator('#sla-warn-error')).toBeVisible();
+
+  // an sla-dashboard.json of Neovim: its values, threshold and view
+  const file = JSON.stringify({ sla: { 3: { first_response: 3600, cadence: [86400], fix: 604800 } }, warn_at: 0.4, view: { priorities: ['2', '3'], hide_waiting: false, sort: 'priority' } });
+  await page.locator('#sla-import-file').setInputFiles({ name: 'sla-dashboard.json', mimeType: 'application/json', buffer: Buffer.from(file) });
+  await expect(page.locator('#sla-status')).toContainText('sla-dashboard.json übernommen');
+  await expect(page.locator('#sla-level-3')).toHaveValue('1h 1d 1w');
+  await expect(page.locator('#sla-warn')).toHaveValue('40');
+  const imported = await expected({ ...SUMMER, view: { priorities: ['2', '3'], hide_waiting: false, sort: 'priority' } }, { overrides: { 3: { first_response: 3600, cadence: [86400], fix: 604800 } }, warn_at: 0.4 });
+  await expect.poll(async () => JSON.stringify((await shown(page)).map((r) => (r[0] === '–' ? r.slice(0, 2) : r)))).toBe(JSON.stringify(imported));
+
+  // kept: numbers and the view, over a reload; no case
+  const kept = await page.evaluate(() => localStorage.getItem('casedesk-web.sla') ?? '');
+  expect(JSON.parse(kept).levels).toEqual({ 3: { first_response: 3600, cadence: [86400], fix: 604800 } });
+  for (const s of ['Alpha', '200001', 'Assigned']) expect(kept).not.toContain(s);
+  await page.reload();
+  await expect(page.locator('body')).toHaveAttribute('data-state', 'ready', { timeout: 30_000 });
+  await expect.poll(async () => JSON.stringify((await shown(page)).map((r) => (r[0] === '–' ? r.slice(0, 2) : r)))).toBe(JSON.stringify(imported));
 });

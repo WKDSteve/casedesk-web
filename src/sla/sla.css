@@ -194,3 +194,32 @@ input[type='checkbox'] {
 body[data-busy] #sla-main {
   opacity: 0.7;
 }
+
+/* own SLA values and the warning threshold, in the settings */
+.levels {
+  flex-basis: 100%;
+  display: grid;
+  gap: 0.3rem;
+  padding-block-start: 0.4rem;
+  border-block-start: 1px solid var(--line);
+}
+
+.level-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.3rem 0.6rem;
+}
+
+.level-row label {
+  min-inline-size: 9rem;
+}
+
+#sla-warn {
+  inline-size: 5em;
+}
+
+.field-error {
+  flex-basis: 100%;
+  margin: 0;
+}

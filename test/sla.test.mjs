@@ -9,7 +9,13 @@ describe('sla.html, the parts without the page', () => {
   test('the settings: field by field, anything else the default', () => {
     assert.deepEqual(readSlaSettings(null), SLA_DEFAULTS);
     const s = readSlaSettings({ priorities: ['3', '9', '1'], hideWaiting: true, sort: 'company', open: 'Offen', expanded: true, case: '123' });
-    assert.deepEqual(s, { priorities: ['1', '3'], hideWaiting: true, sort: 'company', open: 'Offen', expanded: true });
+    assert.deepEqual(s, { priorities: ['1', '3'], hideWaiting: true, sort: 'company', open: 'Offen', expanded: true, levels: {}, warnAt: 0.25 });
+    // own SLA values in seconds and the warning threshold; a wrong field is left out
+    const own = readSlaSettings({ levels: { 2: { first_response: 3600, cadence: [7200, 'x'], fix: -1 }, 7: { fix: 60 }, 3: { fix: 1.5 } }, warnAt: 0.4 });
+    assert.deepEqual(own.levels, { 2: { first_response: 3600, cadence: [7200] } });
+    assert.equal(own.warnAt, 0.4);
+    for (const warnAt of [0, 1, '0.3', 2]) assert.equal(readSlaSettings({ warnAt }).warnAt, 0.25, String(warnAt));
+    assert.deepEqual(readSlaSettings({ levels: [1, 2] }).levels, {});
     for (const open of ['../x', 'a/b', '', '.', 'C:']) assert.equal(readSlaSettings({ open }).open, 'Open', open);
     assert.equal(readSlaSettings({ sort: 'random' }).sort, 'urgent');
   });

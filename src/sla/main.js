@@ -25,6 +25,7 @@ const sla = {
   folder: null, // { handle, name, permission }
   read: null, // { at, cases: [{ id, sidecar?: Uint8Array, stream?: Uint8Array }], missing?: string }
   answer: null,
+  levelList: null, // the levels as the door writes them (door `sla_levels`, `list`)
   settings: SLA_DEFAULTS,
   timer: 0,
 };
@@ -135,10 +136,9 @@ async function reckon() {
     return out;
   });
   const s = sla.settings;
-  const r = await sla.engine.call('sla', { now: nowS, zone: zone(nowS), cases, view: { priorities: s.priorities, hide_waiting: s.hideWaiting, sort: s.sort } }, blobs);
-  const doc = JSON.parse(r.text);
-  if (r.code) throw new Error(`${r.code}: ${doc.message}`);
-  sla.answer = doc;
+  const own = Object.keys(s.levels).length ? { overrides: s.levels } : {};
+  sla.answer = await door('sla', { now: nowS, zone: zone(nowS), cases, ...own, warn_at: s.warnAt, view: { priorities: s.priorities, hide_waiting: s.hideWaiting, sort: s.sort } }, blobs);
+  sla.levelList = (await door('sla_levels', { op: 'list', overrides: s.levels })).levels;
   draw();
 }
 
@@ -191,6 +191,7 @@ function settingsPanel() {
     } },
     h('summary', {}, 'Einstellungen ', h('span', { class: 'dim', id: 'sla-settings-summary' }, summary), h('span', { class: 'dim' }, ' (s)')),
     h('div', { class: 'settings-body' }, prios, h('span', { class: 'dim' }, '(1–4)'), waiting, h('span', { class: 'dim' }, '(w)'), h('label', { for: 'sla-sort' }, 'Reihenfolge '), sort, h('span', { class: 'dim' }, '(o)'), h('label', { for: 'sla-open' }, 'Ordner der offenen Fälle '), open),
+    levelsBlock(),
   );
   return details;
 }
@@ -258,6 +259,129 @@ function draw() {
     out.push(countsLine(), ...table(), h('p', { class: 'dim legend' }, 'PF: Update im Takt für Produktfehler · ✓ erfüllt · ● im Plan · ▲ knapp · ✖ überfällig · ⏸ steht'));
   }
   main.replaceChildren(...out);
+}
+
+// ── own SLA values and the warning threshold ─────────────────────────────────────────────────────────────────────
+//
+// Typed and shown as in Neovim (door `sla_levels`, `casedesk.sla.level_text`): one line per priority, `4h 3d/2w 6w`
+// (first response, update without/with a product defect, fix). Kept as seconds in the settings of the view; an
+// `sla-dashboard.json` of Neovim can be loaded by hand.
+
+/** One call of the door; an error answer throws. */
+async function door(method, params, blobs) {
+  const r = await sla.engine.call(method, params, blobs);
+  const doc = JSON.parse(r.text);
+  if (r.code) throw new Error(`${r.code}: ${doc.message}`);
+  return doc;
+}
+
+/** Say at a field what is wrong: the text after it, `aria-invalid`, the field described by it. */
+function fieldError(input, text) {
+  clearFieldError(input);
+  const id = `${input.id}-error`;
+  input.setAttribute('aria-invalid', 'true');
+  input.setAttribute('aria-describedby', id);
+  input.after(h('p', { class: 'field-error hl-over', id, role: 'alert' }, text));
+}
+
+function clearFieldError(input) {
+  input.removeAttribute('aria-invalid');
+  input.removeAttribute('aria-describedby');
+  document.getElementById(`${input.id}-error`)?.remove();
+}
+
+/** The reason of the core, without the code in front. */
+const reason = (e) => errText(e).replace(/^Error: (bad_request: )?/, '');
+
+async function setLevel(digit, input) {
+  clearFieldError(input);
+  try {
+    const r = await door('sla_levels', { op: 'parse', text: input.value });
+    sla.settings.levels = { ...sla.settings.levels, [digit]: r.level };
+    saveSettings();
+    await redraw();
+    say(`P${digit}: eigene SLA-Werte übernommen`);
+  } catch (e) {
+    fieldError(input, reason(e));
+  }
+}
+
+async function resetLevel(digit) {
+  const { [digit]: _gone, ...rest } = sla.settings.levels;
+  sla.settings.levels = rest;
+  saveSettings();
+  await redraw();
+  say(`P${digit}: die SLA-Werte von casedesk.nvim`);
+}
+
+async function setWarn(input) {
+  clearFieldError(input);
+  const v = Number(input.value);
+  if (!Number.isInteger(v) || v < 1 || v > 99) return fieldError(input, 'Eine ganze Zahl von 1 bis 99.');
+  sla.settings.warnAt = v / 100;
+  saveSettings();
+  await redraw();
+}
+
+/** An `sla-dashboard.json` of Neovim, picked by hand: its values, its threshold and its view, checked by the door. */
+async function importFile(input) {
+  const file = input.files?.[0];
+  input.value = '';
+  if (!file) return;
+  if (file.size > 1024 * 1024) return say(`${file.name}: zu groß für eine sla-dashboard.json`);
+  try {
+    const r = await door('sla_levels', { op: 'import', blob: 1 }, [new Uint8Array(await file.arrayBuffer())]);
+    const s = sla.settings;
+    s.levels = readSlaLevels(r.overrides);
+    if (typeof r.warn_at === 'number') s.warnAt = r.warn_at;
+    const v = r.view ?? {};
+    if (Array.isArray(v.priorities)) s.priorities = v.priorities;
+    if (typeof v.hide_waiting === 'boolean') s.hideWaiting = v.hide_waiting;
+    if (typeof v.sort === 'string' && Object.hasOwn(SLA_SORTS, v.sort)) s.sort = v.sort;
+    saveSettings();
+    await redraw();
+    say(`${file.name} übernommen: ${Object.keys(s.levels).length} Prioritäten mit eigenen Werten`);
+  } catch (e) {
+    say(`${file.name} nicht übernommen: ${reason(e)}`);
+  }
+}
+
+function levelsBlock() {
+  const s = sla.settings;
+  const rows = (sla.levelList ?? []).map((l) => {
+    const input = h('input', { type: 'text', id: `sla-level-${l.digit}`, value: l.text, size: '18', autocomplete: 'off', spellcheck: 'false', translate: 'no', onchange: (ev) => setLevel(l.digit, ev.target) });
+    return h(
+      'div',
+      { class: 'level-row' },
+      h('label', { for: input.id }, `P${l.digit} `, h('span', { class: 'dim', translate: 'no' }, l.label)),
+      input,
+      l.changed ? h('span', { class: 'hl-warn', id: `sla-level-${l.digit}-changed` }, 'geändert') : null,
+      l.changed ? h('button', { type: 'button', id: `sla-reset-${l.digit}`, onclick: () => resetLevel(l.digit) }, 'Zurücksetzen') : null,
+    );
+  });
+  const warn = h('input', { type: 'number', id: 'sla-warn', min: '1', max: '99', step: '1', inputmode: 'numeric', value: String(Math.round(s.warnAt * 100)), onchange: (ev) => setWarn(ev.target) });
+  const file = h('input', { type: 'file', id: 'sla-import-file', accept: '.json,application/json', hidden: true, onchange: (ev) => importFile(ev.target) });
+  return h(
+    'div',
+    { class: 'levels' },
+    h('p', { class: 'dim small' }, 'SLA-Werte je Priorität wie in Neovim: Erstreaktion, Rückmeldung (ohne/mit Produktfehler), Korrektur, etwa 4h 3d/2w 6w (1bd ist ein Geschäftstag).'),
+    rows,
+    h(
+      'div',
+      { class: 'level-row' },
+      h('label', { for: 'sla-warn' }, 'Warnschwelle '),
+      warn,
+      h('span', {}, ' % des Budgets'),
+      s.warnAt !== SLA_DEFAULTS.warnAt
+        ? h('button', { type: 'button', id: 'sla-warn-reset', onclick: () => {
+            s.warnAt = SLA_DEFAULTS.warnAt;
+            saveSettings();
+            redraw();
+          } }, 'Zurücksetzen')
+        : null,
+    ),
+    h('div', { class: 'level-row' }, file, h('button', { type: 'button', id: 'sla-import', onclick: () => file.click() }, 'sla-dashboard.json laden …')),
+  );
 }
 
 // ── the folder, the clock, the keys ──────────────────────────────────────────────────────────────────────────────
