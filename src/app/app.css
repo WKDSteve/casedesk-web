@@ -1555,3 +1555,119 @@ kbd {
 .time-send {
   margin-block-start: 0.75rem;
 }
+
+/* ── the timeline of a log: lanes of bars, errors and warnings, events, the axis ── */
+.timeline {
+  margin: 0.25rem 0.75rem 0.5rem;
+}
+
+.timeline figcaption {
+  font-size: 0.85em;
+  margin-block-end: 0.2rem;
+}
+
+.tl-row {
+  display: grid;
+  grid-template-columns: 7rem 1fr;
+  align-items: end;
+  gap: 0.5rem;
+}
+
+.tl-label {
+  overflow: hidden;
+  color: var(--dim);
+  font-size: 0.8em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tl-track {
+  position: relative;
+}
+
+.tl-lane {
+  block-size: 2.2rem;
+  border-block-end: 1px solid var(--line);
+}
+
+.tl-levels {
+  block-size: 0.9rem;
+}
+
+.tl-marks {
+  block-size: 24px;
+}
+
+.tl-axis {
+  block-size: 1.1rem;
+}
+
+.tl-bar,
+.tl-level {
+  position: absolute;
+  inset-block-end: 0;
+  border-radius: 1px;
+}
+
+.tl-bar {
+  background: var(--accent);
+  opacity: 0.6;
+}
+
+.tl-level.kind-error {
+  background: var(--error);
+}
+
+.tl-level.kind-warn {
+  background: var(--warn);
+}
+
+/* a mark is a target of 24 px; what shows is the dot inside it */
+.tl-mark {
+  position: absolute;
+  inset-block-start: 0;
+  inline-size: 24px;
+  block-size: 24px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.tl-mark::before {
+  content: '';
+  position: absolute;
+  inset: 7px;
+  border-radius: 50%;
+  background: var(--dim);
+}
+
+.tl-mark.kind-error::before {
+  background: var(--error);
+}
+
+.tl-mark.kind-known::before {
+  background: var(--known);
+}
+
+.tl-mark.kind-gap::before {
+  border-radius: 1px;
+  background: var(--gap);
+}
+
+.tl-mark.kind-slow::before {
+  background: var(--warn);
+}
+
+.tl-mark:focus-visible {
+  outline: 2px solid var(--accent);
+}
+
+.tl-tick {
+  position: absolute;
+  inset-block-start: 0;
+  color: var(--dim);
+  font-size: 0.75em;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}

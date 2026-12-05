@@ -303,6 +303,35 @@ describe('the door in wasmoon', () => {
     assert.equal(call('sla', { ...first.params, cases: [{ id: '1', sidecar: 9 }] }).code, 'bad_request');
   });
 
+  test('timeline: the columns, the dates over midnight, the events with their entries; a lane per log of a merge', () => {
+    ok('open', { logs: [{ name: 'twoday-import.log', blob: 1 }], catalog: { blob: 2 } }, [fx['twoday-import.log'], CATALOG]);
+    const t = ok('timeline', {}).timeline;
+    assert.equal(t.mode, 'original');
+    assert.ok(t.buckets.length >= 2 && t.buckets.length <= 60, `${t.buckets.length} columns`);
+    assert.equal(t.buckets.reduce((n, b) => n + b.n, 0), t.total, 'every timed entry in a column');
+    // the times are on the log's own clock (ms, read as UTC): the first and the last column lie on two days
+    assert.notEqual(Math.floor(t.from / 86400000), Math.floor((t.to - 1) / 86400000), 'the log spans midnight');
+    assert.equal(t.errors, t.buckets.reduce((n, b) => n + b.errors, 0));
+    for (const ev of t.events) {
+      assert.ok(['error', 'known', 'gap', 'session_start', 'session_end', 'slow'].includes(ev.kind), ev.kind);
+      assert.ok(Number.isInteger(ev.pos) && ev.pos >= 1, 'an event names its entry');
+    }
+    assert.ok(t.events.some((ev) => ev.kind === 'gap'), 'the night is a gap');
+    const few = ok('timeline', { tz: 'utc', columns: 6 }).timeline;
+    assert.equal(few.mode, 'utc');
+    assert.ok(few.buckets.length <= 6);
+    // a merge: a lane per log
+    ok('open', { logs: [{ name: 'merge-fileservice.log', blob: 1 }, { name: 'merge-gateway.log', blob: 2 }] }, [fx['merge-fileservice.log'], fx['merge-gateway.log']]);
+    const m = ok('timeline', {}).timeline;
+    assert.equal(m.tags.length, 2);
+    assert.ok(m.buckets.some((b) => b.by_tag && Object.keys(b.by_tag).length));
+    assert.equal(call('timeline', { tz: 'local' }).code, 'bad_request');
+    assert.equal(call('timeline', { columns: 0 }).code, 'bad_request');
+    // a log without a time has no timeline
+    ok('open', { logs: [{ name: 'plain.log', blob: 1 }] }, ['no time here\nnor here\n']);
+    assert.equal(ok('timeline', {}).timeline, null);
+  });
+
   test('zip: its directory, safe names only, the refusals, and where a member lies', () => {
     const DATE = (2026 - 1980) * 512 + 12 * 32 + 1; // 2026-12-01
     const big = 'A'.repeat(3 * 1024 * 1024);
@@ -655,6 +684,8 @@ function scenario() {
   for (const [name, text] of logs.sort()) {
     calls.push({ method: 'open', params: { logs: [{ name, blob: 1 }], catalog: { blob: 2 } }, blobs: [text, CATALOG] });
     calls.push({ method: 'view', params: {}, unfold: 2 });
+    calls.push({ method: 'timeline', params: {} });
+    calls.push({ method: 'timeline', params: { tz: 'utc', columns: 12 } });
     calls.push({ method: 'view', params: { time: 'utc', repeats: false } });
     calls.push({ method: 'view', params: { time: 'relative', filters: [{ field: 'text', raw: '!/^%s*$/' }] } });
     calls.push({ method: 'children', params: { ids: [], mode: 'all' } });
@@ -667,6 +698,7 @@ function scenario() {
     blobs: [fx['merge-fileservice.log'], fx['merge-gateway.log']],
   });
   calls.push({ method: 'view', params: { time: 'utc' }, unfold: 1 });
+  calls.push({ method: 'timeline', params: {} });
   calls.push({ method: 'original', params: { from: 1, to: 3, file: 2 } });
   calls.push({ method: 'case_layout', params: {} });
   calls.push({ method: 'cases', params: { found: FOUND }, blobs: FOUND_BLOBS });

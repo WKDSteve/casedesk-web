@@ -3,7 +3,7 @@
 
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
-import { baseOf, SHAPES, shapeStrokes, columnName, fileKind, fitScale, joinPath, parentOf, zoomStep, fileTimes, findCaseFolders, formatNumber, formatSize, formatWhen, inPool, relativePath, listTree, pageLocale, KeyReader, keyName, knownRefs, linkKind, listFiles, pieces, readNavState, viewHash, viewTitle, sameNavView, NAV_VERSION, rangeOf, shiftAnchor, dayOffsets, hoursText, dayDate, zipRows, timeRangeOf, clockMinutes, chosenDoc, MAX_TIME_DAYS, shiftFree } from '../src/app/util.js';
+import { baseOf, SHAPES, shapeStrokes, columnName, fileKind, fitScale, joinPath, parentOf, zoomStep, fileTimes, findCaseFolders, formatNumber, formatSize, formatWhen, inPool, relativePath, listTree, pageLocale, KeyReader, keyName, knownRefs, linkKind, listFiles, pieces, readNavState, viewHash, viewTitle, sameNavView, NAV_VERSION, rangeOf, shiftAnchor, dayOffsets, hoursText, dayDate, zipRows, timeRangeOf, clockMinutes, chosenDoc, MAX_TIME_DAYS, shiftFree, timelineLayout, timelineClock } from '../src/app/util.js';
 
 
 describe('the files of a folder', () => {
@@ -331,6 +331,49 @@ describe('the entries of the browser history', () => {
     assert.ok(!sameNavView(caseState, { ...caseState, file: 'Research/Diagrams/other.png' }));
     assert.ok(!sameNavView(caseState, { ...caseState, token: 't-2' }));
     assert.ok(!sameNavView(null, caseState));
+  });
+});
+
+describe('the timeline of a log', () => {
+  const H = 3600000;
+  /** An invented model: four columns of an hour from 22:00 over midnight, two logs, an error and a gap. */
+  const T = {
+    mode: 'original',
+    from: 22 * H,
+    to: 26 * H,
+    step: H,
+    buckets: [
+      { from: 22 * H, n: 4, errors: 1, warns: 0, by_tag: { A: 3, B: 1 } },
+      { from: 23 * H, n: 0, errors: 0, warns: 0 },
+      { from: 24 * H, n: 2, errors: 0, warns: 2, by_tag: { B: 2 } },
+      { from: 25 * H, n: 1, errors: 0, warns: 0, by_tag: { A: 1 } },
+    ],
+    max: 4,
+    tags: ['A', 'B'],
+    events: [
+      { kind: 'error', t: 22 * H + 30 * 60000, pos: 2, text: 'boom', count: 1 },
+      { kind: 'gap', t: 22 * H + 45 * 60000, t_end: 24 * H, pos: 4, text: '1 h 15 min', count: 1 },
+    ],
+    total: 7,
+  };
+
+  test('a lane per log with its bars, the errors and warnings, the marks, the axis with the day at midnight', () => {
+    const lay = timelineLayout(T, { labels: 4 });
+    assert.deepEqual(lay.lanes.map((l) => l.tag), ['A', 'B']);
+    assert.deepEqual(lay.lanes[0].bars.map((b) => [b.i, b.n, b.x, b.w, b.h]), [[0, 3, 0, 25, 100], [3, 1, 75, 25, (1 / 3) * 100]]);
+    assert.deepEqual(lay.lanes[1].bars.map((b) => [b.i, b.n]), [[0, 1], [2, 2]]);
+    assert.deepEqual(lay.levels.map((l) => [l.i, l.kind]), [[0, 'error'], [2, 'warn']]);
+    assert.deepEqual(lay.marks.map((m) => [m.kind, m.x, m.pos]), [['error', 12.5, 2], ['gap', 18.75, 4]]);
+    assert.deepEqual(lay.ticks.map((k) => k.text), ['01.01. 22:00', '23:00', '02.01. 00:00', '01:00']);
+  });
+
+  test('one lane without logs; nothing without columns; a log without dates, and the time since the first entry', () => {
+    const one = timelineLayout({ ...T, tags: undefined });
+    assert.deepEqual(one.lanes.map((l) => [l.tag, l.bars.length]), [[null, 3]]);
+    assert.deepEqual(timelineLayout({ buckets: [] }), { lanes: [], levels: [], marks: [], ticks: [] });
+    assert.equal(timelineClock(25 * H, 'original', { undated: true, withDay: true }), 'Tag 2 01:00');
+    assert.equal(timelineClock(65 * 60000, 'relative', { withDay: true }), '+1:05');
+    assert.equal(timelineClock(22 * H, 'utc'), '22:00');
   });
 });
 

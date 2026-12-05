@@ -666,6 +666,67 @@ export function hoursText(minutes) {
   return `${Math.floor(m / 60)}:${pad2(m % 60)}`;
 }
 
+// ── the timeline of a log ────────────────────────────────────────────────────────────────────────────────────────
+//
+// The model is the core's (door `timeline`, `lib.lua.logview.timeline.build`); these only lay it out in per cent of
+// the width and write its times, as the reading copy writes them in Neovim.
+
+/** The kinds of events, as Neovim's timeline names them. */
+export const TIMELINE_WORDS = { error: 'Fehler', known: 'Bekannt', gap: 'Lücke', session_start: 'Session-Start', session_end: 'Session-Ende', slow: 'Langsam' };
+
+/**
+ * A time of the model as text: `14:05` on the clock of the log (original, UTC), `Tag 2 14:05` for a log without dates,
+ * `+1:05` since the first entry; `withDay` puts the day in front (`30.10. 23:00`).
+ */
+export function timelineClock(ms, mode, { undated = false, withDay = false } = {}) {
+  if (mode === 'relative') {
+    const m = Math.floor(Math.max(0, ms) / 60000);
+    return `+${Math.floor(m / 60)}:${pad2(m % 60)}`;
+  }
+  const iso = new Date(ms).toISOString();
+  const hm = iso.slice(11, 16);
+  if (!withDay) return hm;
+  if (undated) return `Tag ${Math.floor(ms / 86400000) + 1} ${hm}`;
+  return `${iso.slice(8, 10)}.${iso.slice(5, 7)}. ${hm}`;
+}
+
+/**
+ * The timeline laid out: per lane (one, or one per log of a merge) its bars, a row of errors and warnings, the events
+ * as marks, and the labels of the axis (a day where it changes). Positions and sizes in per cent.
+ */
+export function timelineLayout(t, { labels = 6 } = {}) {
+  const buckets = Array.isArray(t?.buckets) ? t.buckets : [];
+  const n = buckets.length;
+  if (!n) return { lanes: [], levels: [], marks: [], ticks: [] };
+  const w = 100 / n;
+  const tags = Array.isArray(t.tags) && t.tags.length ? t.tags : [null];
+  const lanes = tags.map((tag) => {
+    const counts = buckets.map((b) => (tag === null ? b.n : (b.by_tag?.[tag] ?? 0)));
+    const most = Math.max(1, ...counts);
+    return {
+      tag,
+      bars: counts.map((c, i) => (c ? { i, x: i * w, w, h: Math.max(4, (c / most) * 100), n: c, from: buckets[i].from } : null)).filter(Boolean),
+    };
+  });
+  const worst = Math.max(1, ...buckets.map((b) => b.errors + b.warns));
+  const levels = buckets
+    .map((b, i) => (b.errors || b.warns ? { i, x: i * w, w, h: Math.max(15, ((b.errors + b.warns) / worst) * 100), errors: b.errors, warns: b.warns, kind: b.errors ? 'error' : 'warn' } : null))
+    .filter(Boolean);
+  const span = Math.max(1, t.to - t.from);
+  const marks = (Array.isArray(t.events) ? t.events : []).map((ev) => ({ ...ev, x: Math.min(100, Math.max(0, ((ev.t - t.from) / span) * 100)) }));
+  const every = Math.max(1, Math.ceil(n / labels));
+  const ticks = [];
+  let day = null;
+  for (let i = 0; i < n; i += every) {
+    const from = buckets[i].from;
+    const d = Math.floor(from / 86400000);
+    const withDay = t.mode !== 'relative' && (day === null || d !== day);
+    day = d;
+    ticks.push({ x: i * w, text: timelineClock(from, t.mode, { undated: t.undated === true, withDay }) });
+  }
+  return { lanes, levels, marks, ticks };
+}
+
 // ── the work time ────────────────────────────────────────────────────────────────────────────────────────────────
 //
 // The worklog of casedesk.nvim as calendar entries is cut by the core (door `time_blocks`); these only name the range

@@ -697,6 +697,56 @@ local function goal_of(p, blobs)
   }
 end
 
+--- The timeline of the open log (`lib.lua.logview.timeline`, built as op `logview` of `casedesk.web.api` builds it:
+--- gaps from 5 minutes, slow requests from 5 seconds): columns with their counts, a lane per log of a merge, the events
+--- (errors, known messages of the catalog, gaps, sessions, slow requests) with the position of their entry. The levels
+--- are the reading copy's (`level_of`), the known messages the catalog's of the open log. `nil` (`vim.NIL`) when no
+--- entry has a time.
+---@param p table|nil  `{ tz? = "original"|"utc"|"relative", columns? }`
+---@return table
+local function timeline_call(p)
+  local s = need_open()
+  local range = require("lib.lua.logview.range")
+  local timeline = require("lib.lua.logview.timeline")
+  p = type(p) == "table" and p or {}
+  local mode = (p.tz == nil or p.tz == vim.NIL) and "original" or p.tz
+  if not range.valid_mode(mode) then
+    bad("params.tz must be original, utc or relative")
+  end
+  local columns = (p.columns == nil or p.columns == vim.NIL) and 60 or p.columns
+  if type(columns) ~= "number" or columns ~= math.floor(columns) or columns < 1 then
+    bad("params.columns must be a whole number of columns")
+  end
+  local doc = s.doc
+  local base
+  local items = {}
+  for i, e in ipairs(doc.entries) do
+    if e.t_ms and (not base or e.t_ms < base) then
+      base = e.t_ms
+    end
+    items[i] = { pos = i, e = e }
+  end
+  local c = s.catalog
+  local t = timeline.build(items, {
+    mode = mode,
+    base = base,
+    columns = columns,
+    gap_ms = 5 * 60000,
+    slow_ms = 5000,
+    level_of = function(e)
+      return level_of(doc, e)
+    end,
+    tag_of = s.tags and function(e)
+      return e.file and s.tags[e.file] or nil
+    end or nil,
+    known = c and c.by_entry or nil,
+    known_title = c and function(k)
+      return c.items[k] and c.items[k].title or ("catalog item " .. k)
+    end or nil,
+  })
+  return { kind = "casedesk-web.timeline", schema = M.SCHEMA, timeline = t or vim.NIL }
+end
+
 --- The most days one call of `time_blocks` cuts (a free range of the work time view).
 M.MAX_TIME_DAYS = 62
 
@@ -1352,6 +1402,7 @@ local METHODS = {
   goal = goal_of,
   time_blocks = time_blocks,
   sla = sla_call,
+  timeline = timeline_call,
   stream_files = stream_files,
   stream_view = stream_view,
   doc_view = doc_view,

@@ -28,6 +28,8 @@ const DEFAULT_SETTINGS = {
   gap_minutes: 5,
   sidebar: true,
   sidebarWidth: 340,
+  // the timeline above the reading copy (door `timeline`)
+  timeline: true,
   // the numbers of the monthly goal: the band, what counts, the range shown
   goalLow: 25,
   goalHigh: 30,
@@ -409,6 +411,7 @@ function viewMenu() {
     item('Alles zuklappen', () => closeAll(), { key: 'zM', disabled: !st.open }),
     sep(),
     item('Seitenleiste', () => toggleSidebar(), { check: s.sidebar }),
+    item('Zeitstrahl', () => toggleTimeline(), { check: s.timeline }),
     item('Original zeigen', () => showOriginal(), { key: 'gO', disabled: !st.open }),
     item('Tasten …', () => showHelp(), { key: 'g?' }),
   ];
@@ -1501,6 +1504,7 @@ async function openLogs(chosen) {
     // a merged view starts in UTC (as :Case log merge), without changing the setting
     st.timeOverride = summary.merged && st.settings.time === 'original' ? 'utc' : null;
     st.open = { paths: chosen.map((l) => l.path), files: chosen, summary };
+    st.timelineKey = null;
     st.filters = [];
     navCommit('logs', { logs: st.open.paths });
     await refreshView({ keep: false });
@@ -4091,6 +4095,11 @@ async function refreshView({ keep = true } = {}) {
     delta_ms: s.delta_ms,
     gap_minutes: s.gap_minutes,
   });
+  // the timeline does not change with the filters: asked again for another clock or another log
+  if (s.timeline && st.timelineKey !== viewTime()) {
+    st.timeline = (await door('timeline', { tz: viewTime() })).timeline;
+    st.timelineKey = viewTime();
+  }
   st.byId = new Map();
   st.rows = list(v.rows).map((r) => node(r, 0, null));
   st.groups = v.groups;
@@ -4268,7 +4277,7 @@ function renderLog() {
     n.el = rowEl(n, width);
     rows.append(n.el);
   }
-  log.replaceChildren(head, rows);
+  log.replaceChildren(head, ...(st.settings.timeline && st.timeline ? [timelineEl(st.timeline)] : []), rows);
   if (!st.flat.length) rows.append(h('div', { class: 'empty' }, 'Kein Eintrag (Filter?)'));
   rows.onclick = (ev) => {
     const el = ev.target.closest('.row');
@@ -4525,6 +4534,84 @@ function toggleSidebar() {
 }
 
 /** Move to the row `id` (a side bar jump): its entry is a top-level row, always shown. */
+// ── the timeline ─────────────────────────────────────────────────────────────────────────────────────────────────
+//
+// What happened when, from the times of the entries (door `timeline`, `lib.lua.logview.timeline`, the same model as
+// `gl` in Neovim): the entries of each column as bars, a lane per log of a merge, errors and warnings in their colours,
+// the events (errors, known messages, gaps, sessions, slow requests) as marks that jump to their entry.
+
+function toggleTimeline() {
+  st.settings.timeline = !st.settings.timeline;
+  saveSettings();
+  if (st.settings.timeline) st.timelineKey = null;
+  if (st.open) refreshView();
+}
+
+/** `5 min`, `1 h`, `2 d`: the length of a column. */
+function stepText(ms) {
+  if (ms % 86400000 === 0) return `${ms / 86400000} d`;
+  if (ms % 3600000 === 0) return `${ms / 3600000} h`;
+  if (ms % 60000 === 0) return `${ms / 60000} min`;
+  return `${Math.round(ms / 1000)} s`;
+}
+
+function timelineEl(t) {
+  const lay = timelineLayout(t);
+  const clock = (ms) => timelineClock(ms, t.mode, { undated: t.undated === true, withDay: true });
+  const place = (el, x, w, hgt) => {
+    el.style.insetInlineStart = `${x}%`;
+    if (w !== undefined) el.style.inlineSize = `max(1px, calc(${w}% - 1px))`;
+    if (hgt !== undefined) el.style.blockSize = `${hgt}%`;
+    return el;
+  };
+  const lanes = lay.lanes.map((l) =>
+    h(
+      'div',
+      { class: 'tl-row' },
+      h('span', { class: 'tl-label', translate: 'no' }, l.tag ?? 'Einträge'),
+      h('div', { class: 'tl-track tl-lane' }, l.bars.map((b) => place(h('span', { class: 'tl-bar', title: `${clock(b.from)}: ${num(b.n)} Einträge` }), b.x, b.w, b.h))),
+    ),
+  );
+  const levels = h(
+    'div',
+    { class: 'tl-row' },
+    h('span', { class: 'tl-label' }, 'Fehler'),
+    h('div', { class: 'tl-track tl-levels' }, lay.levels.map((b) => place(h('span', { class: `tl-level kind-${b.kind}`, title: `${num(b.errors)} Fehler, ${num(b.warns)} Warnungen` }), b.x, b.w, b.h))),
+  );
+  const marks = h(
+    'div',
+    { class: 'tl-row' },
+    h('span', { class: 'tl-label' }, 'Ereignisse'),
+    h(
+      'div',
+      { class: 'tl-track tl-marks' },
+      lay.marks.map((ev) => {
+        const what = `${TIMELINE_WORDS[ev.kind] ?? ev.kind} ${clock(ev.t)}${ev.tag ? ` (${ev.tag})` : ''}${ev.count > 1 ? `, ${num(ev.count)}×` : ''}: ${ev.text ?? ''}`;
+        const b = h('button', { type: 'button', class: `tl-mark kind-${ev.kind}`, title: what, 'aria-label': what, 'data-pos': String(ev.pos), onclick: () => jumpToPos(ev.pos) });
+        b.style.insetInlineStart = `calc(${ev.x}% - 12px)`;
+        return b;
+      }),
+    ),
+  );
+  const axis = h('div', { class: 'tl-row' }, h('span', { class: 'tl-label' }), h('div', { class: 'tl-track tl-axis' }, lay.ticks.map((k) => place(h('span', { class: 'tl-tick' }, k.text), k.x))));
+  const facts = [`${num(t.total)} ${t.total === 1 ? 'Eintrag' : 'Einträge'} mit Zeit`, `Spalte ${stepText(t.step)}`, `${num(t.errors)} Fehler`, `${num(t.warns)} ${t.warns === 1 ? 'Warnung' : 'Warnungen'}`];
+  if (t.untimed) facts.push(`${num(t.untimed)} ohne Zeit`);
+  if (t.events_dropped) facts.push(`${num(t.events_dropped)} Ereignisse nicht gezeigt`);
+  return h('figure', { class: 'timeline', id: 'timeline' }, h('figcaption', { class: 'dim' }, `Zeitstrahl (${clock(t.from)} – ${clock(t.to)}) · ${facts.join(' · ')}`), lanes, levels, marks, axis);
+}
+
+/** The row of an entry by its position in the log; inside a fold or behind a filter, the row before it. */
+function jumpToPos(pos) {
+  let best = -1;
+  for (let i = 0; i < st.flat.length; i++) {
+    const n = st.flat[i];
+    if (n.depth === 0 && typeof n.pos === 'number' && n.pos <= pos) best = i;
+  }
+  if (best < 0) return say('Der Eintrag ist nicht zu sehen (Filter?)');
+  jumpTo(st.flat[best].id);
+  if (st.flat[best].pos !== pos) say(`Eintrag ${num(pos)} ist gefaltet oder gefiltert: der Eintrag davor`);
+}
+
 function jumpTo(id) {
   const i = st.flat.findIndex((n) => n.id === id);
   if (i < 0) return say('Der Eintrag ist nicht zu sehen (Filter?)');
