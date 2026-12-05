@@ -125,12 +125,28 @@ jobs:
       - name: Browser tests
         run: pnpm e2e
 
-      - name: Keep the Playwright traces of a failure
+      # The test sheets of testing.nvim (TESTS/sheets, .testing.lua): every page from disk in Chrome, with the Neovim of
+      # build/nvim.lock and testing.nvim at the commit of build/testing.lock (public, cloned without a login). --strict:
+      # a skip (no Chrome, no playwright-core) is red. CI=true is the trust of testing.nvim's gate here.
+      - name: Test sheets
+        env:
+          CI: 'true'
+        run: |
+          commit="$(sed -n 's/^commit *= *//p' build/testing.lock | tr -d '\r')"
+          rm -rf engine/testing.nvim
+          git clone --quiet https://github.com/WKDSteve/testing.nvim engine/testing.nvim
+          git -C engine/testing.nvim checkout --quiet "$commit"
+          mkdir -p test-results
+          nvim -n -i NONE --headless -u NONE -l engine/testing.nvim/scripts/testing.lua sheets run --all --strict --json test-results/sheets.json
+
+      - name: Keep the Playwright traces and the sheets of a failure
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: test-results
-          path: test-results/
+          path: |
+            test-results/
+            TESTS/sheets/out/
           if-no-files-found: ignore
           retention-days: 7
 

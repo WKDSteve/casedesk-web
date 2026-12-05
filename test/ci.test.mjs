@@ -46,6 +46,19 @@ test('ci.yml: the Neovim of the lock, its version checked, before the test step 
   assert.doesNotMatch(s.get('Test'), /continue-on-error/);
 });
 
+test('ci.yml: the test sheets run strict with testing.nvim at the commit of build/testing.lock, after the browser tests', () => {
+  const lock = readFileSync(join(root, 'build', 'testing.lock'), 'utf8');
+  assert.match(lock, /^commit = [0-9a-f]{40}$/m);
+  const names = [...steps().keys()];
+  assert.ok(names.indexOf('Browser tests') < names.indexOf('Test sheets'), names.join(', '));
+  assert.ok(names.indexOf('Neovim of build/nvim.lock') < names.indexOf('Test sheets'));
+  const step = steps().get('Test sheets');
+  assert.match(step, /build\/testing\.lock/);
+  assert.match(step, /sheets run --all --strict/);
+  assert.doesNotMatch(step, /continue-on-error/);
+  assert.match(steps().get('Keep the Playwright traces and the sheets of a failure'), /TESTS\/sheets\/out\//);
+});
+
 test('ci.yml: the control character check runs and can fail the job', () => {
   const step = steps().get('Control characters');
   assert.ok(step, 'a step "Control characters"');

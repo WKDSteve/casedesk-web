@@ -1,0 +1,3 @@
+# The testing.nvim the CI runs the test sheets with (TESTS/sheets, .testing.lua): a commit on origin/main of
+# WKDSteve/testing.nvim (public). To move it: a newer commit of origin/main, with the sheets green on it.
+commit = 41d99377c26e62309d643306849c51424c5c939d

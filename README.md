@@ -392,7 +392,8 @@ The CI (`.github/workflows/ci.yml`) runs these on every push to `main`, on the s
 commits of `engine.lock`, `--check` before the build, the build must leave the tree unchanged, then the tests in Node
 and in Chrome, and an advisory `modern-web-guidance legacy-scan src`. The comparison with Neovim always runs there:
 the Neovim of `build/nvim.lock` (the official Windows build, checked by its SHA256 and its version) with
-`CASEDESK_WEB_COMPARE=1`.
+`CASEDESK_WEB_COMPARE=1`. After the browser tests the test sheets run with testing.nvim at the commit of
+`build/testing.lock`, strict (a skipped sheet is red); a failure keeps their screenshots with the traces.
 
 The bundle is made by casedesk.nvim's own `scripts/web/bundle.mjs`, read from the pinned commit (`git show`), plus the
 three view modules and the door. The `vim` the core sees in the browser is the core's own shim, see
