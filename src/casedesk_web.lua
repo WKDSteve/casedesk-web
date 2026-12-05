@@ -3,13 +3,14 @@
 ---
 --- Runs in two VMs: in the browser (wasmoon, Lua 5.4, with src/vim-shim.lua as `vim`) and in Neovim (LuaJIT,
 --- `nvim -l`), so that a test can compare both answers. Uses only the pure core of the reading copy
---- (`casedesk.logview.core.*`, `casedesk.logview.formats.*`, `casedesk.web.api`) and the pure parts of its view
+--- (`lib.lua.logview.*` of lib.nvim, `casedesk.logview.doc` with the Tosca formats of `casedesk.logview.formats`,
+--- `casedesk.logview.core.catalog`, `casedesk.web.api`) and the pure parts of its view
 --- (`view.clock`: time column and gaps, `view.filter`: the filter stack, `view.nodes`: what an entry unfolds to).
 ---
 --- The files (a log, a catalog) come as extra arguments of `door`, not inside the JSON request: decoding megabytes of
 --- JSON in Lua is slow. A request names them by number (`blob = 1`). They are a file's bytes as they are (the page
 --- hands them in with `lua_pushlstring`, src/engine.js), and the door reads them as casedesk.nvim reads a log:
---- `casedesk.logview.core.encoding.to_utf8` (UTF-16, Windows-1252, NUL padding). Text that is UTF-8 already passes
+--- `lib.lua.logview.encoding.to_utf8` (UTF-16, Windows-1252, NUL padding). Text that is UTF-8 already passes
 --- unchanged.
 ---
 --- The log the page shows stays in this VM (`S`) between calls: `open` parses it, `view` gives the rows for the
@@ -88,7 +89,7 @@ local function blob(blobs, n, what, soft)
   if type(bytes) ~= "string" then
     bad(what .. ": blob " .. tostring(n) .. " is not there")
   end
-  local text, err = require("casedesk.logview.core.encoding").to_utf8(bytes)
+  local text, err = require("lib.lua.logview.encoding").to_utf8(bytes)
   if not text then
     if soft then
       return nil, tostring(err)
@@ -107,7 +108,7 @@ local function level_of(doc, e)
   if e.level or doc.format.has_levels then
     return e.level
   end
-  local tier = require("casedesk.logview.core.tier").of(e.text)
+  local tier = require("lib.lua.logview.tier").of(e.text)
   return tier == 1 and "error" or tier == 2 and "warn" or nil
 end
 
@@ -119,7 +120,7 @@ end
 ---@param e Casedesk.Logview.Entry
 ---@return string|nil
 local function exception_of(e)
-  local stack = require("casedesk.logview.core.stack")
+  local stack = require("lib.lua.logview.stack")
   local _, t = stack.find_type(e.text)
   if t then
     return t
@@ -251,7 +252,7 @@ local function open(p, blobs)
   if type(p) ~= "table" or type(p.logs) ~= "table" or #p.logs == 0 then
     bad("params.logs (a list) is needed")
   end
-  local doc_mod = require("casedesk.logview.core.doc")
+  local doc_mod = require("casedesk.logview.doc")
   local docs, texts = {}, {}
   for i, l in ipairs(p.logs) do
     if type(l) ~= "table" or type(l.name) ~= "string" or l.name == "" then
@@ -261,7 +262,7 @@ local function open(p, blobs)
     texts[i] = blob(blobs, l.blob, "logs[" .. i .. "]")
     docs[i] = doc_mod.build(texts[i], name)
   end
-  local merge = require("casedesk.logview.core.merge")
+  local merge = require("lib.lua.logview.merge")
   local doc = #docs == 1 and docs[1] or merge.build(docs)
   local tags
   if #docs > 1 then
@@ -299,7 +300,7 @@ local function open(p, blobs)
     nodes = {},
   }
 
-  local header = require("casedesk.logview.core.header")
+  local header = require("lib.lua.logview.header")
   local files = {}
   for i, d in ipairs(docs) do
     files[i] = {
@@ -371,7 +372,7 @@ local function view(p)
   local set = view_settings(p)
   local doc = s.doc
   local clock = require("casedesk.logview.view.clock")
-  local collapse = require("casedesk.logview.core.collapse")
+  local collapse = require("lib.lua.logview.collapse")
   local nodes = require("casedesk.logview.view.nodes")
 
   -- Fold -> filter -> rows with a gap row where the log was quiet (`view.init`'s order).
@@ -497,7 +498,7 @@ local function children(p)
     bad("params.ids (a list) is needed")
   end
   if p.mode ~= nil then
-    local pagesource = require("casedesk.logview.core.pagesource")
+    local pagesource = require("lib.lua.logview.pagesource")
     local ok = false
     for _, m in ipairs(pagesource.MODES) do
       ok = ok or m == p.mode
@@ -546,7 +547,7 @@ local function original(p)
   end
   local lines = s.lines[f]
   if not lines then
-    lines = require("casedesk.logview.core.entries").lines(text)
+    lines = require("lib.lua.logview.entries").lines(text)
     s.lines[f] = lines
   end
   local from = math.max(1, math.floor(p.from))
@@ -596,8 +597,8 @@ end
 ---@param name string
 ---@return table
 function M.reading_copy(text, name)
-  local doc = require("casedesk.logview.core.doc").build(text, name)
-  local normalize = require("casedesk.logview.core.normalize")
+  local doc = require("casedesk.logview.doc").build(text, name)
+  local normalize = require("lib.lua.logview.normalize")
   local entries = {}
   for i, e in ipairs(doc.entries) do
     entries[i] = entry_view(e, normalize)

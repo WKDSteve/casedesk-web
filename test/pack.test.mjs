@@ -192,15 +192,21 @@ describe('the bundle', () => {
 
   test('module names', () => {
     assert.equal(moduleName('lua/lib/lua/xml/init.lua'), 'lib.lua.xml');
-    assert.equal(moduleName('lua/casedesk/logview/core/doc.lua'), 'casedesk.logview.core.doc');
+    assert.equal(moduleName('lua/lib/lua/logview/doc.lua'), 'lib.lua.logview.doc');
+    assert.equal(moduleName('lua/casedesk/logview/formats/init.lua'), 'casedesk.logview.formats');
     assert.equal(moduleName('README.md'), null);
   });
 
-  test('holds the built-in formats the register requires by name', () => {
-    const registry = b.modules['casedesk.logview.core.registry'];
-    const named = [...registry.matchAll(/"(casedesk\.logview\.formats\.[a-z_]+)"/g)].map((m) => m[1]);
-    assert.ok(named.length >= 5);
-    for (const name of named) assert.ok(b.modules[name], name);
+  test('holds the formats the registers require by name: lib.nvim general ones, casedesk.nvim Tosca ones', () => {
+    const registry = b.modules['lib.lua.logview.registry'];
+    const general = [...registry.matchAll(/"(lib\.lua\.logview\.formats\.[a-z_]+)"/g)].map((m) => m[1]);
+    assert.ok(general.length >= 5, 'the general formats of lib.nvim');
+    const casedesk = b.modules['casedesk.logview.formats'];
+    const tosca = [...casedesk.matchAll(/"(casedesk\.logview\.formats\.[a-z_]+)"/g)].map((m) => m[1]);
+    assert.ok(tosca.length >= 3, 'the Tosca formats of casedesk.nvim');
+    for (const name of [...general, ...tosca]) assert.ok(b.modules[name], name);
+    // the door builds a document with casedesk.logview.doc, which registers the Tosca formats first
+    assert.match(b.modules['casedesk.logview.doc'], /require\("casedesk\.logview\.formats"\)/);
   });
 
   test('every vim.* name the modules use is in the shim', async () => {
