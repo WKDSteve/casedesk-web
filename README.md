@@ -130,7 +130,8 @@ drawings under `Research/Diagrams/` (the first picture is shown at once). The ta
 file of the case (replies, notes, research, `assets/`; the trash has its own tab), each shown the same way. A click shows the file where the page can: a picture
 (SVG too, always through an `<img>`, so a drawing runs no script of the page) and the first 512 kB of a text. A log, and any
 other text that is no Markdown, has *Im Log-Viewer öffnen*: the reading copy of *Datei → Logs*, without the way through the
-menu. A PDF opens in a new tab (Chrome's viewer; the page's policy may stop it, then use the copy). Word, Excel
+menu. A PDF opens in a new tab in Chrome's viewer (a `blob:` document; checked in Chrome from disk, 2026-12-05), and
+*Kopie speichern* stays. Word, Excel
 and PowerPoint files and Markdown are shown as described below, a zip as described under *Zips*. Old binary Office files
 (`.doc`, `.xls`, `.ppt`), mails and other archives (`.7z`, `.rar`, `.gz`, ...) are not: *Kopie speichern* hands a copy to the browser's download folder, from where the system app opens it (a page
 from `file://` cannot start a program). A file is read only when it is clicked; nothing of it goes into the browser's
