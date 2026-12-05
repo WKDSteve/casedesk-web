@@ -198,13 +198,13 @@ function settingsPanel() {
 function table() {
   const a = sla.answer;
   const rows = Array.isArray(a?.rows) ? a.rows : [];
-  const head = h('thead', {}, h('tr', {}, ['Pr', 'Case', 'Firma', 'Ball', 'Erstreaktion', 'Rückmeldung', 'Korrektur'].map((t) => h('th', { scope: 'col' }, t))));
+  const head = h('thead', {}, h('tr', {}, ['Pr', 'Case', 'Firma', 'Ball', 'Erstreaktion', 'Rückmeldung', 'Korrektur', 'Kunde', 'Gesendet'].map((t) => h('th', { scope: 'col' }, t))));
   const body = h(
     'tbody',
     {},
     rows.map((r) =>
       r.error
-        ? h('tr', { class: 'broken', 'data-id': r.id }, h('td', { class: 'dim' }, '–'), h('td', { translate: 'no' }, r.id), h('td', { colspan: '5', class: 'hl-over' }, `nicht lesbar: ${r.error}`))
+        ? h('tr', { class: 'broken', 'data-id': r.id }, h('td', { class: 'dim' }, '–'), h('td', { translate: 'no' }, r.id), h('td', { colspan: '7', class: 'hl-over' }, `nicht lesbar: ${r.error}`))
         : h(
             'tr',
             { 'data-id': r.id },
@@ -215,6 +215,9 @@ function table() {
             cell(r.first),
             cell(r.update),
             cell(r.fix),
+            // the last message of the customer and the last reply sent, as Neovim's columns Kunde and Gesendet
+            h('td', { class: 'dim when' }, atText(r.last_customer_at)),
+            h('td', { class: 'dim when' }, atText(r.last_reply_sent)),
           ),
     ),
   );

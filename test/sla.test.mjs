@@ -3,7 +3,7 @@
 
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
-import { ballText, cellBar, cellText, formatDuration, isCaseFolder, newestStream, readSlaSettings, SLA_DEFAULTS, zoneTransitions } from '../src/sla/util.js';
+import { atText, ballText, cellBar, cellText, formatDuration, isCaseFolder, newestStream, readSlaSettings, SLA_DEFAULTS, zoneTransitions } from '../src/sla/util.js';
 
 describe('sla.html, the parts without the page', () => {
   test('the settings: field by field, anything else the default', () => {
@@ -49,6 +49,12 @@ describe('sla.html, the parts without the page', () => {
     assert.equal(cellBar({ fill: 2 }), '██░░░░');
     assert.equal(cellBar({ fill: 0 }), '░░░░░░');
     assert.equal(cellBar({}), '');
+  });
+
+  test('the times of the columns Kunde and Gesendet', () => {
+    assert.match(atText(1774854000), /^\d\d\.\d\d\. \d\d:\d\d$/);
+    assert.equal(atText(undefined), '-');
+    assert.equal(atText(null), '-');
   });
 
   test('whose turn', () => {

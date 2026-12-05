@@ -8,19 +8,31 @@ import { expect, test } from '@playwright/test';
 import { LuaFactory } from 'wasmoon';
 import { bundle, slaRequests } from '../build/bundle.mjs';
 import { WebEngine } from '../src/engine.js';
-import { ballText, cellText } from '../src/sla/util.js';
+import { atText, ballText, cellText } from '../src/sla/util.js';
 import { slaDoor, slaTree } from '../test/sla-fixtures.mjs';
 import { fakeCase, idbWrites, OWN_DB, pageUrl, spyOnIndexedDb, violations, watchPage } from './page';
 
 type Cell = { glyph: string; state: string; until_at?: number; remaining?: number; product_defect?: boolean };
-type Row = { id: string; digit?: string; company: string; ball: { kind: string; until_at?: number }; first: Cell; update: Cell; fix: Cell; error?: string };
+type Row = { id: string; digit?: string; company: string; ball: { kind: string; until_at?: number }; first: Cell; update: Cell; fix: Cell; last_customer_at?: number; last_reply_sent?: number; error?: string };
 
 // the fixture's zone is that of Vienna (CET/CEST); the page reads its zone from the browser
 test.use({ timezoneId: 'Europe/Vienna' });
 process.env.TZ = 'Europe/Vienna';
 
 const REQUESTS = slaRequests();
-const SUMMER = REQUESTS.find((r) => r.mustBeOk && r.name.includes('summer time'))!.request;
+const FIXTURE = REQUESTS.find((r) => r.mustBeOk && r.name.includes('summer time'))!.request;
+/** The fixture's request with one more invented case that has a reply sent (the column Gesendet). */
+const SUMMER = {
+  ...FIXTURE,
+  cases: [
+    ...(FIXTURE.cases as Record<string, unknown>[]),
+    {
+      id: '200099',
+      sidecar: { priority: '2 - High', created: '2026-03-27T16:00:00Z', company: 'Omega', title: 'Replied', last_reply_sent: '2026-03-29T08:00:00Z' },
+      stream_text: (FIXTURE.cases as { stream_text?: string }[])[0].stream_text,
+    },
+  ],
+};
 
 /** The rows the door gives for a request, in Node, written as the page writes them. */
 async function expected(request: Record<string, unknown>): Promise<string[][]> {
@@ -33,7 +45,7 @@ async function expected(request: Record<string, unknown>): Promise<string[][]> {
     return rows.map((row) =>
       row.error
         ? ['–', row.id]
-        : [row.digit ? `P${row.digit}` : 'P?', row.id, row.company, ballText(row.ball), ...[row.first, row.update, row.fix].map((c) => `${c.glyph} ${cellText(c)}`)],
+        : [row.digit ? `P${row.digit}` : 'P?', row.id, row.company, ballText(row.ball), ...[row.first, row.update, row.fix].map((c) => `${c.glyph} ${cellText(c)}`), atText(row.last_customer_at), atText(row.last_reply_sent)],
     );
   } finally {
     engine.close();
@@ -66,6 +78,9 @@ test('the cases of the fixture give the rows of the core; settings and keys; no 
   await expect(page.locator('#sla-folder')).toHaveText('Cases');
   const want = await expected({ ...SUMMER, view: { priorities: ['1', '2', '3', '4'], hide_waiting: false, sort: 'urgent' } });
   await expect(page.locator('#sla-table tbody tr')).toHaveCount(want.length);
+  // the fixture has a message of the customer and a reply sent somewhere: the columns are not all '-'
+  expect(want.some((r) => r.length === 9 && /\d/.test(r[7])), 'a time in Kunde').toBe(true);
+  expect(want.some((r) => r.length === 9 && /\d/.test(r[8])), 'a time in Gesendet').toBe(true);
   const got = await shown(page);
   // an error row: its number and why; the page writes the why, the comparison takes the number
   expect(got.map((r) => (r[0] === '–' ? r.slice(0, 2) : r))).toEqual(want);

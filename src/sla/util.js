@@ -70,6 +70,11 @@ export function formatAt(epoch, withTime) {
   return withTime ? `${day} ${pad2(d.getHours())}:${pad2(d.getMinutes())}` : day;
 }
 
+/** A time of the columns *Kunde* and *Gesendet*: `31.03. 14:05`, or `-` without one (as Neovim writes it). */
+export function atText(epoch) {
+  return typeof epoch === 'number' ? formatAt(epoch, true) : '-';
+}
+
 /** The text of a cell (`casedesk.sla.dashboard`, as_cell): the time left, `erfüllt`, `bis …`, `-`, `?`; `PF` behind. */
 export function cellText(c) {
   let text;

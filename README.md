@@ -256,8 +256,8 @@ from the page come with a stage of their own.
 ## The SLA dashboard (`sla.html`)
 
 The same table as `:Cases sla dashboard` in Neovim: per open case its priority, number, company, whose turn it is
-(*Wir*, *Kunde*, *Entwicklung*, *vereinbart bis …*) and the three clocks *Erstreaktion*, *Rückmeldung* and *Korrektur*,
-each with `✓` met, `●` on track, `▲` under the warning threshold, `✖` overdue or `⏸` stopped, the time left and a bar of
+(*Wir*, *Kunde*, *Entwicklung*, *vereinbart bis …*), the three clocks *Erstreaktion*, *Rückmeldung* and *Korrektur*,
+and when the customer wrote last (*Kunde*) and the last reply went out (*Gesendet*); each clock with `✓` met, `●` on track, `▲` under the warning threshold, `✖` overdue or `⏸` stopped, the time left and a bar of
 what is left of its budget (`PF`: the update at the pace of a product defect).
 
 1. Check the file against `SHA256SUMS` and open it in Chrome: `file:///C:/repos/casedesk-web/sla.html`.
@@ -272,8 +272,8 @@ kept in `localStorage`, never a case. A case that cannot be read is a row with w
 
 The reckoning is casedesk.nvim's (op `sla`, `casedesk.web.sla`: the same core as `:Cases sla`), with the clock and the
 zone of the browser (its transitions from `Intl`, so business hours and summer time count as in Neovim); the SLA
-numbers and the warning threshold are the shipped ones of casedesk.nvim. Not yet in the page: the columns *Kunde* and
-*Gesendet* of Neovim (the core does not hand them out yet), SLA numbers of one's own, and opening a case from its row.
+numbers and the warning threshold are the shipped ones of casedesk.nvim. Not yet in the page: SLA numbers of one's own,
+and opening a case from its row.
 
 ## The probe
 
