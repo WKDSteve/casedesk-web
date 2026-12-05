@@ -1,0 +1,63 @@
+-- TESTS/sheets/casedesk.sheet.lua -- the start of casedesk.html from disk (README, "The reading copy", step 1): the
+-- start page with its button for the case folder, no request and no violation of its policy, in the light and the dark
+-- scheme. Picking a real case folder (Chrome's dialog), the permission after a restart and the shortcut line stay for a
+-- person; e2e/app.spec.ts drives the folder views with an in-memory folder.
+
+-- The violations of the page's policy since it loaded (see probe.sheet.lua).
+local VIOLATIONS = [[new Promise((done) => {
+  const seen = [];
+  const o = new ReportingObserver((rs) => seen.push(...rs), { types: ['csp-violation'], buffered: true });
+  o.observe();
+  setTimeout(() => {
+    seen.push(...o.takeRecords());
+    o.disconnect();
+    done(seen.map((r) => r.body.effectiveDirective + ' ' + r.body.blockedURL));
+  }, 300);
+})]]
+
+return {
+  id = "casedesk-from-disk",
+  title = "casedesk.html from disk: the start page asks for the case folder, without a request",
+  task = "casedesk-web/testblatt-fuer-die-seiten",
+  engine = "browser",
+  sizes = { { cols = 1300, rows = 900 } },
+  steps = {
+    { open = "casedesk.html" },
+    {
+      wait = "!!document.querySelector('#pick')",
+      timeout = 20000,
+      note = "the start page shows its button for the case folder",
+    },
+    {
+      expect = "document.querySelector('#pick').textContent.includes('Fallordner wählen')",
+      note = "the button is named as in the README",
+    },
+    {
+      expect = [[document.querySelector('meta[http-equiv="Content-Security-Policy"]').content
+        .includes("default-src 'none'")]],
+      note = "the page forbids every request by its policy",
+    },
+    {
+      expect = "performance.getEntriesByType('resource').length === 0",
+      note = "no resource was loaded",
+    },
+    {
+      expect = "(" .. VIOLATIONS .. ").then((v) => v.length === 0)",
+      note = "no violation of the page's policy",
+    },
+    { scheme = "light" },
+    { shot = "start-light" },
+    { scheme = "dark" },
+    { shot = "start-dark" },
+  },
+  judge = {
+    "the start page reads well in both schemes: menu bar, the text about what the page reads, the button",
+    "nothing of a case shows before a folder is picked",
+  },
+  manual = {
+    "SHA256SUMS: (Get-FileHash casedesk.html).Hash.ToLower() matches the line of casedesk.html",
+    "Fallordner wählen with Chrome's real dialog on a case folder: the logs of assets/ are listed, one opens",
+    "after a restart of Chrome the start page offers Zugriff erlauben und weiter, and the view follows",
+    "Einstellungen, Startzeile für Chrome: the line opens the page as its own window",
+  },
+}

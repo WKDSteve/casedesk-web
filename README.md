@@ -319,7 +319,13 @@ pnpm test                           # Node: the door in wasmoon, the same answer
 CASEDESK_WEB_COMPARE=1 pnpm test    # the same, a missing nvim is an error instead of a skipped test
 pnpm e2e                            # Playwright with the system's Chrome: every page from disk
 node build/bundle.mjs --report      # the bundled modules and the vim.* names they use
+testing sheets run --all            # the test sheets of testing.nvim: the three pages from disk in Chrome
 ```
+
+The test sheets (`TESTS/sheets/*.sheet.lua`, `.testing.lua`) are the hand runs of this README as data: each page from
+disk, its visible result, no request and no violation of its policy, with screenshots in `TESTS/sheets/out/` for a person
+to judge. What only a person can do (Chrome's folder dialog, a restart of Chrome, the clipboard, the sums) is listed in
+each sheet under `manual`.
 
 The CI (`.github/workflows/ci.yml`) runs these on every push to `main`, on the self-hosted Windows runner of the author
 (the run waits for its approval there): the control character check first, casedesk.nvim and lib.nvim cloned with the machine's git login and checked at the
