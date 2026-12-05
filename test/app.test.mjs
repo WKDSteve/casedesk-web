@@ -3,7 +3,7 @@
 
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
-import { baseOf, SHAPES, shapeStrokes, columnName, fileKind, fitScale, joinPath, parentOf, zoomStep, fileTimes, findCaseFolders, formatNumber, formatSize, formatWhen, inPool, relativePath, listTree, pageLocale, KeyReader, keyName, knownRefs, linkKind, listFiles, pieces, readNavState, viewHash, viewTitle, sameNavView, NAV_VERSION, rangeOf, shiftAnchor, dayOffsets, hoursText, dayDate, zipRows, timeRangeOf, clockMinutes, chosenDoc, MAX_TIME_DAYS, shiftFree, timelineLayout, timelineClock } from '../src/app/util.js';
+import { baseOf, SHAPES, shapeStrokes, columnName, fileKind, fitScale, joinPath, parentOf, zoomStep, fileTimes, findCaseFolders, formatNumber, formatSize, formatWhen, inPool, relativePath, listTree, pageLocale, KeyReader, keyName, knownRefs, linkKind, listFiles, pieces, readNavState, viewHash, viewTitle, sameNavView, NAV_VERSION, rangeOf, shiftAnchor, dayOffsets, hoursText, dayDate, zipRows, timeRangeOf, clockMinutes, chosenDoc, MAX_TIME_DAYS, shiftFree, timeRequest, timelineLayout, timelineClock } from '../src/app/util.js';
 
 
 describe('the files of a folder', () => {
@@ -462,3 +462,25 @@ describe('the rows of a zip', () => {
     assert.deepEqual(zipRows([]), []);
   });
 });
+
+describe('timeRequest: a request of tasks-web for the work time, field by field', () => {
+  test('a day, a range, the defaults; every field that is wrong is named', () => {
+    assert.deepEqual(timeRequest({ what: 'time-entries', since: '2026-12-03', until: '2026-12-03' }), {
+      ok: true, since: '2026-12-03', until: '2026-12-03', mode: 'merged', away: false, breaks: false, notes: false,
+    });
+    assert.deepEqual(timeRequest({ what: 'time-entries', since: '2026-12-01', until: '2026-12-07', mode: 'exact', away: true, breaks: true, notes: true }), {
+      ok: true, since: '2026-12-01', until: '2026-12-07', mode: 'exact', away: true, breaks: true, notes: true,
+    });
+    const bad = (d) => timeRequest({ what: 'time-entries', since: '2026-12-01', until: '2026-12-01', ...d }).message;
+    assert.match(bad({ what: 'tasks' }), /^what/);
+    assert.match(bad({ since: '2026-02-30' }), /^since/);
+    assert.match(bad({ until: '1.12.2026' }), /^until/);
+    assert.match(bad({ since: '2026-12-02' }), /range/, 'until before since');
+    assert.match(bad({ since: '2026-01-01', until: '2026-03-04' }), new RegExp(String(MAX_TIME_DAYS)));
+    assert.match(bad({ mode: 'fine' }), /^mode/);
+    assert.match(bad({ notes: 'yes' }), /^notes/);
+    assert.match(bad({ away: 1 }), /^away/);
+    assert.equal(timeRequest(null).ok, false);
+  });
+});
+

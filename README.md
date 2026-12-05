@@ -114,6 +114,21 @@ import had put it there. A block carries the case only as its tag (`sap-<nr>`) a
 never the case's title or company. The cutting is casedesk.nvim's (`casedesk.worklog.blocks`, door `time_blocks`), the
 same as `:Cases worklog blocks` in Neovim; the worklog stays in the page's memory.
 
+The other way round, the tasks calendar asks this page (casedesk-web as a *supplier of time entries*), over the same
+channel and schema (`tasks-web.handoff`, `tasks-handoff/1`):
+
+1. tasks-web asks everyone: `{ from: 'tasks-web', to: '*', type: 'hello', want: 'time-entries', id }`.
+2. This page answers only while a worklog folder is chosen and readable: `{ type: 'here', supplies: 'time-entries',
+   name: 'casedesk', since: null, options: { modes: ['merged', 'exact'], away: true, breaks: true, notes: true } }`.
+3. tasks-web asks for a range: `{ to: 'casedesk-web', type: 'read', what: 'time-entries', since, until, mode, away,
+   breaks, notes, id }`. Every field is checked (days, at most 62, `merged` or `exact`, booleans); a wrong one is
+   answered at once with `{ ok: false, error: { code: 'invalid_argument', message } }` naming the field.
+4. The page shows the person what is asked (the range, the cut, what comes with it, the notes by name) and answers
+   only after *Erlauben*: `{ type: 'answer', ok: true, data: { doc } }`, `doc` a `time-blocks/1` document cut by the
+   core as above. *Ablehnen* or closing the dialog answers `{ ok: false, error: { code: 'refused' } }`; a request while
+   another waits is `busy`. Every request asks anew: every local page shares the origin `file://`, and without that yes
+   another page could read the work time.
+
 | Menu | What |
 | --- | --- |
 | Datei | pick a case folder, the start page, the numbers, the work time, the SAP and CS cases, the folders used before, pick a log, reload, close, export the reading copy to `Research/` |

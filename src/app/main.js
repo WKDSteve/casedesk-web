@@ -3591,7 +3591,13 @@ function handoffChannel() {
   handoff = { channel, here: null, answers: new Map(), hereWaiters: new Set() };
   channel.addEventListener('message', (ev) => {
     const d = ev.data;
-    if (!d || typeof d !== 'object' || d.schema !== HANDOFF_SCHEMA || d.to !== 'casedesk-web') return;
+    if (!d || typeof d !== 'object' || d.schema !== HANDOFF_SCHEMA) return;
+    // tasks-web asking who supplies time entries (to everyone), and its requests to this page as their supplier
+    if (d.from === 'tasks-web' && (d.to === '*' || d.to === 'casedesk-web') && (d.type === 'hello' || d.type === 'read')) {
+      supplyTime(channel, d);
+      return;
+    }
+    if (d.to !== 'casedesk-web') return;
     if (d.type === 'here') {
       handoff.here = { vault: String(d.vault ?? ''), writable: d.writable === true };
       for (const w of handoff.hereWaiters) w(handoff.here);
@@ -3603,6 +3609,88 @@ function handoffChannel() {
     }
   });
   return handoff;
+}
+
+// ── the work time as a supplier of the tasks calendar ───────────────────────────────────────────────────────────
+//
+// tasks-web asks on the same channel who supplies time entries (`hello`, `want: 'time-entries'`); this page answers
+// while a worklog folder is chosen and readable, and on a `read` it shows the person what is asked (the range, the cut,
+// what comes with it, the notes by name) and delivers the blocks of the core (`time_blocks`, `time-blocks/1`) only after
+// *Erlauben*, for every request anew. Every local page shares the origin `file://`: without that yes another page could
+// read the work time. Nothing of the worklog is kept.
+
+/** The request waiting for the person's answer, or null: one at a time, a second one is refused as `busy`. */
+let timeAsked = null;
+
+async function supplyTime(channel, d) {
+  const reply = (body) => channel.postMessage({ schema: HANDOFF_SCHEMA, to: 'tasks-web', from: 'casedesk-web', id: d.id ?? null, ...body });
+  const w = st.worklog;
+  const readable = w && (await permissionOf(w.handle, 'read')) === 'granted';
+  if (d.type === 'hello') {
+    if (d.want !== 'time-entries' || !readable) return;
+    return reply({ type: 'here', supplies: 'time-entries', name: 'casedesk', since: null, options: { modes: ['merged', 'exact'], away: true, breaks: true, notes: true } });
+  }
+  if (d.to !== 'casedesk-web') return;
+  const refuse = (code, message) => reply({ type: 'answer', ok: false, error: { code, message } });
+  const req = timeRequest(d);
+  if (!req.ok) return refuse('invalid_argument', req.message);
+  if (!readable) return refuse('unavailable', 'no worklog folder chosen');
+  if (timeAsked || $('dialog').open) return refuse('busy', 'another request or dialog waits for an answer');
+  timeAsked = req;
+  let answered = false;
+  const settle = (body) => {
+    if (answered) return;
+    answered = true;
+    timeAsked = null;
+    reply(body);
+  };
+  const range = req.since === req.until ? formatDay(req.since) : `${formatDay(req.since)} – ${formatDay(req.until)}`;
+  const comes = [req.breaks && 'Pausen', req.away && 'Zeiten weg'].filter(Boolean);
+  const allow = h('button', { type: 'button', class: 'primary', id: 'supply-allow', onclick: async () => {
+    allow.disabled = true;
+    try {
+      const blobs = await worklogBlobs({ ask: true });
+      // no right to read the folder any more, or no worklog file in it: nothing, rather than an empty range that would
+      // clear the calendar there
+      if (st.worklog?.permission !== 'granted') throw new Error('kein Zugriff auf den Worklog-Ordner');
+      if (!blobs.length) throw new Error('keine Worklog-Datei im Ordner');
+      const r = await door('time_blocks', {
+        since: req.since,
+        until: req.until,
+        offset: -new Date().getTimezoneOffset(),
+        offsets: dayOffsets(req.since, req.until),
+        tz: Intl.DateTimeFormat().resolvedOptions().timeZone || null,
+        mode: req.mode,
+        away: req.away,
+        breaks: req.breaks,
+        notes: req.notes,
+        worklogs: blobs.map((_, i) => i + 1),
+      }, blobs);
+      settle({ type: 'answer', ok: true, data: { doc: r.doc } });
+      say(`Arbeitszeit ${range} an tasks-web geliefert (${num(list(r.doc.entries).length)} Einträge)`);
+    } catch (e) {
+      settle({ type: 'answer', ok: false, error: { code: 'failed', message: errText(e) } });
+      say(`Arbeitszeit nicht geliefert: ${errText(e)}`);
+    }
+    $('dialog').close();
+  } }, 'Erlauben');
+  const deny = h('button', { type: 'button', id: 'supply-deny', onclick: () => $('dialog').close() }, 'Ablehnen');
+  dialog(
+    'tasks-web fragt die Arbeitszeit',
+    h(
+      'div',
+      { class: 'supply' },
+      h('p', {}, 'tasks-web möchte die Arbeitszeit aus dem Worklog für ', h('strong', {}, range), ' in den Kalender holen.'),
+      h('ul', {},
+        h('li', {}, req.mode === 'exact' ? 'genau (jede Sitzung einzeln)' : 'zusammengefasst (gerundete Blöcke)'),
+        comes.length ? h('li', {}, `mit ${comes.join(' und ')}`) : null,
+        h('li', { id: 'supply-notes' }, req.notes ? 'mit den Notizen der Einträge (ihr Text geht an tasks-web)' : 'ohne Notizen'),
+      ),
+      h('p', { class: 'hint' }, 'Erst nach Erlauben geht etwas hinaus; jede Anfrage fragt neu.'),
+      h('div', { class: 'buttons' }, allow, deny),
+    ),
+  );
+  $('dialog').addEventListener('close', () => settle({ type: 'answer', ok: false, error: { code: 'refused', message: 'the person did not allow it' } }), { once: true });
 }
 
 /** One request to tasks-web; its answer (`{ ok, data }` or `{ ok: false, error }`), however long the person takes. */
@@ -5453,6 +5541,8 @@ async function main() {
   st.recent = new RecentFolders(st.kv);
   await refreshRecent();
   await loadCatalogHandle();
+  // the channel to tasks-web from the start: tasks-web may ask this page for the work time (`supplyTime`)
+  handoffChannel();
   if (pickerSupport(window) === 'ok') await loadWorkHandle();
   if (pickerSupport(window) === 'ok') await loadWorklogHandle();
   const first = navStart();

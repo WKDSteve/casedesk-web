@@ -748,6 +748,28 @@ export function timeRangeOf(kind, anchor, until) {
   return Math.round((dayDate(r.until) - dayDate(r.since)) / 86400000) + 1 > MAX_TIME_DAYS ? null : r;
 }
 
+/**
+ * A request of tasks-web for the work time (`read`, `what: 'time-entries'`), checked field by field: the range (days,
+ * at most `MAX_TIME_DAYS`), `mode` (`merged` or `exact`), `away`, `breaks`, `notes` (booleans, absent = false).
+ * `{ ok: true, since, until, mode, away, breaks, notes }`, or `{ ok: false, message }` naming the field.
+ */
+export function timeRequest(d) {
+  if (!d || typeof d !== 'object') return { ok: false, message: 'no request' };
+  if (d.what !== 'time-entries') return { ok: false, message: 'what must be time-entries' };
+  if (!dayDate(d.since)) return { ok: false, message: 'since must be a day (YYYY-MM-DD)' };
+  if (!dayDate(d.until)) return { ok: false, message: 'until must be a day (YYYY-MM-DD)' };
+  const range = timeRangeOf('free', d.since, d.until);
+  if (!range) return { ok: false, message: `since..until must be a range of at most ${MAX_TIME_DAYS} days` };
+  const mode = d.mode ?? 'merged';
+  if (mode !== 'merged' && mode !== 'exact') return { ok: false, message: 'mode must be merged or exact' };
+  const out = { ok: true, since: range.since, until: range.until, mode };
+  for (const k of ['away', 'breaks', 'notes']) {
+    if (d[k] !== undefined && typeof d[k] !== 'boolean') return { ok: false, message: `${k} must be true or false` };
+    out[k] = d[k] === true;
+  }
+  return out;
+}
+
 /** Minutes since midnight of `HH:MM` (`24:00` is 1440), or null. */
 export function clockMinutes(text) {
   const m = /^(\d{2}):(\d{2})$/.exec(String(text ?? ''));
