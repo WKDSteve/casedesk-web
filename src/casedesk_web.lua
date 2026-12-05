@@ -378,18 +378,15 @@ local function known_of(pos, e)
   return #out > 0 and out or nil
 end
 
---- The rows of the open log for the page's settings, and the groups of the side bar.
----@param p table|nil  `{ time, repeats, filters, delta_ms, gap_minutes }`
----@return table
-local function view(p)
-  local s = need_open()
-  local set = view_settings(p)
+--- The entries the reading copy shows for the settings `set`, as `{ pos, e }` (a folded run is one item at the
+--- position of its first entry), and the filter stack: fold -> range -> filter, `view.init`'s order.
+---@param s CasedeskWeb.State
+---@param set table  `view_settings`
+---@return table[] items
+---@return Casedesk.Logview.Filter h
+local function view_items(s, set)
   local doc = s.doc
-  local clock = require("casedesk.logview.view.clock")
   local collapse = require("lib.lua.logview.collapse")
-  local nodes = require("casedesk.logview.view.nodes")
-
-  -- Fold -> filter -> rows with a gap row where the log was quiet (`view.init`'s order).
   local list = set.repeats and collapse.run(doc.entries) or doc.entries
   local items, pos = {}, 1
   for k, e in ipairs(list) do
@@ -401,7 +398,21 @@ local function view(p)
     items = (require("lib.lua.logview.range").apply(items, s.range, first_time(doc)))
   end
   local h = make_filter(doc, s.tags, set.filters)
-  items = h:apply(items)
+  return h:apply(items), h
+end
+
+--- The rows of the open log for the page's settings, and the groups of the side bar.
+---@param p table|nil  `{ time, repeats, filters, delta_ms, gap_minutes }`
+---@return table
+local function view(p)
+  local s = need_open()
+  local set = view_settings(p)
+  local doc = s.doc
+  local clock = require("casedesk.logview.view.clock")
+  local collapse = require("lib.lua.logview.collapse")
+  local nodes = require("casedesk.logview.view.nodes")
+
+  local items, h = view_items(s, set)
   local shown = {}
   for k, it in ipairs(items) do
     shown[k] = it.e
@@ -548,6 +559,181 @@ local function children(p)
     out[#out + 1] = { id = id, children = list }
   end
   return { kind = "casedesk-web.children", schema = M.SCHEMA, mode = s.mode, nodes = out }
+end
+
+--- The H1 of a file casedesk writes into a case (`render.headline` with the default `headline_format` of
+--- casedesk.nvim): case, title, file name without extension.
+M.HEADLINE_FORMAT = "# %s - `%s` - %s"
+
+--- Columns of the timeline in an export (`integrations.timeline.EXPORT_COLUMNS` of casedesk.nvim).
+M.EXPORT_COLUMNS = 24
+
+--- The next `NN_` of a folder whose names are `taken` (`ui.add.next_nn_prefix`): one above the largest, `00` first.
+---@param taken string[]
+---@return string
+local function next_nn(taken)
+  local max_n = -1
+  for _, name in ipairs(taken) do
+    local n = type(name) == "string" and name:match("^(%d+)_")
+    if n then
+      max_n = math.max(max_n, tonumber(n) --[[@as integer]])
+    end
+  end
+  return ("%02d"):format(max_n + 1)
+end
+
+--- The rows an unfolded node shows below its entry, as the reading copy's snapshot lists them (`view.snapshot`):
+--- indented by depth, `- ` open, `+ ` closed, two spaces a leaf; only nodes in `open` are walked into.
+---@param s CasedeskWeb.State
+---@param node table
+---@param unfolded table<string, true>
+---@param depth integer  of the node's children (1 below an entry)
+---@param out string[]
+local function body_rows(s, node, unfolded, depth, out)
+  local kids = {}
+  if type(node.children) == "function" then
+    node.children(node, function(list)
+      kids = list
+    end)
+  elseif type(node.children) == "table" then
+    kids = node.children
+  end
+  for _, n in ipairs(kids) do
+    s.nodes[n.id] = n
+    local is_open = unfolded[n.id] == true and n.expandable == true
+    local mark = n.expandable and (is_open and "- " or "+ ") or "  "
+    out[#out + 1] = string.rep("  ", depth - 1) .. mark .. n.label
+    if is_open then
+      body_rows(s, n, unfolded, depth + 1, out)
+    end
+  end
+end
+
+--- The reading copy as Markdown, as `:Case log export` files it in a case: what the page shows now (the settings of
+--- `view`, the nodes in `open` unfolded, the timeline when `timeline`) under the case's H1, named as the next
+--- `Research/NN_LogView.md` among the names `taken` there. `meta` is the case's `.case.json` (its title).
+---@param p table  `{ time, repeats, filters, delta_ms, gap_minutes, open = { id }, timeline?, short, meta?, taken }`
+---@param blobs string[]
+---@return table  `{ dir = "Research", name, text }`
+local function export_call(p, blobs)
+  local s = need_open()
+  if type(p) ~= "table" then
+    bad("params are needed")
+  end
+  if type(p.short) ~= "string" or p.short == "" then
+    bad("params.short (the case) is needed")
+  end
+  if type(p.taken) ~= "table" then
+    bad("params.taken (the names in Research/) is needed")
+  end
+  local unfolded = {}
+  for _, id in ipairs(type(p.open) == "table" and p.open or {}) do
+    if type(id) == "string" then
+      unfolded[id] = true
+    end
+  end
+  local set = view_settings(p)
+  local doc = s.doc
+  local clock = require("casedesk.logview.view.clock")
+  local items, h = view_items(s, set)
+  local shown = {}
+  for k, it in ipairs(items) do
+    shown[k] = it.e
+  end
+  local steps = clock.steps(shown, set.delta_ms, set.gap_ms)
+  local base = clock.base(doc.entries)
+
+  local nodes = require("casedesk.logview.view.nodes")
+  local ctx = node_ctx()
+  local out_items, bodies = {}, {}
+  for k, it in ipairs(items) do
+    local e = it.e
+    local step = steps[k]
+    if step and step.gap then
+      out_items[#out_items + 1] = { gap = step.gap }
+    end
+    out_items[#out_items + 1] = e.rep and { i = it.pos, n = e.rep.n, e = e } or { i = it.pos }
+    local node = nodes.entry(it.pos, e, ctx)
+    s.nodes[node.id] = node
+    if unfolded[node.id] and node.expandable then
+      local rows = {}
+      body_rows(s, node, unfolded, 1, rows)
+      bodies[it.pos] = rows
+    end
+  end
+
+  local tl
+  if p.timeline == true then
+    local c = s.catalog
+    -- inside the range and the filters, as the reading copy's timeline export (`integrations.timeline.model`)
+    local all = {}
+    for i, e in ipairs(doc.entries) do
+      all[i] = { pos = i, e = e }
+    end
+    local t_items = s.range
+        and (require("lib.lua.logview.range").apply(all, s.range, first_time(doc)))
+      or all
+    t_items = h:apply(t_items)
+    tl = require("lib.lua.logview.timeline").build(t_items, {
+      range = s.range,
+      mode = s.range and s.range.mode or set.tz,
+      base = first_time(doc),
+      columns = M.EXPORT_COLUMNS,
+      gap_ms = set.gap_ms,
+      slow_ms = 5000,
+      level_of = function(e)
+        return level_of(doc, e)
+      end,
+      tag_of = s.tags and function(e)
+        return e.file and s.tags[e.file] or nil
+      end or nil,
+      known = c and c.by_entry or nil,
+      known_title = c and function(k)
+        return c.items[k] and c.items[k].title or "?"
+      end or nil,
+    })
+  end
+
+  local filter = require("casedesk.logview.view.filter")
+  local export = require("lib.lua.logview.export")
+  local lines = export.document(doc, {
+    bodies = bodies,
+    items = out_items,
+    time = function(e)
+      return clock.text(e, set.tz, base)
+    end,
+    tz = set.tz,
+    filter = filter.summary(h.stack),
+    shown = #items,
+    tag = s.tags and function(e)
+      return e.file and s.tags[e.file] or nil
+    end or nil,
+    timeline = tl or nil,
+    timeline_variant = tl and "table" or nil,
+  })
+  -- as `log_export`: the case's H1 first, the document's own heading becomes a line of text
+  local name = doc.path:match("[^/\\]+$") or doc.path
+  lines[1] = ("Lesekopie von `%s`"):format(name)
+  local title = ""
+  if p.meta ~= nil and p.meta ~= vim.NIL then
+    local meta = blob(blobs, p.meta, "meta", true)
+    title = meta and require("casedesk.web.cases").card(meta).title or ""
+  end
+  local taken = {}
+  for _, n in ipairs(p.taken) do
+    if type(n) == "string" then
+      taken[#taken + 1] = n
+    end
+  end
+  local stem = next_nn(taken) .. "_LogView"
+  local head = M.HEADLINE_FORMAT:format(p.short, title, stem)
+  return {
+    kind = "casedesk-web.export",
+    schema = M.SCHEMA,
+    dir = "Research",
+    name = stem .. ".md",
+    text = head .. "\n\n" .. table.concat(lines, "\n"),
+  }
 end
 
 --- The original lines `from` .. `to` of file `file` (1 without one), at most `MAX_ORIGINAL`.
@@ -1628,6 +1814,7 @@ local METHODS = {
   open = open,
   view = view,
   children = children,
+  export = export_call,
   original = original,
   close = function()
     S = nil

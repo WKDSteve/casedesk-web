@@ -116,7 +116,7 @@ same as `:Cases worklog blocks` in Neovim; the worklog stays in the page's memor
 
 | Menu | What |
 | --- | --- |
-| Datei | pick a case folder, the start page, the numbers, the work time, the SAP and CS cases, the folders used before, pick a log, reload, close |
+| Datei | pick a case folder, the start page, the numbers, the work time, the SAP and CS cases, the folders used before, pick a log, reload, close, export the reading copy to `Research/` |
 | Fall | *Assets …* (every folder and file under `assets/`; Word, Excel, PowerPoint and Markdown shown in the page; add, create, mark and remove files), *Diagramme …* (the drawings of `Research/Diagrams/`), *Whiteboard …* (the boards of `Research/Whiteboard/`), *Activity Stream …* (one tile per entry, the plain text of the mapping on a switch), *Logs …*; *Tasks*: a new task of the case, a file named in a task, a checklist entry, the tasks of the case |
 | Ansicht | time as written / UTC / relative to the first entry; repeats folded; page source labelled / all / clickable; unfold or fold all; side bar; the timeline; the original lines of a row; the keys |
 | Filter | add a filter (text, level, source, correlation id, direction: a substring, `/…/` a Lua pattern, `!` in front excludes), *only errors*, *errors and warnings*, drop the last, drop all; *Zeitraum …* (`gz`) and *Zeitraum aufheben* |
@@ -176,6 +176,11 @@ right to write (a click on *Schreiben erlauben* when the page needs it); without
   background (none, lines, grid), undo; *Verschieben*, the mouse wheel and Ctrl with it move and zoom the board (once a
   pen was used, a finger only moves it, as in tasks-desktop). *Speichern* writes `name.ink.json` (the format of
   tasks-desktop, `tasks-ink/1`, so a board opens in both) and `name.svg` beside it; a board saves back into its own file.
+- **Export the reading copy**: *Datei → Export nach Research/* writes the log as it shows now (the filters, the time
+  column, the folded repeats, the rows unfolded with what they show, the timeline when it is on) as the next
+  `Research/NN_LogView.md` of the case, the same file `:Case log export` writes in Neovim (its text, name and heading
+  come from the core, `lib.lua.logview.export`). Right before writing, the page reads `Research/` again: if anything
+  there changed meanwhile, it writes nothing, says so and reads the case again. A write that fails leaves no file.
 
 The names (safe on every system, free, the path in the trash), the board format and its drawing come from casedesk.nvim's
 core (`casedesk.web.files`, `casedesk.web.ink`); the page only writes what it answers.
@@ -264,8 +269,8 @@ Keys as in Neovim (`g?` lists them):
 What is kept in the browser: in IndexedDB `casedesk-web` the handles of the folders used (with their names), of the
 work repo and of the catalog file; in `localStorage` the settings of the view (time mode, repeats, page source mode, distances, side bar) and the path of tasks-web.
 Never a log, a line of it, a case file, a case's title or company, a stream, its mapping or the catalog's text: the
-lists of cases and the stream live in the page's memory only. Exporting to `Research/` and writing catalog entries
-from the page come with a stage of their own.
+lists of cases and the stream live in the page's memory only. Writing catalog entries from the page comes with a stage
+of its own.
 
 ## The SLA dashboard (`sla.html`)
 
@@ -331,7 +336,8 @@ The Lua sources come from casedesk.nvim and lib.nvim at the commits of `engine.l
   cut at the placeholders of its mapping (`casedesk.web.stream`), `doc_view` reads a Word, Excel, PowerPoint or Markdown
   file into the document model or tables (`casedesk.office`, `casedesk.markdown`), `file_rule` names what the page
   writes (a safe and free name, the marked copy, the path in the trash and back, a new file's name and its JSON check:
-  `casedesk.web.files`) and `ink` reads, draws, erases and writes a whiteboard (`casedesk.web.ink`), `tasklink` builds what goes to tasks-web
+  `casedesk.web.files`), `export` gives the reading copy as the Markdown file of `:Case log export` (name, heading and text:
+  `lib.lua.logview.export`) and `ink` reads, draws, erases and writes a whiteboard (`casedesk.web.ink`), `tasklink` builds what goes to tasks-web
   (a case task, the line naming a file, a checklist entry) and checks its texts (`casedesk.task_rules`, `casedesk.web.tasklink`). The files go to the VM as they are, byte for byte, beside the request (not
   inside its JSON), and the core reads them as casedesk.nvim reads a log (`core.encoding.to_utf8`): UTF-8, UTF-16 (by
   BOM or zero bytes), else Windows-1252; a file of NUL bytes (UTF-32, binary) is refused.

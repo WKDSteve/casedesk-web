@@ -365,6 +365,42 @@ describe('the door in wasmoon', () => {
     assert.equal(ok('view', {}).rows.filter((r) => r.type !== 'gap').length, all);
   });
 
+  test('export: the reading copy as Markdown under the case H1, the next Research/NN_LogView.md, bodies of the unfolded rows', () => {
+    ok('open', { logs: [{ name: 'device.log', blob: 1 }] }, [b.fixture]);
+    const v = ok('view', {});
+    const first = v.rows.find((r) => r.type === 'entry' && r.expandable);
+    const kids = ok('children', { ids: [first.id] }).nodes[0].children;
+    const meta = JSON.stringify({ case: '1451858', title: 'Gerät | trennt' });
+    const doc = ok('export', { short: '1451858', meta: 1, taken: ['00_Notes.md', '07_KiPrompt.md', 'x_9.md', 'Summary.md'], open: [first.id] }, [meta]);
+    assert.equal(doc.kind, 'casedesk-web.export');
+    assert.equal(doc.dir, 'Research');
+    assert.equal(doc.name, '08_LogView.md', 'one above the largest NN_');
+    const lines = doc.text.split('\n');
+    assert.equal(lines[0], '# 1451858 - `Gerät | trennt` - 08_LogView', 'the H1 of headline_format');
+    assert.equal(lines[1], '');
+    assert.equal(lines[2], 'Lesekopie von `device.log`', 'the document heading becomes a line');
+    assert.ok(lines.includes('## Einträge'));
+    assert.match(doc.text, /\| Datei \| `device\.log` \|/);
+    // the unfolded entry has its rows as a fenced block below it, a leaf with two spaces in front
+    const fence = lines.findIndex((l) => /^ {2}`{3,}text$/.test(l));
+    assert.ok(fence > 0, 'a body block');
+    assert.equal(lines[fence + 1], `  ${kids[0].expandable ? '+ ' : '  '}${kids[0].label}`);
+    // nothing unfolded, nothing named yet: 00, no body, a case without a sidecar has an empty title
+    const bare = ok('export', { short: '7', taken: [] });
+    assert.equal(bare.name, '00_LogView.md');
+    assert.ok(bare.text.startsWith('# 7 - `` - 00_LogView\n'));
+    assert.doesNotMatch(bare.text, /^ {2}`{3,}text$/m);
+    // the filter of the page is named in the head, its count too
+    const f = ok('export', { short: '7', taken: [], filters: [{ field: 'text', raw: 'RESPONSE' }] });
+    assert.match(f.text, /\| Filter \| .*RESPONSE.* \(\d+ von \d+ Einträgen\) \|/);
+    // the timeline as a table after the head
+    assert.match(ok('export', { short: '7', taken: [], timeline: true }).text, /## Zeitstrahl/);
+    assert.equal(call('export', { taken: [] }).code, 'bad_request');
+    assert.equal(call('export', { short: '7' }).code, 'bad_request');
+    ok('close');
+    assert.equal(call('export', { short: '7', taken: [] }).code, 'not_open');
+  });
+
   test('sla_levels: the shipped values as Neovim writes them, typed values, own values, a file of Neovim', () => {
     const shipped = ok('sla_levels', { op: 'list' }).levels;
     assert.deepEqual(shipped.map((l) => l.digit), ['1', '2', '3', '4']);
@@ -763,6 +799,8 @@ function scenario() {
   });
   calls.push({ method: 'view', params: { time: 'utc' }, unfold: 1 });
   calls.push({ method: 'timeline', params: {} });
+  // the export of what was unfolded just now (`openUnfolded`: the ids of the view before), with the timeline
+  calls.push({ method: 'export', params: { time: 'utc', short: '1', taken: ['03_x.md'], timeline: true }, blobs: [], openUnfolded: true });
   calls.push({ method: 'original', params: { from: 1, to: 3, file: 2 } });
   // a range over midnight: as a text, then as the bounds of a column, then taken away
   calls.push({ method: 'open', params: { logs: [{ name: 'twoday-import.log', blob: 1 }] }, blobs: [fx['twoday-import.log']] });
@@ -807,11 +845,15 @@ function scenario() {
  */
 function runScenario(door) {
   const out = [];
+  let unfolded = [];
   for (const c of scenario()) {
-    const ans = JSON.parse(door(c.method, JSON.stringify({ params: c.params }), c.blobs ?? []));
+    const params = c.openUnfolded ? { ...c.params, open: unfolded } : c.params;
+    const ans = JSON.parse(door(c.method, JSON.stringify({ params }), c.blobs ?? []));
     out.push(ans);
     let ids = c.unfold ? list(ans.rows).filter((r) => r.expandable).map((r) => r.id) : [];
+    if (c.unfold) unfolded = [];
     for (let level = 0; level < (c.unfold ?? 0) && ids.length; level++) {
+      unfolded.push(...ids);
       const kids = JSON.parse(door('children', JSON.stringify({ params: { ids } }), []));
       out.push(kids);
       ids = list(kids.nodes).flatMap((n) => list(n.children).filter((k) => k.expandable).map((k) => k.id));

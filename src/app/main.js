@@ -370,9 +370,9 @@ function fileMenu() {
     item('Neu laden', () => reload(), { disabled: !st.open }),
     item('Log schließen', () => closeLog(), { disabled: !st.open }),
     sep(),
-    item('Export nach Research/ …', () => {}, {
-      disabled: true,
-      title: 'Schreiben in den Fallordner kommt mit einer eigenen Stufe',
+    item('Export nach Research/', () => exportResearch(), {
+      disabled: !st.open || !st.folder || !canWrite(),
+      title: 'Die Lesekopie, wie sie gerade aussieht, als nächstes Research/NN_LogView.md des Falls',
     }),
   );
   return out;
@@ -2623,6 +2623,72 @@ async function writeNewFile(dirPath, rule, data) {
     return joinPath(dirPath, name);
   }
   throw new Error('kein freier Dateiname gefunden');
+}
+
+/**
+ * Write `text` as the new file `name` in `dir`, whole or not at all: the browser writes into a copy of its own and puts
+ * it in place on `close`; when that fails, the empty file the handle made is removed again.
+ */
+async function writeWhole(dir, name, text) {
+  const fh = await dir.getFileHandle(name, { create: true });
+  let w = null;
+  try {
+    w = await fh.createWritable();
+    await w.write(text);
+    await w.close();
+  } catch (err) {
+    try {
+      await w?.abort?.();
+    } catch {
+      // a stream that is closed already cannot be aborted: the file is removed below all the same
+    }
+    await dir.removeEntry(name).catch(() => {});
+    throw err;
+  }
+}
+
+/**
+ * File the reading copy as it shows now (the settings, the rows unfolded, the timeline) as the next
+ * `Research/NN_LogView.md` of the case, as `:Case log export` does: text, name and H1 from the core (door `export`).
+ * Right before writing, `Research/` is read again: when anything there changed since the name was chosen, nothing is
+ * written, the page says so and reads the case again.
+ */
+async function exportResearch() {
+  if (!st.open || !st.folder) return;
+  if (!(await caseWritable())) return;
+  await busy(async () => {
+    const research = await folderAt('Research', true);
+    const taken = await namesIn(research);
+    const blobs = [];
+    const sidecar = await childFile(st.folder.handle, '.case.json').catch(() => null);
+    if (sidecar) blobs.push(new Uint8Array(await (await sidecar.getFile()).arrayBuffer()));
+    const s = st.settings;
+    const doc = await door(
+      'export',
+      {
+        time: viewTime(),
+        repeats: s.repeats,
+        filters: st.filters,
+        delta_ms: s.delta_ms,
+        gap_minutes: s.gap_minutes,
+        open: snapshot().open,
+        timeline: Boolean(s.timeline),
+        short: st.folder.case?.short ?? st.folder.handle.name,
+        meta: blobs.length ? 1 : null,
+        taken,
+      },
+      blobs,
+    );
+    const now = await namesIn(research);
+    if (now.length !== taken.length || now.some((n) => !taken.includes(n)) || now.includes(doc.name)) {
+      st.folder = await readFolderAgain();
+      say('Research/ hat sich geändert, während der Export entstand: nichts geschrieben, der Fall ist neu gelesen. Bitte noch einmal exportieren.');
+      return;
+    }
+    await writeWhole(research, doc.name, doc.text);
+    st.folder = await readFolderAgain();
+    say(`Lesekopie als Research/${doc.name} gespeichert`);
+  });
 }
 
 /** Write a file of the page's own again (a whiteboard and its preview). */
