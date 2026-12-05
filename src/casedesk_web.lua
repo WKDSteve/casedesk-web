@@ -1028,11 +1028,15 @@ local function sla_levels_call(p, blobs)
     local v = type(raw.view) == "table" and raw.view or {}
     local kept = {}
     if type(v.priorities) == "table" then
-      kept.priorities = {}
+      local picked = {}
       for _, d in ipairs(v.priorities) do
         if d == "1" or d == "2" or d == "3" or d == "4" then
-          kept.priorities[#kept.priorities + 1] = d
+          picked[#picked + 1] = d
         end
+      end
+      -- none of them one: no priorities taken (casedesk.sla.settings keeps the default then)
+      if #picked > 0 then
+        kept.priorities = picked
       end
     end
     if type(v.hide_waiting) == "boolean" then

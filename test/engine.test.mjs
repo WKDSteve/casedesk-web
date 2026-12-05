@@ -383,6 +383,8 @@ describe('the door in wasmoon', () => {
     assert.deepEqual(imported.overrides, { 3: { first_response: 7200, cadence: [86400, 604800], fix: 1209600 } });
     assert.equal(imported.warn_at, 0.4);
     assert.deepEqual(imported.view, { priorities: ['1', '3'], hide_waiting: true, sort: 'company' });
+    // priorities of which none is one: no priorities taken, as casedesk.sla.settings keeps the default then
+    assert.equal(ok('sla_levels', { op: 'import', blob: 1 }, [JSON.stringify({ view: { priorities: ['7', 'x'] } })]).view.priorities, undefined);
     assert.equal(call('sla_levels', { op: 'import', blob: 1 }, ['[1,2]']).code, 'bad_request');
     assert.equal(call('sla_levels', { op: 'other' }).code, 'bad_request');
     // own values change the reckoning: a fix of two minutes for P2 is overdue
