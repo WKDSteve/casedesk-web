@@ -66,6 +66,17 @@ const MAPPING = [
 /** A picture's bytes: not valid PNG, but bytes the test can find again after the page's cut and unpack. */
 const PICTURE = new Uint8Array([0x89, 0x50, 0x4e, 0x47, ...Array.from({ length: 300 }, (_, i) => i % 7)]);
 const DOCX = docx(PICTURE);
+
+/** An invented worklog of one day (CET): two sittings of one case, another case, a pause, time away, time by hand. */
+const TIME_LOG = [
+  '{"v":1,"kind":"span","t":"2026-12-02T09:00:00+01:00","to":"2026-12-02T10:00:00+01:00","case":"SAP/11"}',
+  '{"v":1,"kind":"span","t":"2026-12-02T10:20:00+01:00","to":"2026-12-02T10:40:00+01:00","case":"SAP/11"}',
+  '{"v":1,"kind":"break","t":"2026-12-02T12:00:00+01:00","to":"2026-12-02T12:30:00+01:00"}',
+  '{"v":1,"kind":"span","t":"2026-12-02T13:00:00+01:00","to":"2026-12-02T14:00:00+01:00","case":"CS/12"}',
+  '{"v":1,"kind":"manual","t":"2026-12-02T15:30:00+01:00","minutes":30,"case":"SAP/11","note":"call with the customer"}',
+  '{"v":1,"kind":"away","t":"2026-12-02T16:00:00+01:00","to":"2026-12-02T16:20:00+01:00"}',
+].join('\n');
+const TIME_PARAMS = { since: '2026-12-02', until: '2026-12-03', offset: 60, offsets: { '2026-12-02': 60, '2026-12-03': 60 }, worklogs: [1] };
 const XLSX = xlsx();
 const PPTX = pptx();
 
@@ -227,6 +238,37 @@ describe('the door in wasmoon', () => {
     assert.equal(call('goal', { cases: [], since: '1.12.', until: '2026-12-01', target: 30 }).code, 'bad_request');
     assert.equal(call('goal', { cases: [], since: '2026-12-01', until: '2026-12-01', target: 0 }).code, 'bad_request');
     assert.equal(call('goal', { cases: [], since: '2026-12-01', until: '2026-12-01', target: 30, worklogs: [4] }).code, 'bad_request');
+  });
+
+  test('time_blocks: a day of the worklog as calendar entries, merged or exact, away and pauses on request', () => {
+    const merged = ok('time_blocks', TIME_PARAMS, [TIME_LOG]);
+    assert.equal(merged.kind, 'casedesk-web.time_blocks');
+    assert.equal(merged.doc.schema, 'time-blocks/1');
+    assert.deepEqual(merged.doc.days, ['2026-12-02', '2026-12-03']);
+    // two sittings of SAP/11 with a gap of 20 minutes are one block, its ends rounded to 15 minutes; CS/12 its own
+    const rows = merged.doc.entries.map((e) => [e.date, e.start, e.end, e.type, e.title, e.tags.join(','), e.certainty]);
+    assert.deepEqual(rows, [
+      ['2026-12-02', '09:00', '10:45', 'work', 'SAP 11', 'sap-11', 'likely'],
+      ['2026-12-02', '13:00', '14:00', 'work', 'CS 12', 'cs-12', 'measured'],
+      ['2026-12-02', '15:00', '15:30', 'work', 'SAP 11', 'sap-11', 'manual'],
+    ]);
+    assert.deepEqual(merged.cases, ['SAP/11', 'CS/12', 'SAP/11'], 'the case of each entry, for the click');
+    assert.equal(merged.minutes.work, 195);
+    assert.equal(merged.worklog_since, '2026-12-02');
+    assert.equal(merged.doc.entries.some((e) => e.note), false, 'notes only when asked for');
+
+    const exact = ok('time_blocks', { ...TIME_PARAMS, mode: 'exact', away: true, breaks: true, notes: true }, [TIME_LOG]);
+    const types = exact.doc.entries.map((e) => `${e.type} ${e.start}-${e.end}`);
+    assert.deepEqual(types, ['work 09:00-10:00', 'work 10:20-10:40', 'break 12:00-12:30', 'work 13:00-14:00', 'work 15:00-15:30', 'away 16:00-16:20']);
+    assert.equal(exact.doc.entries.find((e) => e.certainty === 'manual').note, 'call with the customer');
+    assert.equal(exact.cases[2], null, 'a pause belongs to no case');
+
+    const none = ok('time_blocks', { ...TIME_PARAMS, worklogs: [] }, []);
+    assert.deepEqual([none.doc.entries, none.worklog_since], [[], null]);
+    assert.equal(call('time_blocks', { ...TIME_PARAMS, since: '2026-12-03', until: '2026-12-02' }).code, 'bad_request');
+    assert.equal(call('time_blocks', { ...TIME_PARAMS, since: '2026-01-01', until: '2026-12-31' }).code, 'bad_request');
+    assert.equal(call('time_blocks', { ...TIME_PARAMS, mode: 'loose' }).code, 'bad_request');
+    assert.equal(call('time_blocks', { ...TIME_PARAMS, worklogs: [4] }).code, 'bad_request');
   });
 
   test('zip: its directory, safe names only, the refusals, and where a member lies', () => {
@@ -602,6 +644,9 @@ function scenario() {
   calls.push({ method: 'file_rule', params: { op: 'trash', path: 'assets/a b/c.txt' } });
   const stroke = { tool: 'pen', color: 'text', width: 6, points: [10, 10, 0.2, 40, 25, 0.6, 80, 30, 0.9, 120, 80, 0.4, 200, 150, 1] };
   calls.push({ method: 'ink', params: { op: 'path', stroke } });
+  for (const mode of ['merged', 'exact']) {
+    calls.push({ method: 'time_blocks', params: { ...TIME_PARAMS, mode, away: true, breaks: true, notes: true }, blobs: [TIME_LOG] });
+  }
   calls.push({ method: 'ink', params: { op: 'save', doc: { schema: 'tasks-ink/1', pages: [{ background: 'lines', strokes: [stroke] }] }, palette: { colors: { text: '#111' } }, title: 't' } });
   return calls;
 }

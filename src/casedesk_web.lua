@@ -696,6 +696,103 @@ local function goal_of(p, blobs)
   }
 end
 
+--- The most days one call of `time_blocks` cuts (a free range of the work time view).
+M.MAX_TIME_DAYS = 62
+
+--- The worklog of a range of days as calendar entries (`casedesk.worklog.blocks`, `time-blocks/1`): the document tasks
+--- imports, the minutes per type, and per entry the case it belongs to (`AREA/short`, for the page's click; not part
+--- of the document). The page gives the worklog files it may read as blobs and the UTC offset of each day from its own
+--- clock; titles are the core's (`SAP 1571772`), never a case's title or company.
+---@param p table  `{ since, until, offset?, offsets?, tz?, mode?, away?, breaks?, notes?, worklogs = { blob } }`
+---@param blobs string[]
+---@return table
+local function time_blocks(p, blobs)
+  if type(p) ~= "table" then
+    bad("params are needed")
+  end
+  local blocks = require("casedesk.worklog.blocks")
+  local record = require("casedesk.worklog.record")
+  local first, last = blocks.day_number(tostring(p.since)), blocks.day_number(tostring(p["until"]))
+  if not first or not last or last < first then
+    bad("params.since and params.until must be days YYYY-MM-DD, since not after until")
+  end
+  if last - first + 1 > M.MAX_TIME_DAYS then
+    bad(("at most %d days at once"):format(M.MAX_TIME_DAYS))
+  end
+  local days = {}
+  for n = first, last do
+    days[#days + 1] = blocks.civil(n)
+  end
+  local function opt(v)
+    if v == vim.NIL then
+      return nil
+    end
+    return v
+  end
+  -- the worklog: every file's records in time order (the order of the files breaks a tie), as `casedesk.web.goal`
+  local records, size = {}, 0
+  for i, n in ipairs(type(p.worklogs) == "table" and p.worklogs or {}) do
+    local text = blob(blobs, n, "worklogs[" .. i .. "]")
+    size = size + #text
+    if size > require("casedesk.web.goal").MAX_WORKLOG then
+      bad("the worklog is larger than the door reads")
+    end
+    for _, r in ipairs(record.decode_text(text)) do
+      records[#records + 1] = { i = #records + 1, r = r }
+    end
+  end
+  table.sort(records, function(a, b)
+    if a.r.t ~= b.r.t then
+      return a.r.t < b.r.t
+    end
+    return a.i < b.i
+  end)
+  local since = nil
+  local by_tag = {}
+  for i, x in ipairs(records) do
+    records[i] = x.r
+    since = since and math.min(since, x.r.t) or x.r.t
+    local area, short = tostring(x.r.case or ""):match("^([^/]+)/(.+)$")
+    if area then
+      by_tag[require("casedesk.task_rules").case_tag({ area = area, short = short })] = x.r.case
+    end
+  end
+  local doc, err = blocks.doc(records, {
+    days = days,
+    offset = opt(p.offset),
+    offsets = opt(p.offsets),
+    tz = type(p.tz) == "string" and p.tz or nil,
+    mode = opt(p.mode),
+    away = p.away == true,
+    breaks = p.breaks == true,
+    notes = p.notes == true,
+  })
+  if not doc then
+    bad(tostring(err))
+  end
+  local cases = {}
+  for i, e in ipairs(doc.entries) do
+    cases[i] = (e.tags and e.tags[1] and by_tag[e.tags[1]]) or vim.NIL
+  end
+  local worklog_since = vim.NIL
+  if since then
+    -- the first day of the worklog in the zone of the first day asked for (a note in the view, nothing counted)
+    local off = (type(p.offsets) == "table" and p.offsets[days[1]]) or p.offset or 0
+    if type(off) ~= "number" then
+      off = 0
+    end
+    worklog_since = blocks.civil(math.floor((since + off * 60) / 86400))
+  end
+  return {
+    kind = "casedesk-web.time_blocks",
+    schema = M.SCHEMA,
+    doc = doc,
+    cases = cases,
+    minutes = blocks.minutes(doc),
+    worklog_since = worklog_since,
+  }
+end
+
 --- What the page found below the root of the work repo, as cases: each area by state, and the ones
 --- touched last (`:Cases recent`). A sidecar comes as a blob (its bytes, read as a log is read); one
 --- that is no text shows nothing.
@@ -1197,6 +1294,7 @@ local METHODS = {
   case_layout = case_layout,
   cases = cases_of,
   goal = goal_of,
+  time_blocks = time_blocks,
   stream_files = stream_files,
   stream_view = stream_view,
   doc_view = doc_view,
