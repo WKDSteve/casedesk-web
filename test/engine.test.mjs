@@ -79,6 +79,12 @@ const TIME_LOG = [
 ].join('\n');
 /** The requests of op `sla` of casedesk.nvim's tests (invented cases), at the pin. */
 const SLA = slaRequests();
+/** An invented sla-dashboard.json of Neovim: P3 changed, a broken P9 and P4, a threshold, a view with a stray value. */
+const SLA_FILE = JSON.stringify({
+  sla: { 3: { first_response: 7200, cadence: [86400, 604800], fix: 1209600 }, 9: { fix: 60 }, 4: { fix: 'soon' } },
+  warn_at: 0.4,
+  view: { priorities: ['1', '3', '7'], hide_waiting: true, sort: 'company', expanded: true },
+});
 const TIME_PARAMS = { since: '2026-12-02', until: '2026-12-03', offset: 60, offsets: { '2026-12-02': 60, '2026-12-03': 60 }, worklogs: [1] };
 const XLSX = xlsx();
 const PPTX = pptx();
@@ -357,6 +363,35 @@ describe('the door in wasmoon', () => {
     assert.equal(call('range', { text: '00:00-01:00', tz: 'local' }).code, 'bad_request');
     assert.equal(ok('range', { clear: true }).range, null);
     assert.equal(ok('view', {}).rows.filter((r) => r.type !== 'gap').length, all);
+  });
+
+  test('sla_levels: the shipped values as Neovim writes them, typed values, own values, a file of Neovim', () => {
+    const shipped = ok('sla_levels', { op: 'list' }).levels;
+    assert.deepEqual(shipped.map((l) => l.digit), ['1', '2', '3', '4']);
+    assert.equal(shipped.find((l) => l.digit === '3').text, '4h 3d/2w 6w', 'the shortest exact spelling, as Neovim');
+    assert.equal(shipped.find((l) => l.digit === '2').text, '2h 6h 3bd', 'a fix in business hours reads as bd');
+    assert.ok(shipped.every((l) => l.changed === false));
+    const own = ok('sla_levels', { op: 'list', overrides: { 2: { first_response: 3600, fix: 'x' } } }).levels;
+    assert.equal(own.find((l) => l.digit === '2').text, '1h 6h 3bd');
+    assert.equal(own.find((l) => l.digit === '2').changed, true);
+    assert.deepEqual(ok('sla_levels', { op: 'parse', text: '2h 1d/3bd 2w' }).level, { first_response: 7200, cadence: [86400, 108000], fix: 1209600 });
+    const bad = call('sla_levels', { op: 'parse', text: '4h' });
+    assert.equal(bad.code, 'bad_request');
+    assert.match(bad.doc.message, /drei Werte/);
+    assert.equal(call('sla_levels', { op: 'parse', text: '4h 1x 6w' }).code, 'bad_request');
+    const imported = ok('sla_levels', { op: 'import', blob: 1 }, [SLA_FILE]);
+    assert.deepEqual(imported.overrides, { 3: { first_response: 7200, cadence: [86400, 604800], fix: 1209600 } });
+    assert.equal(imported.warn_at, 0.4);
+    assert.deepEqual(imported.view, { priorities: ['1', '3'], hide_waiting: true, sort: 'company' });
+    assert.equal(call('sla_levels', { op: 'import', blob: 1 }, ['[1,2]']).code, 'bad_request');
+    assert.equal(call('sla_levels', { op: 'other' }).code, 'bad_request');
+    // own values change the reckoning: a fix of two minutes for P2 is overdue
+    const { params, blobs } = slaDoor(SLA.find((x) => x.mustBeOk).request);
+    const before = ok('sla', params, blobs);
+    const after = ok('sla', { ...params, overrides: { 2: { fix: 120 } } }, blobs);
+    const p2 = (doc) => doc.rows.filter((r) => r.digit === '2' && !r.error).map((r) => r.fix.state);
+    assert.ok(p2(after).includes('over'), JSON.stringify(p2(after)));
+    assert.notDeepEqual(p2(before), p2(after));
   });
 
   test('zip: its directory, safe names only, the refusals, and where a member lies', () => {
@@ -747,6 +782,15 @@ function scenario() {
   for (const r of SLA.filter((x) => x.mustBeOk)) {
     const { params, blobs } = slaDoor(r.request);
     calls.push({ method: 'sla', params, blobs });
+  }
+  // own SLA values: listed, typed, imported, and reckoned with
+  const own = { 2: { first_response: 60, cadence: [3600], fix: 120 } };
+  calls.push({ method: 'sla_levels', params: { op: 'list', overrides: own } });
+  calls.push({ method: 'sla_levels', params: { op: 'parse', text: '2h 1d/3bd 2w' } });
+  calls.push({ method: 'sla_levels', params: { op: 'import', blob: 1 }, blobs: [SLA_FILE] });
+  {
+    const { params, blobs } = slaDoor(SLA.find((x) => x.mustBeOk).request);
+    calls.push({ method: 'sla', params: { ...params, overrides: own, warn_at: 0.5 }, blobs });
   }
   for (const mode of ['merged', 'exact']) {
     calls.push({ method: 'time_blocks', params: { ...TIME_PARAMS, mode, away: true, breaks: true, notes: true }, blobs: [TIME_LOG] });

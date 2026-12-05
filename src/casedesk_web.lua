@@ -930,6 +930,124 @@ local function time_blocks(p, blobs)
   }
 end
 
+--- The SLA levels of sla.html: the shipped ones of casedesk.nvim (`casedesk.sla.defaults`) with the page's own values
+--- laid over them (`{ [digit] = { first_response?, cadence?, fix? } }`, seconds, as `casedesk.sla.settings` keeps
+--- them in Neovim); a value that is no usable number of seconds is left out.
+---@param overrides any
+---@return table<string, table> levels
+---@return table hours  the business hours
+---@return table<string, boolean> changed
+local function sla_levels(overrides)
+  local shipped = require("casedesk.sla.defaults").build()
+  local lt = require("casedesk.sla.level_text")
+  local levels, changed = {}, {}
+  for digit, level in pairs(shipped.levels) do
+    local copy = {}
+    for k, v in pairs(level) do
+      copy[k] = v
+    end
+    local ov = type(overrides) == "table" and overrides[digit] or nil
+    changed[digit] = false
+    if type(ov) == "table" then
+      if lt.seconds_ok(ov.first_response) then
+        copy.first_response, changed[digit] = ov.first_response, true
+      end
+      if lt.seconds_ok(ov.fix) then
+        copy.fix, changed[digit] = ov.fix, true
+      end
+      if type(ov.cadence) == "table" and lt.seconds_ok(ov.cadence[1]) then
+        copy.cadence = { ov.cadence[1] }
+        if lt.seconds_ok(ov.cadence[2]) then
+          copy.cadence[2] = ov.cadence[2]
+        end
+        changed[digit] = true
+      end
+    end
+    levels[digit] = copy
+  end
+  return levels, shipped.business_hours, changed
+end
+
+--- The own SLA values of sla.html, written and read as Neovim writes them (`casedesk.sla.level_text`):
+--- - `op = "list"`, `overrides`: per priority its label, its values as one line (`4h 3d/14d 6w`) and whether they are
+---   the page's own;
+--- - `op = "parse"`, `text`: a line as typed, as seconds (`bad_request` with the reason of the core);
+--- - `op = "import"`, `blob`: an `sla-dashboard.json` of Neovim, field by field: the values, the warning threshold and
+---   the view (a field that is wrong is left out, as `casedesk.sla.settings` reads the file).
+---@param p table
+---@param blobs string[]
+---@return table
+local function sla_levels_call(p, blobs)
+  if type(p) ~= "table" then
+    bad("params are needed")
+  end
+  local lt = require("casedesk.sla.level_text")
+  local out = { kind = "casedesk-web.sla_levels", schema = M.SCHEMA }
+  if p.op == "list" then
+    local levels, hours, changed = sla_levels(p.overrides)
+    out.levels = {}
+    for _, digit in ipairs({ "1", "2", "3", "4" }) do
+      local level = levels[digit]
+      if level then
+        out.levels[#out.levels + 1] = {
+          digit = digit,
+          label = level.label,
+          text = lt.format_level(level, hours),
+          changed = changed[digit],
+        }
+      end
+    end
+  elseif p.op == "parse" then
+    local _, hours = sla_levels(nil)
+    local level, err = lt.parse_level(type(p.text) == "string" and p.text or "", hours)
+    if not level then
+      bad(tostring(err))
+    end
+    out.level = level
+  elseif p.op == "import" then
+    local text = blob(blobs, p.blob, "import")
+    local ok, raw = pcall(vim.json.decode, text)
+    -- an object: a JSON list is a table in Lua too
+    if not ok or type(raw) ~= "table" or (next(raw) ~= nil and vim.islist(raw)) then
+      bad("the file is no JSON object (sla-dashboard.json of Neovim)")
+    end
+    local overrides = {}
+    if type(raw.sla) == "table" then
+      local levels, _, changed = sla_levels(raw.sla)
+      for digit, yes in pairs(changed) do
+        if yes then
+          local l = levels[digit]
+          overrides[digit] = { first_response = l.first_response, cadence = l.cadence, fix = l.fix }
+        end
+      end
+    end
+    out.overrides = overrides
+    out.warn_at = (type(raw.warn_at) == "number" and raw.warn_at > 0 and raw.warn_at < 1)
+        and raw.warn_at
+      or vim.NIL
+    local v = type(raw.view) == "table" and raw.view or {}
+    local kept = {}
+    if type(v.priorities) == "table" then
+      kept.priorities = {}
+      for _, d in ipairs(v.priorities) do
+        if d == "1" or d == "2" or d == "3" or d == "4" then
+          kept.priorities[#kept.priorities + 1] = d
+        end
+      end
+    end
+    if type(v.hide_waiting) == "boolean" then
+      kept.hide_waiting = v.hide_waiting
+    end
+    if v.sort == "urgent" or v.sort == "priority" or v.sort == "company" then
+      kept.sort = v.sort
+    end
+    out.view = kept
+  else
+    bad("params.op must be list, parse or import")
+  end
+  return out
+end
+
 --- The SLA dashboard of sla.html: op `sla` of the core (`casedesk.web.sla`, the reckoning of `:Cases sla`) over the
 --- cases the page read. Each sidecar and stream comes as a blob and is decoded as a log is read (UTF-8, UTF-16,
 --- Windows-1252); a sidecar that is no text becomes a row with its error, a stream that is none is left out.
@@ -962,12 +1080,17 @@ local function sla_call(p, blobs)
     end
     cases[i] = out
   end
+  -- own values (`overrides`, door `sla_levels`): the shipped levels with them laid over, and their business hours
+  local levels, hours = opt(p.levels), opt(p.business_hours)
+  if opt(p.overrides) ~= nil then
+    levels, hours = sla_levels(p.overrides)
+  end
   local ok, r = pcall(require("casedesk.web.sla").run, {
     now = p.now,
     zone = p.zone,
     cases = cases,
-    levels = opt(p.levels),
-    business_hours = opt(p.business_hours),
+    levels = levels,
+    business_hours = hours,
     warn_at = opt(p.warn_at),
     sla_file_sections = opt(p.sla_file_sections),
     view = opt(p.view),
@@ -1488,6 +1611,7 @@ local METHODS = {
   goal = goal_of,
   time_blocks = time_blocks,
   sla = sla_call,
+  sla_levels = sla_levels_call,
   timeline = timeline_call,
   range = range_call,
   stream_files = stream_files,
