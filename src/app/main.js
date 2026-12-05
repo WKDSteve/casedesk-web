@@ -1949,7 +1949,12 @@ function numbersControls(kind, range) {
     saveSettings();
     showNumbers({ kind: kindSel.value, anchor: numbersRange.anchor, until: range.until });
   } }, kinds.map(([k, label]) => h('option', { value: k, selected: k === kind ? true : undefined }, label)));
-  const move = (dir) => showNumbers({ kind, anchor: shiftAnchor(kind, numbersRange.anchor, dir, range.until), until: kind === 'free' ? shiftAnchor(kind, range.until, dir, range.until) : undefined });
+  const move = (dir) => {
+    if (kind !== 'free') return showNumbers({ kind, anchor: shiftAnchor(kind, numbersRange.anchor, dir) });
+    // a free range moves by its own length, both ends (it keeps its days)
+    const r = shiftFree(range.since, range.until, dir);
+    showNumbers({ kind, anchor: r.since, until: r.until });
+  };
   const free =
     kind === 'free'
       ? (() => {
@@ -2096,8 +2101,10 @@ function timeControls(kind, range) {
   ];
   const kindSel = h('select', { id: 'time-kind', onchange: () => showTime({ kind: kindSel.value, anchor: timeRange.anchor, until: range.until }) }, kinds.map(([k, label]) => h('option', { value: k, selected: k === kind ? true : undefined }, label)));
   const move = (dir) => {
-    const to = kind === 'day' ? range.until : kind === 'free' ? range.until : undefined;
-    showTime({ kind, anchor: shiftAnchor(kind === 'day' ? 'free' : kind, timeRange.anchor, dir, to), until: kind === 'free' ? shiftAnchor('free', range.until, dir, range.until) : undefined });
+    if (kind === 'week') return showTime({ kind, anchor: shiftAnchor(kind, timeRange.anchor, dir) });
+    // a day, or a free range, moves by its own length (it keeps its days)
+    const r = shiftFree(range.since, range.until, dir);
+    showTime({ kind, anchor: r.since, until: kind === 'free' ? r.until : undefined });
   };
   const free =
     kind === 'free'

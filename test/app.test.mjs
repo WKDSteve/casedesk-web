@@ -3,7 +3,7 @@
 
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
-import { baseOf, SHAPES, shapeStrokes, columnName, fileKind, fitScale, joinPath, parentOf, zoomStep, fileTimes, findCaseFolders, formatNumber, formatSize, formatWhen, inPool, relativePath, listTree, pageLocale, KeyReader, keyName, knownRefs, linkKind, listFiles, pieces, readNavState, viewHash, viewTitle, sameNavView, NAV_VERSION, rangeOf, shiftAnchor, dayOffsets, hoursText, dayDate, zipRows, timeRangeOf, clockMinutes, chosenDoc, MAX_TIME_DAYS } from '../src/app/util.js';
+import { baseOf, SHAPES, shapeStrokes, columnName, fileKind, fitScale, joinPath, parentOf, zoomStep, fileTimes, findCaseFolders, formatNumber, formatSize, formatWhen, inPool, relativePath, listTree, pageLocale, KeyReader, keyName, knownRefs, linkKind, listFiles, pieces, readNavState, viewHash, viewTitle, sameNavView, NAV_VERSION, rangeOf, shiftAnchor, dayOffsets, hoursText, dayDate, zipRows, timeRangeOf, clockMinutes, chosenDoc, MAX_TIME_DAYS, shiftFree } from '../src/app/util.js';
 
 
 describe('the files of a folder', () => {
@@ -344,6 +344,13 @@ describe('the work time', () => {
     assert.equal(timeRangeOf('free', '2026-12-10', '2026-12-01'), null);
     assert.equal(timeRangeOf('month', '2026-12-03'), null);
     assert.equal(timeRangeOf('day', '2026-02-30'), null);
+  });
+
+  test('a free range moves by its own length, both ends; a day by one day', () => {
+    assert.deepEqual(shiftFree('2026-12-01', '2026-12-10', -1), { since: '2026-11-21', until: '2026-11-30' });
+    assert.deepEqual(shiftFree('2026-12-01', '2026-12-10', 1), { since: '2026-12-11', until: '2026-12-20' });
+    assert.deepEqual(shiftFree('2026-03-01', '2026-03-01', -1), { since: '2026-02-28', until: '2026-02-28' });
+    assert.deepEqual(shiftFree('x', '2026-03-01', 1), { since: 'x', until: '2026-03-01' });
   });
 
   test('a time of day in minutes, 24:00 the end of the day', () => {

@@ -640,6 +640,16 @@ export function shiftAnchor(kind, anchor, dir, until) {
   return isoDay(new Date(y, m, a.getDate() + len * dir, 12));
 }
 
+/** A free range moved by its own length (`dir` -1 or 1): both ends move, so it keeps its days. */
+export function shiftFree(since, until, dir) {
+  const a = dayDate(since);
+  const b = dayDate(until);
+  if (!a || !b) return { since, until };
+  const len = Math.round((b - a) / 86400000) + 1;
+  const at = (d) => isoDay(new Date(d.getFullYear(), d.getMonth(), d.getDate() + len * dir, 12));
+  return { since: at(a), until: at(b) };
+}
+
 /** The UTC offset of each day of a range in minutes, from this browser's clock at noon (`+60` for CET). */
 export function dayOffsets(since, until) {
   const out = {};

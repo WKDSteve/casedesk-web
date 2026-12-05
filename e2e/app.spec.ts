@@ -976,6 +976,16 @@ test.describe('the numbers of the monthly goal', () => {
     await page.goBack();
     await expect(page.locator('#nr-range')).toHaveText('1.12.2026 – 31.12.2026');
 
+    // a free range keeps its days when it moves
+    await page.locator('#nr-kind').selectOption('free');
+    await page.locator('#nr-since').fill('2026-12-01');
+    await page.locator('#nr-since').dispatchEvent('change');
+    await page.locator('#nr-until').fill('2026-12-10');
+    await page.locator('#nr-until').dispatchEvent('change');
+    await expect(page.locator('#nr-range')).toHaveText('1.12.2026 – 10.12.2026');
+    await page.locator('#nr-prev').click();
+    await expect(page.locator('#nr-range')).toHaveText('21.11.2026 – 30.11.2026');
+
     // kept: the handles and the settings of the view; no line of the worklog, no case number in the browser's storage
     const writes = await clean(page, watch);
     for (const w of writes) for (const s of ['"kind":"span"', 'SAP/2000001', 'Erfundener']) expect(w.json).not.toContain(s);

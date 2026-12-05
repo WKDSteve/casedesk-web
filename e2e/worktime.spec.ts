@@ -101,6 +101,21 @@ test('the work time of a day: merged or exact, pauses and notes on request, a ca
   await expect(page).toHaveURL(/#view=time$/);
   await expect(rows).toHaveCount(6);
 
+  // a free range keeps its days when it moves; then back to the day
+  await page.locator('#time-kind').selectOption('free');
+  await page.locator('#time-since').fill('2026-12-01');
+  await page.locator('#time-since').dispatchEvent('change');
+  await page.locator('#time-until').fill('2026-12-03');
+  await page.locator('#time-until').dispatchEvent('change');
+  await expect(page.locator('#time-range')).toHaveText('1.12.2026 – 3.12.2026');
+  await page.locator('#time-prev').click();
+  await expect(page.locator('#time-range')).toHaveText('28.11.2026 – 30.11.2026');
+  await page.goBack();
+  await page.goBack();
+  await page.goBack();
+  await expect(page.locator('#time-range')).toHaveText('3.12.2026');
+  await expect(rows).toHaveCount(6);
+
   // two entries left out; the rest to tasks-web, into the area Zeit, the day named
   const other = await context.newPage();
   const got = await fakeTasksWeb(other);
