@@ -650,6 +650,11 @@ table.logs td.size {
   font-weight: 600;
 }
 
+.known-change {
+  margin-inline-start: 0.5em;
+  font-size: 0.85em;
+}
+
 .explain {
   white-space: pre-wrap;
   overflow-wrap: anywhere;

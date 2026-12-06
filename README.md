@@ -135,7 +135,7 @@ channel and schema (`tasks-web.handoff`, `tasks-handoff/1`):
 | Fall | *Assets …* (every folder and file under `assets/`; Word, Excel, PowerPoint and Markdown shown in the page; add, create, mark and remove files), *Diagramme …* (the drawings of `Research/Diagrams/`), *Whiteboard …* (the boards of `Research/Whiteboard/`), *Activity Stream …* (one tile per entry, the plain text of the mapping on a switch), *Logs …*; *Tasks*: a new task of the case, a file named in a task, a checklist entry, the tasks of the case |
 | Ansicht | time as written / UTC / relative to the first entry; repeats folded; page source labelled / all / clickable; unfold or fold all; side bar; the timeline; the original lines of a row; the keys |
 | Filter | add a filter (text, level, source, correlation id, direction: a substring, `/…/` a Lua pattern, `!` in front excludes), *only errors*, *errors and warnings*, drop the last, drop all; *Zeitraum …* (`gz`) and *Zeitraum aufheben* |
-| Katalog | pick the catalog of known messages (`WKDBook-Tricentis/Workflow/log-patterns.conf`, format: casedesk.nvim `docs/log-patterns.md`), stop using it, next/previous known message, its problems; *Als bekannt markieren …* writes the message under the cursor as a new entry (title, literal text or Lua pattern, explanation, severity, links) |
+| Katalog | pick the catalog of known messages (`WKDBook-Tricentis/Workflow/log-patterns.conf`, format: casedesk.nvim `docs/log-patterns.md`), stop using it, next/previous known message, its problems; *Als bekannt markieren …* writes the message under the cursor as a new entry (title, literal text or Lua pattern, explanation, severity, links), *Eintrag ändern …* changes the entry of the known message under the cursor |
 | Einstellungen | from when a distance between rows shows (`250 ms`) and a gap gets its own row (`5 min`), forget the folders used, pick or forget the work repo, the start line |
 
 ### Assets and diagrams
@@ -199,7 +199,12 @@ right to write (a click on *Schreiben erlauben* when the page needs it); without
 - **A catalog entry**: *Katalog → Als bekannt markieren …* appends a new block to the catalog file chosen (the block,
   its id and the check that the whole file still reads come from the core, `casedesk.logview.core.catalog`). The file is
   written at once and only while it is the file the log was opened with; otherwise nothing is written and log and
-  catalog are read again. A catalog that is not UTF-8 is left to Neovim. Changing an entry is done in the file itself.
+  catalog are read again. A catalog that is not UTF-8 is left to Neovim.
+- **A changed catalog entry**: *Katalog → Eintrag ändern …* (the first known message under the cursor) or *Ändern …*
+  at a message in the sidebar *Bekannt* opens the same dialog filled with the entry. Saving replaces only that entry's
+  block (from its `[id]` to its last key) with the block the core renders; id, date, task and ticket stay, the rest of
+  the file stays byte for byte (line endings included). The core reads the whole file again before anything is written,
+  and the page writes only while the file is the one the log was opened with.
 
 The names (safe on every system, free, the path in the trash), the board format and its drawing come from casedesk.nvim's
 core (`casedesk.web.files`, `casedesk.web.ink`); the page only writes what it answers.
@@ -386,8 +391,8 @@ The Lua sources come from casedesk.nvim and lib.nvim at the commits of `engine.l
   there. The page itself writes nothing into a vault.
 - The reading copy writes into a case folder only on a click, only with the right Chrome asked for, and only new files:
   it never overwrites a file of the case (a board saves into its own file), and *Entfernen* moves to `_Papierkorb/`.
-  Outside the case it writes one file: the catalog chosen, on *Als bekannt markieren …*, only appending, and only while
-  it is the file the log was opened with.
+  Outside the case it writes one file: the catalog chosen, on *Als bekannt markieren …* (appending) or *Eintrag ändern
+  …* (that entry's block only), and only while it is the file the log was opened with.
 - Every local HTML file in Chrome shares the origin `file://`, and with it the browser's storage: open no other local
   page you do not trust in the same Chrome profile.
 - Case data never go into the browser's storage. Only the handles of the folders used and of the catalog file, and

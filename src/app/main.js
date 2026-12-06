@@ -447,8 +447,12 @@ function catalogMenu() {
     item('Nächste bekannte Meldung', () => jump('next_known'), { key: ']k', disabled: !st.open }),
     item('Vorige bekannte Meldung', () => jump('prev_known'), { key: '[k', disabled: !st.open }),
     item('Als bekannt markieren …', () => showMarkKnown(), {
-      disabled: !st.open || !c || typeof c?.handle?.createWritable !== 'function',
+      disabled: !catalogWritable(),
       title: 'Die Meldung unter dem Cursor als neuen Eintrag in den Katalog schreiben',
+    }),
+    item('Eintrag ändern …', () => showChangeKnown(), {
+      disabled: !catalogWritable(),
+      title: 'Den Katalogeintrag der bekannten Meldung unter dem Cursor ändern',
     }),
   ];
   out.push(sep());
@@ -4244,19 +4248,59 @@ function today() {
  * the file the log was opened with -- else nothing is written, the page says so and reads the log and catalog again.
  */
 function showMarkKnown() {
-  const c = st.catalog;
-  if (!st.open || !c) return;
+  if (!st.open || !st.catalog) return;
+  const row = entryUnderCursor();
+  if (!row) return say('Kein Eintrag unter dem Cursor.');
+  knownDialog({ seed: row.text });
+}
+
+/** The entry of the log under the cursor (a line of an entry counts as its entry), or null. */
+function entryUnderCursor() {
   let row = st.flat[st.cursor];
   while (row && row.type !== 'entry') row = row.parent;
-  if (!row) return say('Kein Eintrag unter dem Cursor.');
-  const title = h('input', { id: 'known-title', type: 'text', size: '50', autocomplete: 'off' });
+  return row ?? null;
+}
+
+/** The entry of the catalog `id` as the core read it with the log, or null. */
+function catalogItem(id) {
+  return list(st.open?.summary.catalog?.items).find((x) => x.id === id) ?? null;
+}
+
+/** Whether the catalog can be written from here: a log open with a catalog, and a browser that writes files. */
+const catalogWritable = () => !!st.open && !!st.catalog && typeof st.catalog.handle?.createWritable === 'function';
+
+/**
+ * "Eintrag ändern …": an entry of the catalog, `id` (a button of the side bar) or the first known message under the
+ * cursor. The new block and its check come from the core (door `catalog_change`): its id, the day it was added, its
+ * task and its ticket stay; written as "Als bekannt markieren …" writes.
+ */
+function showChangeKnown(id) {
+  if (!catalogWritable()) return;
+  let item = id ? catalogItem(id) : null;
+  if (!id) {
+    const k = list(entryUnderCursor()?.known)[0];
+    item = list(st.open.summary.catalog?.items).find((x) => x.index === k) ?? null;
+  }
+  if (!item) return say(id ? `Der Eintrag [${id}] ist nicht mehr im Katalog.` : 'Keine bekannte Meldung unter dem Cursor.');
+  knownDialog({ item });
+}
+
+/** The dialog of a catalog entry: a new one for the message `seed`, or the entry `item` to change. */
+function knownDialog({ seed = '', item = null }) {
+  const c = st.catalog;
+  const title = h('input', { id: 'known-title', type: 'text', size: '50', autocomplete: 'off', value: item?.title ?? '' });
   const kind = h('select', { id: 'known-kind' }, h('option', { value: 'literal' }, 'wörtlich'), h('option', { value: 'pattern' }, 'Lua-Muster'));
+  if (item?.pattern) kind.value = 'pattern';
   // 60 characters stay below the core's 200 bytes of a literal (MAX_PATTERN) in any script
-  const text = h('input', { id: 'known-text', type: 'text', size: '50', autocomplete: 'off', spellcheck: 'false', translate: 'no', value: String(row.text ?? '').slice(0, 60) });
+  const text = h('input', { id: 'known-text', type: 'text', size: '50', autocomplete: 'off', spellcheck: 'false', translate: 'no', value: item ? (item.pattern ?? item.literal ?? '') : String(seed ?? '').slice(0, 60) });
   const explain = h('textarea', { id: 'known-explain', rows: '4', cols: '50' });
+  explain.value = item?.explain ?? '';
   const severity = h('select', { id: 'known-severity' }, ['warn', 'error', 'info'].map((s) => h('option', { value: s }, s)));
-  const links = h('input', { id: 'known-links', type: 'text', size: '50', autocomplete: 'off', placeholder: 'KB0012345, case:1451858' });
-  const submit = h('button', { type: 'submit', class: 'primary', id: 'known-save' }, 'In den Katalog schreiben');
+  if (item?.severity) severity.value = item.severity;
+  const links = h('input', { id: 'known-links', type: 'text', size: '50', autocomplete: 'off', placeholder: 'KB0012345, case:1451858', value: list(item?.links).join(', ') });
+  const submit = h('button', { type: 'submit', class: 'primary', id: 'known-save' }, item ? 'Änderung schreiben' : 'In den Katalog schreiben');
+  const fields = () => [title.value, kind.value, text.value, explain.value, severity.value, links.value].join('\u0000');
+  const start = fields();
   const form = h(
     'form',
     {
@@ -4273,13 +4317,19 @@ function showMarkKnown() {
         if ((await grantAccess(c.handle, 'readwrite')) !== 'granted') return say('Kein Schreibrecht für den Katalog: Chrome hat es nicht erlaubt.');
         submit.disabled = true;
         try {
-          const written = await writeKnown({
-            [kind.value]: text.value.trim(),
-            title: title.value.trim(),
-            explain: explain.value.trim(),
-            severity: severity.value,
-            links: links.value.split(',').map((s) => s.trim()).filter(Boolean),
-          }, (e) => fieldErrors([[text, errText(e)]]));
+          const written = await writeKnown(
+            {
+              [kind.value]: text.value.trim(),
+              title: title.value.trim(),
+              explain: explain.value.trim(),
+              severity: severity.value,
+              links: links.value.split(',').map((s) => s.trim()).filter(Boolean),
+              // the dialog has no field for the formats: a changed entry keeps them
+              formats: item ? list(item.formats) : undefined,
+            },
+            (e) => fieldErrors([[text, errText(e)]]),
+            item?.id,
+          );
           if (written) {
             dialogDirty = null;
             $('dialog').close();
@@ -4289,7 +4339,9 @@ function showMarkKnown() {
         }
       },
     },
-    h('p', { class: 'hint' }, 'Neuer Eintrag in ', nt(c.name), ' für die Meldung unter dem Cursor.'),
+    item
+      ? h('p', { class: 'hint' }, 'Eintrag ', nt(`[${item.id}]`), ' in ', nt(c.name), ' ändern. ID, Datum, Task und Ticket bleiben.')
+      : h('p', { class: 'hint' }, 'Neuer Eintrag in ', nt(c.name), ' für die Meldung unter dem Cursor.'),
     h('label', {}, 'Titel ', title),
     h('label', {}, 'Erkennen ', kind, ' ', text),
     h('label', {}, 'Erklärung ', explain),
@@ -4297,12 +4349,15 @@ function showMarkKnown() {
     h('label', {}, 'Links ', links),
     h('div', { class: 'buttons' }, submit, h('button', { type: 'button', onclick: requestClose }, 'Abbrechen')),
   );
-  dialog('Als bekannt markieren', form, () => title.value.trim() !== '' || explain.value.trim() !== '');
+  dialog(item ? 'Eintrag ändern' : 'Als bekannt markieren', form, () => (item ? fields() !== start : title.value.trim() !== '' || explain.value.trim() !== ''));
   title.focus();
 }
 
-/** Write `entry` into the catalog; whether it was written. A refusal of the core goes to `onRefused`. */
-async function writeKnown(entry, onRefused) {
+/**
+ * Write `entry` into the catalog: a new entry, or the entry `id` changed. Whether the dialog may close; a refusal of
+ * the core goes to `onRefused`.
+ */
+async function writeKnown(entry, onRefused, id) {
   const c = st.catalog;
   const seen = st.open?.catalogBytes;
   const changed = async () => {
@@ -4315,7 +4370,7 @@ async function writeKnown(entry, onRefused) {
   if (!sameBytes(now, seen)) return changed();
   let doc;
   try {
-    doc = await door('catalog_entry', { blob: 1, entry, added: today() }, [now]);
+    doc = id ? await door('catalog_change', { blob: 1, id, entry }, [now]) : await door('catalog_entry', { blob: 1, entry, added: today() }, [now]);
   } catch (e) {
     onRefused(e);
     return false;
@@ -4340,7 +4395,7 @@ async function writeKnown(entry, onRefused) {
   });
   if (!ok) return true;
   await reload();
-  say(`Eintrag [${doc.id}] in ${c.name} geschrieben`);
+  say(id ? `Eintrag [${doc.id}] in ${c.name} geändert` : `Eintrag [${doc.id}] in ${c.name} geschrieben`);
   return true;
 }
 
@@ -4720,7 +4775,13 @@ function knownBlock(g) {
   const block = h(
     'div',
     { class: `known-item sev-${g.severity}`, dataset: { known: g.id } },
-    h('div', { class: 'known-title' }, `✱ ${g.title}`, h('span', { class: 'dim' }, ` · ${g.severity}`)),
+    h(
+      'div',
+      { class: 'known-title' },
+      `✱ ${g.title}`,
+      h('span', { class: 'dim' }, ` · ${g.severity}`),
+      catalogWritable() ? h('button', { type: 'button', class: 'known-change', 'aria-label': `Eintrag ${g.id} ändern`, onclick: () => showChangeKnown(g.id) }, 'Ändern …') : null,
+    ),
     g.explain ? h('div', { class: 'explain' }, g.explain) : null,
     links.length ? h('div', { class: 'links' }, ...links.flatMap((a, i) => (i ? [' · ', a] : [a]))) : null,
     ...refs,

@@ -156,7 +156,7 @@ local function exception_of(e)
   return nil
 end
 
---- One catalog item as the side bar shows it.
+--- One catalog item as the side bar shows it and "Eintrag ändern …" fills its dialog with.
 ---@param item Casedesk.Logview.CatalogItem
 ---@param index integer
 ---@return table
@@ -171,6 +171,10 @@ local function catalog_item(item, index)
     -- the task of the fix and a ticket (log-patterns.md), optional
     task = item.task or vim.NIL,
     ticket = item.ticket or vim.NIL,
+    -- what the entry recognises (one of the two) and the formats it is for: the dialog that changes it
+    literal = item.literal or vim.NIL,
+    pattern = item.pattern or vim.NIL,
+    formats = item.formats or vim.NIL,
   }
 end
 
@@ -755,16 +759,11 @@ local function catalog_id(text, taken)
   return id
 end
 
---- A new entry of the catalog ("als bekannt markieren …"): the block `catalog.render` writes, appended to the
---- catalog file as it was read (`blob`), checked by reading the whole file again with `catalog.parse` -- the entry
---- must be there and nothing else may change. The file must be UTF-8 already: its bytes are kept as they are.
----@param p table  `{ blob, entry = { literal? | pattern?, title, explain?, severity?, links?, formats? }, added }`
+--- The catalog file of a call (`p.blob`) as text. It must be UTF-8 already: its bytes are kept as they are.
+---@param p table
 ---@param blobs string[]
----@return table  `{ id, text }`
-local function catalog_entry(p, blobs)
-  if type(p) ~= "table" or type(p.entry) ~= "table" then
-    bad("params.entry is needed")
-  end
+---@return string
+local function catalog_text(p, blobs)
   local bytes = type(p.blob) == "number" and blobs[p.blob] or nil
   if type(bytes) ~= "string" then
     bad("catalog: blob " .. tostring(p.blob) .. " is not there")
@@ -773,10 +772,14 @@ local function catalog_entry(p, blobs)
   if text ~= bytes then
     bad("the catalog is not UTF-8: change it in Neovim")
   end
-  if type(p.added) ~= "string" or not p.added:match("^%d%d%d%d%-%d%d%-%d%d$") then
-    bad("params.added (YYYY-MM-DD) is needed")
-  end
-  local e = p.entry
+  return text
+end
+
+--- The fields of an entry as the page sends them, checked: `{ literal?, pattern?, title, explain?, severity, links?,
+--- formats? }` (an empty text or list is left out; `catalog.parse` checks the rest when the file is read again).
+---@param e table
+---@return table
+local function catalog_fields(e)
   local function str(key, need)
     local v = e[key]
     if v == nil or v == vim.NIL or v == "" then
@@ -809,24 +812,40 @@ local function catalog_entry(p, blobs)
     end
     return #out > 0 and out or nil
   end
+  return {
+    literal = str("literal"),
+    pattern = str("pattern"),
+    title = str("title", true),
+    explain = str("explain"),
+    severity = str("severity") or "warn",
+    links = strings("links"),
+    formats = strings("formats"),
+  }
+end
+
+--- A new entry of the catalog ("als bekannt markieren …"): the block `catalog.render` writes, appended to the
+--- catalog file as it was read (`blob`), checked by reading the whole file again with `catalog.parse` -- the entry
+--- must be there and nothing else may change.
+---@param p table  `{ blob, entry = { literal? | pattern?, title, explain?, severity?, links?, formats? }, added }`
+---@param blobs string[]
+---@return table  `{ id, text }`
+local function catalog_entry(p, blobs)
+  if type(p) ~= "table" or type(p.entry) ~= "table" then
+    bad("params.entry is needed")
+  end
+  local text = catalog_text(p, blobs)
+  if type(p.added) ~= "string" or not p.added:match("^%d%d%d%d%-%d%d%-%d%d$") then
+    bad("params.added (YYYY-MM-DD) is needed")
+  end
   local catalog = require("casedesk.logview.core.catalog")
   local before, problems_before = catalog.parse(text, "log-patterns.conf")
   local taken = {}
   for _, it in ipairs(before) do
     taken[it.id] = true
   end
-  local title = str("title", true) --[[@as string]]
-  local item = {
-    literal = str("literal"),
-    pattern = str("pattern"),
-    title = title,
-    explain = str("explain"),
-    severity = str("severity") or "warn",
-    links = strings("links"),
-    formats = strings("formats"),
-    added = p.added,
-  }
-  item.id = catalog_id(title, taken)
+  local item = catalog_fields(p.entry)
+  item.added = p.added
+  item.id = catalog_id(item.title, taken)
   local block = catalog.render(item)
   -- a file whose last line has no newline would glue it to the block (`log_catalog.append`)
   local sep = (text ~= "" and text:sub(-1) ~= "\n") and "\n\n" or "\n"
@@ -840,6 +859,84 @@ local function catalog_entry(p, blobs)
     bad("the entry is not read back from the catalog")
   end
   return { kind = "casedesk-web.catalog_entry", schema = M.SCHEMA, id = item.id, text = new }
+end
+
+--- An entry as `catalog.render` writes it, for comparing two entries (render writes the fields, not where the block
+--- stands in the file).
+---@param item table
+---@return string
+local function catalog_block(item)
+  return table.concat(require("casedesk.logview.core.catalog").render(item), "\n")
+end
+
+--- An entry of the catalog changed ("Eintrag ändern …"): the lines of its block (`line` .. `last_line` of
+--- `catalog.parse`) replaced by the block `catalog.render` writes for the new fields, in the catalog file as it was
+--- read (`blob`). The id, `added`, `task` and `ticket` stay. Checked by reading the whole file again: the same entries
+--- in the same order, this one with the new fields, every other one as it was.
+---@param p table  `{ blob, id, entry = { literal? | pattern?, title, explain?, severity?, links?, formats? } }`
+---@param blobs string[]
+---@return table  `{ id, text }`
+local function catalog_change(p, blobs)
+  if type(p) ~= "table" or type(p.entry) ~= "table" then
+    bad("params.entry is needed")
+  end
+  if type(p.id) ~= "string" or p.id == "" then
+    bad("params.id is needed")
+  end
+  local text = catalog_text(p, blobs)
+  local catalog = require("casedesk.logview.core.catalog")
+  local before, problems_before = catalog.parse(text, "log-patterns.conf")
+  local at
+  for i, it in ipairs(before) do
+    if it.id == p.id then
+      at = i
+    end
+  end
+  if not at then
+    bad(("[%s] is not in the catalog (anymore)"):format(p.id))
+  end
+  local old = before[at]
+  local item = catalog_fields(p.entry)
+  item.id, item.added, item.task, item.ticket = old.id, old.added, old.task, old.ticket
+
+  local lines = {}
+  for line in (text .. "\n"):gmatch("([^\n]*)\n") do
+    lines[#lines + 1] = line
+  end
+  -- the text ends with its newline: the loop above gives one empty line more, which stays out
+  local ends_with_newline = text:sub(-1) == "\n"
+  if ends_with_newline then
+    lines[#lines] = nil
+  end
+  -- a file with CRLF keeps its line ends; the block of render has none of its own
+  local eol = text:find("\r\n", 1, true) and "\r" or ""
+  local out = {}
+  for i = 1, old.line - 1 do
+    out[#out + 1] = lines[i]
+  end
+  for _, l in ipairs(catalog.render(item)) do
+    out[#out + 1] = l .. eol
+  end
+  for i = old.last_line + 1, #lines do
+    out[#out + 1] = lines[i]
+  end
+  local new = table.concat(out, "\n") .. (ends_with_newline and "\n" or "")
+
+  local after, problems_after = catalog.parse(new, "log-patterns.conf")
+  if #problems_after > #problems_before then
+    bad((problems_after[#problems_after]:gsub("^[^:]*:%d+: ", "")))
+  end
+  local same = #after == #before
+  for i = 1, same and #after or 0 do
+    local want = i == at and catalog_block(item) or catalog_block(before[i])
+    if catalog_block(after[i]) ~= want then
+      same = false
+    end
+  end
+  if not same then
+    bad("the entry is not read back from the catalog as changed")
+  end
+  return { kind = "casedesk-web.catalog_change", schema = M.SCHEMA, id = item.id, text = new }
 end
 
 --- The original lines `from` .. `to` of file `file` (1 without one), at most `MAX_ORIGINAL`.
@@ -1922,6 +2019,7 @@ local METHODS = {
   children = children,
   export = export_call,
   catalog_entry = catalog_entry,
+  catalog_change = catalog_change,
   original = original,
   close = function()
     S = nil

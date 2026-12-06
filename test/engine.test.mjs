@@ -436,6 +436,45 @@ describe('the door in wasmoon', () => {
     assert.match(refused({ title: 't', literal: 'x' }, [new Uint8Array([0x23, 0x20, 0xe4, 0x0a])]).doc.message, /UTF-8/);
   });
 
+  test('catalog_change: the block of one entry replaced, the rest of the file byte for byte; refusals', () => {
+    const head = '# invented catalog\n\n';
+    const first = ['[first]', 'literal = "A message"', 'title = "First"', 'explain = """', 'Looks like a block:', '[second]', '"""', 'added = "2026-01-02"', 'task = "area/fix-a"', 'ticket = "T-1"'].join('\n');
+    const tail = '\n\n# the comment before the next block stays\n[second]\nliteral = "B message"\ntitle = "Second"\n';
+    const text = head + first + tail;
+    const entry = { literal: 'A message, changed', title: 'First, changed', explain: 'one line', severity: 'error', links: ['KB0000001'] };
+    const r = ok('catalog_change', { blob: 1, id: 'first', entry }, [text]);
+    assert.equal(r.kind, 'casedesk-web.catalog_change');
+    assert.equal(r.id, 'first');
+    assert.ok(r.text.startsWith(head + '[first]\n'), 'what stands before the block is as it was');
+    assert.ok(r.text.endsWith(tail), 'what stands after the block is as it was, the comment included');
+    const block = r.text.slice(head.length, r.text.length - tail.length);
+    assert.match(block, /^literal {2}= "A message, changed"$/m);
+    assert.match(block, /^severity = "error"$/m);
+    // the id, the date it was added, its task and its ticket stay
+    assert.match(block, /^added {4}= "2026-01-02"$/m);
+    assert.match(block, /^task {5}= "area\/fix-a"$/m);
+    assert.match(block, /^ticket {3}= "T-1"$/m);
+    assert.doesNotMatch(block, /Looks like a block/);
+    // read by the core: the same two entries, the first one changed
+    const read = ok('open', { logs: [{ name: 'device.log', blob: 1 }], catalog: { blob: 2 } }, [b.fixture, r.text]).catalog;
+    assert.deepEqual(read.items.map((it) => it.id), ['first', 'second']);
+    assert.deepEqual(read.problems, []);
+    assert.equal(read.items[0].title, 'First, changed');
+    // the last entry of a file without a newline at its end, and a file with CRLF: their line ends stay
+    const last = ok('catalog_change', { blob: 1, id: 'second', entry: { literal: 'B', title: 'Second' } }, [text.replace(/\n$/, '')]);
+    assert.ok(!last.text.endsWith('\n'));
+    assert.ok(last.text.startsWith(head + first + '\n\n# the comment'));
+    const crlf = ok('catalog_change', { blob: 1, id: 'second', entry: { literal: 'B', title: 'Second' } }, [text.replace(/\n/g, '\r\n')]);
+    assert.doesNotMatch(crlf.text.replace(/\r\n/g, ''), /\n/, 'every line ends with CRLF');
+    // refusals: an id not in the file, no id, a field the core refuses, not UTF-8
+    const refused = (p, blobs = [text]) => call('catalog_change', { blob: 1, ...p }, blobs);
+    assert.match(refused({ id: 'gone', entry }).doc.message, /\[gone\] is not in the catalog/);
+    assert.equal(refused({ entry }).code, 'bad_request');
+    assert.equal(refused({ id: 'first', entry: { title: 't', pattern: '(a' } }).code, 'bad_request');
+    assert.match(refused({ id: 'first', entry: { title: 't' } }).doc.message, /literal and pattern/);
+    assert.match(refused({ id: 'first', entry }, [new Uint8Array([0x23, 0x20, 0xe4, 0x0a])]).doc.message, /UTF-8/);
+  });
+
   test('sla_levels: the shipped values as Neovim writes them, typed values, own values, a file of Neovim', () => {
     const shipped = ok('sla_levels', { op: 'list' }).levels;
     assert.deepEqual(shipped.map((l) => l.digit), ['1', '2', '3', '4']);
@@ -853,6 +892,9 @@ function scenario() {
   calls.push({ method: 'file_rule', params: { op: 'new', name: 'Notiz', kind: 'markdown', taken: ['Notiz.md', 'notiz-2.md'] } });
   calls.push({ method: 'file_rule', params: { op: 'trash', path: 'assets/a b/c.txt' } });
   calls.push({ method: 'catalog_entry', params: { blob: 1, entry: { pattern: '^Unknown mobile %w+', title: 'Mobile: unknown', links: ['case:1'] }, added: '2026-12-05' }, blobs: [CATALOG] });
+  // an entry with a text over several lines changed, and one with CRLF line ends: the same file in both VMs
+  calls.push({ method: 'catalog_change', params: { blob: 1, id: 'example-idle', entry: { literal: 'EXAMPLE_IDLE_TIMEOUT', title: 'Idle, changed', explain: 'one\nline more', severity: 'error' } }, blobs: [CATALOG] });
+  calls.push({ method: 'catalog_change', params: { blob: 1, id: 'example-webdriver', entry: { pattern: '^WebDriver%w+', title: 'Lost' } }, blobs: [CATALOG.replace(/\n/g, '\r\n')] });
   const stroke = { tool: 'pen', color: 'text', width: 6, points: [10, 10, 0.2, 40, 25, 0.6, 80, 30, 0.9, 120, 80, 0.4, 200, 150, 1] };
   calls.push({ method: 'ink', params: { op: 'path', stroke } });
   for (const r of SLA.filter((x) => x.mustBeOk)) {
