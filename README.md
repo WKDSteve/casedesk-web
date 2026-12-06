@@ -319,7 +319,8 @@ threshold, `(2✖ 1▲) casedesk SLA`, so a tab in the background shows it too. 
 by default) asks for the browser's permission; with it, a clock that goes to `▲` or `✖` is notified once, with the
 case's number, the clock and the time left or over, never the title or the company (a notification lands in the
 notification centre of the system). The first reading of a folder gives one summary with the numbers, not a
-notification per clock; changing the filters or the SLA numbers notifies nothing. A click on a notification brings the
+notification per clock; changing the filters or the SLA numbers notifies nothing. The filters decide what notifies: every
+priority the table shows (Neovim's hints are for P1 and P2 only), none it hides. A click on a notification brings the
 tab to the front and marks the case's row. Notifications come only while the tab is open (a page from `file://` has no
 service worker): keep it open in the background. Refused or not available, the page says so and the title still counts.
 
