@@ -441,3 +441,48 @@ test('the switch asks for the permission; refused or not there: the page says so
   await expect(page.locator('#sla-notify')).not.toBeChecked();
   await expect(page).toHaveTitle(/^\(\d+[✖▲]/);
 });
+
+test("Chrome's own notifications on file://: with the permission granted, each new clock shows", async ({ page, context }) => {
+  // the page from disk is a secure context; Chrome shows a notification once the permission is there (the prompt
+  // itself, and whether the system shows it, stay a check by hand: casedesk-web/abnahme-sla-html-gegen-das-dashboard-in-neovim-auf-dem)
+  const now = SUMMER.now as number;
+  const later = now + 3 * 3600;
+  const seen = new Set(slaAlarms(await rowsOf(SUMMER)).map((a) => a.key));
+  const fresh = slaAlarms(await rowsOf({ ...SUMMER, now: later })).filter((a) => !seen.has(a.key));
+  expect(fresh.length).toBeGreaterThan(0);
+
+  await context.grantPermissions(['notifications']);
+  // Chrome's Notification, watched: each one made and whether Chrome showed it
+  await page.addInitScript(() => {
+    const Real = window.Notification;
+    const w = window as unknown as { __real: { title: string; state: string }[]; Notification: unknown };
+    w.__real = [];
+    class Watched extends Real {
+      constructor(title: string, options?: NotificationOptions) {
+        super(title, options);
+        const rec = { title, state: 'made' };
+        w.__real.push(rec);
+        this.addEventListener('show', () => (rec.state = 'show'));
+        this.addEventListener('error', () => (rec.state = 'error'));
+      }
+    }
+    Object.defineProperty(Watched, 'permission', { get: () => Real.permission });
+    Object.defineProperty(Watched, 'requestPermission', { value: Real.requestPermission.bind(Real) });
+    w.Notification = Watched;
+  });
+  await page.clock.setFixedTime(new Date(now * 1000));
+  await fakeCase(page, { name: 'Cases', tree: slaTree(SUMMER), writable: true });
+  await page.goto(pageUrl('sla.html'));
+  await expect(page.locator('body')).toHaveAttribute('data-state', 'ready', { timeout: 30_000 });
+  await page.locator('#sla-pick').click();
+  await expect(page.locator('#sla-table tbody tr')).toHaveCount((SUMMER.cases as unknown[]).length);
+  await page.locator('#sla-settings summary').click();
+  await page.locator('#sla-notify').check();
+  await expect(page.locator('#sla-notify')).toBeChecked();
+
+  await page.clock.setFixedTime(new Date(later * 1000));
+  await page.clock.runFor(61_000);
+  const real = () => page.evaluate(() => (window as unknown as { __real: { title: string; state: string }[] }).__real);
+  await expect.poll(async () => (await real()).map((n) => n.state).join(','), { timeout: 10_000 }).toBe(fresh.map(() => 'show').join(','));
+  expect((await real()).map((n) => n.title)).toEqual(fresh.map((a) => alarmNote(a).title));
+});
