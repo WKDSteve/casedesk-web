@@ -3035,14 +3035,78 @@ const MARK_COLORS = [
   ['#000000', 'Schwarz'],
   ['#ffffff', 'Weiß'],
 ];
+// the names of the whiteboard and of tasks-desktop's board; Text and Schwärzen are only here
 const MARK_TOOLS = [
   ['pen', 'Stift'],
-  ['marker', 'Markieren'],
-  ['rect', 'Rahmen'],
+  ['marker', 'Textmarker'],
+  ['rect', 'Rechteck'],
   ['arrow', 'Pfeil'],
   ['text', 'Text'],
   ['redact', 'Schwärzen'],
+  ['eraser', 'Radierer'],
 ];
+// steps back, as on tasks-desktop's board
+const MARK_HISTORY = 100;
+// the eraser's reach in screen pixels, as on tasks-desktop's board
+const MARK_ERASER_PX = 10;
+
+const markFont = (m) => `${Math.max(14, m.width * 6)}px system-ui, sans-serif`;
+
+/** Distance from `(x, y)` to the segment from `(ax, ay)` to `(bx, by)`. */
+function toSegment(x, y, ax, ay, bx, by) {
+  const dx = bx - ax;
+  const dy = by - ay;
+  const len = dx * dx + dy * dy;
+  const t = len ? Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / len)) : 0;
+  return Math.hypot(x - (ax + t * dx), y - (ay + t * dy));
+}
+
+/** Whether the eraser at `(x, y)` with reach `r` touches mark `m` (picture pixels); `ctx` measures a text. */
+function markTouches(ctx, m, x, y, r) {
+  const [a, b] = [m.points[0], m.points.at(-1)];
+  if (m.tool === 'pen' || m.tool === 'marker') {
+    const reach = r + (m.tool === 'marker' ? m.width * 4 : m.width) / 2;
+    if (m.points.length === 1) return Math.hypot(x - a[0], y - a[1]) <= reach;
+    return m.points.some((p, i) => i > 0 && toSegment(x, y, m.points[i - 1][0], m.points[i - 1][1], p[0], p[1]) <= reach);
+  }
+  if (m.tool === 'arrow') return toSegment(x, y, a[0], a[1], b[0], b[1]) <= r + m.width / 2;
+  if (m.tool === 'text') {
+    ctx.save();
+    ctx.font = markFont(m);
+    const w = ctx.measureText(m.text).width;
+    ctx.restore();
+    return x >= a[0] - r && x <= a[0] + w + r && y >= a[1] - r && y <= a[1] + Math.max(14, m.width * 6) + r;
+  }
+  const [x0, x1, y0, y1] = [Math.min(a[0], b[0]), Math.max(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[1], b[1])];
+  // a blacked out area is erased anywhere on it, a frame only on its edges (what is inside stays reachable)
+  if (m.tool === 'redact') return x >= x0 - r && x <= x1 + r && y >= y0 - r && y <= y1 + r;
+  const reach = r + m.width / 2;
+  return [
+    [x0, y0, x1, y0],
+    [x1, y0, x1, y1],
+    [x1, y1, x0, y1],
+    [x0, y1, x0, y0],
+  ].some(([p, q, s, t]) => toSegment(x, y, p, q, s, t) <= reach);
+}
+
+/** Ctrl+Z, Ctrl+Y and Ctrl+Shift+Z in editor dialog `d` press its undo and redo buttons, as on tasks-desktop's
+ * board; a text field keeps its own. The keys go with the dialog. */
+function undoKeys(d, undoBtn, redoBtn) {
+  undoBtn.setAttribute('aria-keyshortcuts', 'Control+Z');
+  redoBtn.setAttribute('aria-keyshortcuts', 'Control+Y Control+Shift+Z');
+  const onKey = (ev) => {
+    if (!(ev.ctrlKey || ev.metaKey) || ev.altKey) return;
+    const t = ev.target;
+    if ((t instanceof HTMLInputElement && t.type === 'text') || t instanceof HTMLTextAreaElement) return;
+    const key = ev.key.toLowerCase();
+    const btn = key === 'z' && !ev.shiftKey ? undoBtn : key === 'y' || (key === 'z' && ev.shiftKey) ? redoBtn : null;
+    if (!btn) return;
+    ev.preventDefault();
+    if (!btn.disabled) btn.click();
+  };
+  d.addEventListener('keydown', onKey);
+  d.addEventListener('close', () => d.removeEventListener('keydown', onKey), { once: true });
+}
 
 /** Draw one mark on a canvas context (the units are the picture's pixels). */
 function drawMark(ctx, m) {
@@ -3080,7 +3144,7 @@ function drawMark(ctx, m) {
     ctx.lineTo(b[0] - head * Math.cos(ang + 0.45), b[1] - head * Math.sin(ang + 0.45));
     ctx.stroke();
   } else if (m.tool === 'text') {
-    ctx.font = `${Math.max(14, m.width * 6)}px system-ui, sans-serif`;
+    ctx.font = markFont(m);
     ctx.textBaseline = 'top';
     ctx.fillText(m.text, m.points[0][0], m.points[0][1]);
   }
@@ -3100,8 +3164,15 @@ async function openMarkup(e, section, file) {
   }
   const canvas = h('canvas', { class: 'mark-canvas', width: String(img.naturalWidth), height: String(img.naturalHeight), 'aria-label': `Markieren auf ${e.name}` });
   const ctx = canvas.getContext('2d');
-  const marks = [];
-  const undone = [];
+  // the marks drawn; undo and redo keep whole lists, so an erased mark comes back as well
+  let marks = [];
+  const past = [];
+  const future = [];
+  const changed = (before) => {
+    past.push(before);
+    if (past.length > MARK_HISTORY) past.shift();
+    future.length = 0;
+  };
   let tool = 'pen';
   let color = MARK_COLORS[0][0];
   let width = Math.max(3, Math.round(Math.max(img.naturalWidth, img.naturalHeight) / 400));
@@ -3111,27 +3182,42 @@ async function openMarkup(e, section, file) {
     ctx.drawImage(img, 0, 0);
     for (const m of marks) drawMark(ctx, m);
     if (current) drawMark(ctx, current);
-    undoBtn.disabled = !marks.length;
-    redoBtn.disabled = !undone.length;
+    undoBtn.disabled = !past.length;
+    redoBtn.disabled = !future.length;
   };
   const at = (ev) => {
     const r = canvas.getBoundingClientRect();
     return [((ev.clientX - r.left) * canvas.width) / r.width, ((ev.clientY - r.top) * canvas.height) / r.height];
   };
   const textField = h('input', { type: 'text', id: 'mark-text', placeholder: 'Text für das Text-Werkzeug', spellcheck: 'true' });
+  // erasing takes whole marks, as on tasks-desktop's board; one stroke of the eraser is one step back
+  let erasing = null;
+  const eraseAt = ([x, y]) => {
+    const r = (MARK_ERASER_PX * canvas.width) / canvas.getBoundingClientRect().width;
+    const kept = marks.filter((m) => !markTouches(ctx, m, x, y, r));
+    if (kept.length === marks.length) return;
+    marks = kept;
+    redraw();
+  };
   canvas.addEventListener('pointerdown', (ev) => {
     canvas.setPointerCapture(ev.pointerId);
     const p = at(ev);
+    // the eraser end of a pen erases too
+    if (tool === 'eraser' || (ev.pointerType === 'pen' && (ev.button === 5 || (ev.buttons & 32) !== 0))) {
+      erasing = { before: marks };
+      return eraseAt(p);
+    }
     if (tool === 'text') {
       if (!textField.value.trim()) return textField.focus();
-      marks.push({ tool, color, width, points: [p], text: textField.value });
-      undone.length = 0;
+      changed(marks);
+      marks = [...marks, { tool, color, width, points: [p], text: textField.value }];
       return redraw();
     }
     current = { tool, color, width, points: [p] };
     redraw();
   });
   canvas.addEventListener('pointermove', (ev) => {
+    if (erasing) return eraseAt(at(ev));
     if (!current) return;
     const p = at(ev);
     if (current.tool === 'pen' || current.tool === 'marker') current.points.push(p);
@@ -3139,16 +3225,21 @@ async function openMarkup(e, section, file) {
     redraw();
   });
   const finish = () => {
+    if (erasing) {
+      if (marks !== erasing.before) changed(erasing.before);
+      erasing = null;
+      return redraw();
+    }
     if (!current) return;
-    marks.push(current);
-    undone.length = 0;
+    changed(marks);
+    marks = [...marks, current];
     current = null;
     redraw();
   };
   canvas.addEventListener('pointerup', finish);
   canvas.addEventListener('pointercancel', finish);
-  const undoBtn = h('button', { type: 'button', id: 'mark-undo', onclick: () => (undone.push(marks.pop()), redraw()) }, 'Rückgängig');
-  const redoBtn = h('button', { type: 'button', id: 'mark-redo', onclick: () => (marks.push(undone.pop()), redraw()) }, 'Wiederholen');
+  const undoBtn = h('button', { type: 'button', id: 'mark-undo', onclick: () => (future.push(marks), (marks = past.pop()), redraw()) }, 'Rückgängig');
+  const redoBtn = h('button', { type: 'button', id: 'mark-redo', onclick: () => (past.push(marks), (marks = future.pop()), redraw()) }, 'Wiederholen');
   const radios = (name, items, value, set) =>
     h(
       'fieldset',
@@ -3203,6 +3294,7 @@ async function openMarkup(e, section, file) {
   dialog(['Markieren: ', nt(e.name)], body, () => marks.length > 0);
   const d = $('dialog');
   d.classList.add('wide', 'full');
+  undoKeys(d, undoBtn, redoBtn);
   d.addEventListener('close', () => URL.revokeObjectURL(url), { once: true });
   redraw();
 }
@@ -3503,7 +3595,7 @@ async function openBoard(entry) {
       { class: 'mark-bar' },
       choice(
         'Werkzeug',
-        [['pen', 'Stift'], ['marker', 'Marker'], ['line', 'Linie'], ['rect', 'Rechteck'], ['arrow', 'Pfeil'], ['eraser', 'Radierer'], ['hand', 'Verschieben']],
+        [['pen', 'Stift'], ['marker', 'Textmarker'], ['line', 'Linie'], ['rect', 'Rechteck'], ['arrow', 'Pfeil'], ['eraser', 'Radierer'], ['hand', 'Verschieben']],
         tool,
         (v) => (tool = v),
       ),
@@ -3554,6 +3646,7 @@ async function openBoard(entry) {
   dialog(['Whiteboard ', nt(name ?? 'neu')], body, () => dirty);
   const d = $('dialog');
   d.classList.add('wide', 'full');
+  undoKeys(d, undoBtn, redoBtn);
   d.addEventListener(
     'close',
     async () => {

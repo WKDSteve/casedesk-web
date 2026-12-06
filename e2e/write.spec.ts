@@ -20,9 +20,10 @@ const CASE = {
 
 const SECRETS = ['the first text', 'in a subfolder', 'Hallo', 'dropped text', 'added'];
 
-async function openAssets(page: Page, opts: { noMove?: boolean; moveFails?: boolean } = {}) {
+async function openAssets(page: Page, opts: { noMove?: boolean; moveFails?: boolean; extra?: Record<string, unknown> } = {}) {
   await spyOnIndexedDb(page);
-  await fakeCase(page, { name: '300001-folder', tree: CASE, writable: true, ...opts });
+  const { extra, ...rest } = opts;
+  await fakeCase(page, { name: '300001-folder', tree: { ...CASE, ...extra }, writable: true, ...rest });
   const watch = await watchPage(page, 'casedesk.html');
   await page.goto(pageUrl('casedesk.html'));
   await expect(page.locator('body')).toHaveAttribute('data-state', 'ready', { timeout: 30_000 });
@@ -179,6 +180,76 @@ test('a picture is marked and saved as a copy beside it; what is blacked out is 
   await clean(page, watch);
 });
 
+test('marking a picture as on the board of tasks-desktop: its tool names, the eraser takes whole marks, Ctrl+Z and Ctrl+Y', async ({ page }) => {
+  // a picture of 400 x 300: the eraser reaches 10 pixels of the screen, on 40 x 30 that would be nearly all of it
+  const watch = await openAssets(page, { extra: { 'assets/wide.png': asTree(pngOf(400, 300)) } });
+  await preview(page, 'wide.png');
+  await page.locator('#as-mark').click();
+  const tools = page.getByRole('group', { name: 'Werkzeug' }).getByRole('radio');
+  const names = await tools.evaluateAll((els) => els.map((el) => el.parentElement!.textContent!.trim()));
+  expect(names).toEqual(['Stift', 'Textmarker', 'Rechteck', 'Pfeil', 'Text', 'Schwärzen', 'Radierer']);
+  await expect(page.locator('#mark-undo')).toHaveAttribute('aria-keyshortcuts', 'Control+Z');
+  const canvas = page.locator('.mark-canvas');
+  const box = (await canvas.boundingBox())!;
+  // fx, fy are fractions of the picture; (200, 150) is on the bar, (40, 150) on the frame's left edge
+  const pt = (fx: number, fy: number) => [box.x + box.width * fx, box.y + box.height * fy] as const;
+  const drag = async (a: readonly [number, number], b: readonly [number, number]) => {
+    await page.mouse.move(...a);
+    await page.mouse.down();
+    await page.mouse.move(...b, { steps: 4 });
+    await page.mouse.up();
+  };
+  const pixel = (x: number, y: number) =>
+    canvas.evaluate((c: HTMLCanvasElement, [px, py]) => Array.from(c.getContext('2d')!.getImageData(px, py, 1, 1).data), [x, y]);
+  const plain = await pixel(200, 150);
+  const black = [0, 0, 0, 255];
+  const bar = () => pixel(200, 150);
+  const edge = () => pixel(40, 150);
+
+  // a black bar over the middle, a frame around it
+  await page.getByLabel('Schwärzen').check();
+  await drag(pt(0.4, 0.4), pt(0.6, 0.6));
+  await page.getByLabel('Rechteck').check();
+  await drag(pt(0.1, 0.1), pt(0.9, 0.9));
+  expect(await bar()).toEqual(black);
+  expect(await edge()).not.toEqual(plain);
+
+  // the eraser inside the frame but off the bar takes nothing; on the bar it takes the bar, the frame stays
+  await page.getByLabel('Radierer').check();
+  await page.mouse.click(...pt(0.25, 0.3));
+  expect(await bar()).toEqual(black);
+  expect(await edge()).not.toEqual(plain);
+  await page.mouse.click(...pt(0.5, 0.5));
+  expect(await bar()).toEqual(plain);
+  expect(await edge()).not.toEqual(plain);
+
+  // Ctrl+Z brings the bar back, Ctrl+Y and Ctrl+Shift+Z take it away again
+  await page.keyboard.press('Control+z');
+  expect(await bar()).toEqual(black);
+  await page.keyboard.press('Control+y');
+  expect(await bar()).toEqual(plain);
+  await page.keyboard.press('Control+z');
+  await page.keyboard.press('Control+Shift+z');
+  expect(await bar()).toEqual(plain);
+
+  // on the frame's edge the eraser takes the frame; undone twice, both are back
+  await page.mouse.click(...pt(0.1, 0.5));
+  expect(await edge()).toEqual(plain);
+  await page.keyboard.press('Control+z');
+  await page.keyboard.press('Control+z');
+  expect(await bar()).toEqual(black);
+  expect(await edge()).not.toEqual(plain);
+
+  // in the text field Ctrl+Z is the field's own: the frame (the last mark) stays
+  await page.locator('#mark-text').fill('abc');
+  await page.locator('#mark-text').press('Control+z');
+  expect(await edge()).not.toEqual(plain);
+
+  await page.locator('#mark-save').click();
+  await expect.poll(async () => Object.keys(await caseFiles(page))).toContain('assets/wide.markiert.png');
+  await clean(page, watch);
+});
+
 test('a whiteboard: drawn, saved in the format of tasks-desktop with its preview, opened again, erased', async ({ page }) => {
   const watch = await openAssets(page);
   await page.locator('#menubutton-case').click();
@@ -213,8 +284,14 @@ test('a whiteboard: drawn, saved in the format of tasks-desktop with its preview
   await page.mouse.move(box.x + box.width * 0.4, box.y + box.height * 0.4);
   await page.mouse.move(box.x + box.width * 0.6, box.y + box.height * 0.5);
   await page.mouse.up();
+  const strokes = async () => JSON.parse((await caseFiles(page))[name]).pages[0].strokes.length;
+  // Ctrl+Z brings the stroke back, Ctrl+Y takes it away again (the keys of tasks-desktop's board)
+  await page.keyboard.press('Control+z');
   await page.locator('#ink-save').click();
-  await expect.poll(async () => JSON.parse((await caseFiles(page))[name]).pages[0].strokes.length).toBe(0);
+  await expect.poll(strokes).toBe(1);
+  await page.keyboard.press('Control+y');
+  await page.locator('#ink-save').click();
+  await expect.poll(strokes).toBe(0);
   await clean(page, watch);
 });
 

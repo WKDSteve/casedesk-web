@@ -180,15 +180,19 @@ right to write (a click on *Schreiben erlauben* when the page needs it); without
   button (a delivery folder under `assets/`). A name that is taken gets `-2`, `-3`, … — nothing is overwritten.
 - **Create a file**: *Datei erstellen* asks for a name, a kind (Markdown, text, JSON) and the folder, and gives a large
   field to write it in. A JSON text is checked as you type; closing with unsaved text asks first.
-- **Mark a picture**: *Markieren* on a picture opens it with pen, marker, rectangle, arrow, text and a black bar to hide
-  something, with undo. *Als Kopie speichern* writes `name.markiert.png` beside it; the picture itself stays as it was.
-  (A black bar hides on the copy only; the original keeps what it hid.)
+- **Mark a picture**: *Markieren* on a picture opens it with pen, highlighter (*Textmarker*), rectangle, arrow, text, a
+  black bar to hide something and an eraser that takes whole marks (the eraser end of a pen too), with undo and redo
+  (Ctrl+Z, Ctrl+Y or Ctrl+Shift+Z, 100 steps). *Als Kopie speichern* writes `name.markiert.png` beside it; the picture
+  itself stays as it was. (A black bar hides on the copy only; the original keeps what it hid.) Tool names, eraser,
+  keys and the highlighter follow the board of tasks-desktop; on purpose different are the fixed colours (red first,
+  the same on every theme, since they go into the picture), the free strength (pictures differ in size) and saving
+  only on a click, as a copy.
 - **Remove a file**: *Entfernen* asks, then moves the file to `_Papierkorb/` in the case with its path kept. The tab
   *Papierkorb* lists it, *Zurückholen* puts it back where it was (under a free name if that one is taken again). Only you
   delete for good, in the file manager.
-- **Whiteboard**: *Fall → Whiteboard …* lists the boards of `Research/Whiteboard/` and makes a new one: pen, marker,
+- **Whiteboard**: *Fall → Whiteboard …* lists the boards of `Research/Whiteboard/` and makes a new one: pen, highlighter,
   line, rectangle and arrow (kept as strokes: the format holds nothing else, so no text), eraser, colours, pages, a
-  background (none, lines, grid), undo; *Verschieben*, the mouse wheel and Ctrl with it move and zoom the board (once a
+  background (none, lines, grid), undo and redo (Ctrl+Z, Ctrl+Y or Ctrl+Shift+Z, as in tasks-desktop); *Verschieben*, the mouse wheel and Ctrl with it move and zoom the board (once a
   pen was used, a finger only moves it, as in tasks-desktop). *Speichern* writes `name.ink.json` (the format of
   tasks-desktop, `tasks-ink/1`, so a board opens in both) and `name.svg` beside it; a board saves back into its own file.
 - **Export the reading copy**: *Datei → Export nach Research/* writes the log as it shows now (the filters, the time
