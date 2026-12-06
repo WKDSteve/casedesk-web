@@ -541,6 +541,8 @@ test('searching across the cases: fields as :Cases find, quiet ones as :Cases st
   // what a field holds across the cases, to pick from: the same company without case counted once
   await expect(page.locator('#search-l-company option')).toHaveCount(2);
   await expect(page.locator('#search-l-company option').first()).toHaveAttribute('value', 'Invented AG');
+  // every field, not only the first asked for
+  await expect(page.locator('#search-l-priority option')).toHaveCount(2);
 
   // a field: a substring without case, as :Cases find
   await page.locator('#search-f-company').fill('invented');
@@ -552,10 +554,13 @@ test('searching across the cases: fields as :Cases find, quiet ones as :Cases st
   await page.locator('#search-run').click();
   await expect(page.locator('#search-cases > li .link')).toHaveText(['1100000']);
 
-  // the open ones gone quiet: a P1 three days, not the P4 of yesterday, not the closed one
+  // a field and the quiet ones together: the priority still decides the days (the list before held 1100000)
   await page.locator('#search-state').selectOption('');
-  await page.locator('#search-f-company').fill('');
   await page.locator('#search-stale').check();
+  await page.locator('#search-run').click();
+  await expect(page.locator('#search-cases > li .link')).toHaveText(['1268054']);
+  // the open ones gone quiet: a P1 three days, not the P4 of yesterday, not the closed one
+  await page.locator('#search-f-company').fill('');
   await page.locator('#search-run').click();
   await expect(page.locator('#search-cases > li .link')).toHaveText(['1268054']);
   await expect(page.locator('#search-cases > li').first()).toContainText('seit 3 Tagen still (ab 1)');

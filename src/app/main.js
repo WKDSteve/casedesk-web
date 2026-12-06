@@ -1852,6 +1852,12 @@ function searchDoorCases(cases) {
 
 const searchHow = (mode) => ({ exact: mode === 'exact', re: mode === 're' });
 
+/** A call of the door's search over the cases: the sidecars copied for this call alone (a call moves what it is handed). */
+function searchDoor(cases, params) {
+  const { cases: dc, blobs } = searchDoorCases(cases);
+  return door('search', { ...params, cases: dc }, blobs);
+}
+
 /** The view: a form over the fields, quiet cases and the full text; the results below it. */
 async function showSearch() {
   if (!st.cases) return goStart();
@@ -1933,9 +1939,8 @@ async function showSearch() {
   renderStatus();
   // what each field holds across the cases, to pick from ("all cases of this company")
   try {
-    const { cases: dc, blobs } = searchDoorCases(cases);
     for (const [key] of SEARCH_FIELDS) {
-      const values = list((await door('search', { op: 'values', field: key, cases: dc }, blobs)).values);
+      const values = list((await searchDoor(cases, { op: 'values', field: key })).values);
       $(`search-l-${key}`)?.replaceChildren(...values.map((v) => h('option', { value: v.value }, `${v.value} (${num(v.count)})`)));
     }
   } catch (e) {
@@ -1966,7 +1971,6 @@ async function runSearch() {
   const out = $('search-results');
   const how = searchHow(s.mode);
   const cases = searchCases();
-  const { cases: dc, blobs } = searchDoorCases(cases);
   const kv = { ...fields, ...(s.state ? { state: s.state } : {}) };
   if (!Object.keys(kv).length && !s.stale && !s.text && !s.name && !s.kind) {
     status.textContent = 'Ein Feld, „nur offene, die zu lange liegen“, einen Volltext oder eine Datei angeben.';
@@ -1975,9 +1979,9 @@ async function runSearch() {
   let picked = cases.map((_, i) => i);
   const quiet = new Map();
   try {
-    if (Object.keys(kv).length) picked = list((await door('search', { op: 'fields', kv, cases: dc, ...how }, blobs)).ids);
+    if (Object.keys(kv).length) picked = list((await searchDoor(cases, { op: 'fields', kv, ...how })).ids);
     if (s.stale) {
-      const rows = list((await door('search', { op: 'stale', now: Date.now(), cases: dc }, blobs)).rows);
+      const rows = list((await searchDoor(cases, { op: 'stale', now: Date.now() })).rows);
       for (const r of rows) quiet.set(r.id, r);
       const keep = new Set(picked);
       // oldest first, as :Cases stale lists them
