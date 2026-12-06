@@ -58,5 +58,10 @@ return {
     "Fall-Ordner wählen with Chrome's real dialog on Cases/SAP_Support/Cases: the open cases are listed",
     "the table matches :Cases sla dashboard in Neovim for the same cases at the same time",
     "after a restart of Chrome the page offers Zugriff erlauben, and the table follows",
+    "Meldungen des Browsers on: Chrome asks for the permission; allowed, the switch stays on",
+    "with the tab in the background, a clock that goes to ▲ or ✖ shows a Windows notification"
+      .. " (number, clock, time; no company)",
+    "a click on that notification brings the tab back and marks the case's row",
+    "the title of the tab counts the cases, (n✖ m▲), also with notifications off",
   },
 }
