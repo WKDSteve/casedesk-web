@@ -473,6 +473,16 @@ describe('the door in wasmoon', () => {
     assert.equal(refused({ id: 'first', entry: { title: 't', pattern: '(a' } }).code, 'bad_request');
     assert.match(refused({ id: 'first', entry: { title: 't' } }).doc.message, /literal and pattern/);
     assert.match(refused({ id: 'first', entry }, [new Uint8Array([0x23, 0x20, 0xe4, 0x0a])]).doc.message, /UTF-8/);
+    // a comment between its keys, a comment after a value, a broken line inside the block: the new block would lose
+    // them, so nothing is written
+    const own = (lines) => head + ['[first]', ...lines].join('\n') + tail;
+    const lost = (lines) => refused({ id: 'first', entry }, [own(lines)]).doc.message;
+    assert.match(lost(['literal = "A message"', '# why this entry', 'title = "First"']), /line 5 of \[first\] would be lost/);
+    assert.match(lost(['literal = "A message"', 'title = "First" # why']), /line 5 of \[first\] would be lost/);
+    assert.match(lost(['literal = "A message"', 'this line is broken', 'title = "First"']), /line 5 of \[first\] would be lost/);
+    // a # in a value, written in its own spacing, and a # line inside a text over several lines are kept by the block
+    const kept = ok('catalog_change', { blob: 1, id: 'first', entry }, [own(['literal="A #1"', 'title =  "First"', 'explain = """', '# not a comment', '"""'])]);
+    assert.ok(kept.text.endsWith(tail));
   });
 
   test('sla_levels: the shipped values as Neovim writes them, typed values, own values, a file of Neovim', () => {

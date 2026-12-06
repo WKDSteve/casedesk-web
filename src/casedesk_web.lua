@@ -908,6 +908,40 @@ local function catalog_change(p, blobs)
   if ends_with_newline then
     lines[#lines] = nil
   end
+  -- What the new block cannot keep stops the change: a comment between the keys or after a value, a broken line.
+  -- A line the old entry's own block holds (spaces aside) is kept, a `#` in a value or in a long text included.
+  local function bare(l)
+    return (l:gsub("%s", ""))
+  end
+  local kept, broken = {}, {}
+  for _, l in ipairs(catalog.render(old)) do
+    kept[bare(l)] = true
+  end
+  -- render writes a text of one line inline: the lines of each text, as they stood between `"""`
+  for _, v in pairs(old) do
+    if type(v) == "string" then
+      for l in (v .. "\n"):gmatch("([^\n]*)\n") do
+        kept[bare(l)] = true
+      end
+    end
+  end
+  for _, pr in ipairs(problems_before) do
+    local n = tonumber(pr:match("^[^:]*:(%d+): "))
+    if n then
+      broken[n] = true
+    end
+  end
+  for i = old.line, old.last_line do
+    local l = bare(lines[i])
+    if broken[i] or (l:find("#", 1, true) and not kept[l]) then
+      bad(
+        ("line %d of [%s] would be lost (a comment or a broken line): change it in the file"):format(
+          i,
+          old.id
+        )
+      )
+    end
+  end
   -- a file with CRLF keeps its line ends; the block of render has none of its own
   local eol = text:find("\r\n", 1, true) and "\r" or ""
   local out = {}

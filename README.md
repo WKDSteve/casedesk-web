@@ -203,7 +203,8 @@ right to write (a click on *Schreiben erlauben* when the page needs it); without
 - **A changed catalog entry**: *Katalog → Eintrag ändern …* (the first known message under the cursor) or *Ändern …*
   at a message in the sidebar *Bekannt* opens the same dialog filled with the entry. Saving replaces only that entry's
   block (from its `[id]` to its last key) with the block the core renders; id, date, task and ticket stay, the rest of
-  the file stays byte for byte (line endings included). The core reads the whole file again before anything is written,
+  the file stays byte for byte (line endings included). An entry with a comment between its keys or after a value, or a
+  broken line, is changed in the file: the page would lose them and writes nothing. The core reads the whole file again before anything is written,
   and the page writes only while the file is the one the log was opened with.
 
 The names (safe on every system, free, the path in the trash), the board format and its drawing come from casedesk.nvim's
