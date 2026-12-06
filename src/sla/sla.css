@@ -166,6 +166,15 @@ input[type='checkbox'] {
   letter-spacing: -0.05em;
 }
 
+/* the row of a case a notification was clicked for */
+#sla-table tr.flagged td {
+  background: var(--panel);
+}
+
+#sla-table tr.flagged td:first-child {
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
 .hl-ok {
   color: var(--ok);
 }

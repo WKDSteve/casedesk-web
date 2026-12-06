@@ -31,6 +31,12 @@ const sla = {
   levelList: null, // the levels as the door writes them (door `sla_levels`, `list`)
   settings: SLA_DEFAULTS,
   timer: 0,
+  // the clocks at ▲ and ✖ of the last reckoning and what it was read from (alarmStep), in memory only; null before
+  // the first reading
+  seen: null,
+  baseTitle: 'casedesk SLA',
+  // the case a notification was clicked for: its row stays marked
+  flagged: null,
 };
 
 function h(tag, attrs = {}, ...children) {
@@ -107,8 +113,9 @@ async function readCase(dir) {
 /** The open cases below the chosen folder, read again (the files change while the page is open). */
 async function readTree() {
   const root = sla.folder.handle;
-  const open = await childDir(root, sla.settings.open);
-  if (!open) return { at: Date.now(), cases: [], missing: sla.settings.open };
+  const name = sla.settings.open;
+  const open = await childDir(root, name);
+  if (!open) return { at: Date.now(), cases: [], missing: name, root, open: name };
   const dirs = [];
   for await (const e of open.values()) if (e.kind === 'directory' && isCaseFolder(e.name)) dirs.push(e);
   dirs.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
@@ -116,7 +123,8 @@ async function readTree() {
   for (let i = 0; i < Math.min(dirs.length, MAX_SLA_CASES); i += SLA_READERS) {
     cases.push(...(await Promise.all(dirs.slice(i, i + SLA_READERS).map(readCase))));
   }
-  return { at: Date.now(), cases, more: Math.max(0, dirs.length - MAX_SLA_CASES) };
+  // `root` and `open`: where the cases come from (alarmStep: another folder is a first reading again)
+  return { at: Date.now(), cases, more: Math.max(0, dirs.length - MAX_SLA_CASES), root, open: name };
 }
 
 // ── reckoning and drawing ────────────────────────────────────────────────────────────────────────────────────────
@@ -127,14 +135,20 @@ function zone(nowS) {
   return zoneTransitions(nowS - 3 * year, nowS + year, (ms) => -new Date(ms).getTimezoneOffset());
 }
 
-async function reckon() {
+/**
+ * `why`: `read` (the files were read again: new alarms are notified, the first reading only as one summary), `tick`
+ * (the clock moved on: new alarms are notified), `view` (filters or SLA values changed: the alarms are the new base,
+ * nothing is notified, else showing P4 again would notify all of P4 at once).
+ */
+async function reckon(why = 'view') {
   if (!sla.read || !sla.engine) return;
   const my = ++sla.reckonSeq;
+  const read = sla.read;
   const nowS = Math.floor(Date.now() / 1000);
   const blobs = [];
   // copies: the call hands its blobs to the worker (transferred, so detached here), and the same files are reckoned
   // again every minute and with every change of the view
-  const cases = sla.read.cases.map((c) => {
+  const cases = read.cases.map((c) => {
     const out = { id: c.id };
     if (c.sidecar) out.sidecar = blobs.push(c.sidecar.slice());
     if (c.stream) out.stream = blobs.push(c.stream.slice());
@@ -149,6 +163,76 @@ async function reckon() {
   sla.answer = answer;
   sla.levelList = levels;
   draw();
+  alarm(read, why);
+}
+
+// ── notifications and the title of the tab ───────────────────────────────────────────────────────────────────────
+//
+// While the tab is open (no service worker on file://): a clock that goes to ▲ or ✖ is notified once, with the case's
+// number, the clock and the time only; the title of the tab counts the cases, also without the browser's permission.
+
+const notifySupported = () => typeof Notification === 'function';
+const notifyOn = () => sla.settings.notify && notifySupported() && Notification.permission === 'granted';
+
+/** After a reckoning of `read`: the title of the tab, and the notifications of the clocks new at ▲ or ✖. */
+function alarm(read, why) {
+  const step = alarmStep(sla.seen, sla.answer?.rows, read, why);
+  sla.seen = step.state;
+  document.title = alarmTitle(step.now, sla.baseTitle);
+  if (!notifyOn()) return;
+  if (step.summary) notify(step.summary, 'casedesk-sla-summary', null);
+  for (const a of step.fresh) notify(alarmNote(a), `casedesk-sla-${a.key}`, a.id);
+}
+
+function notify(text, tag, id) {
+  try {
+    const n = new Notification(text.title, { body: text.body, tag, lang: 'de' });
+    n.addEventListener('click', () => {
+      window.focus();
+      n.close();
+      if (id) flagRow(id);
+    });
+  } catch (e) {
+    // Chrome on Android shows notifications through a service worker only
+    say(`Keine Meldung möglich: ${errText(e)}`);
+  }
+}
+
+/** The row of a case marked and brought into view, its number focused (a click on a notification). */
+function flagRow(id) {
+  sla.flagged = id;
+  for (const tr of document.querySelectorAll('#sla-table tr.flagged')) tr.classList.remove('flagged');
+  const tr = [...document.querySelectorAll('#sla-table tbody tr')].find((x) => x.dataset.id === id);
+  if (!tr) return say(`Fall ${id} ist ausgeblendet (die Filter stehen oben).`);
+  tr.classList.add('flagged');
+  tr.scrollIntoView({ block: 'center' });
+  tr.querySelector('.case-link')?.focus();
+}
+
+async function setNotify(input) {
+  const s = sla.settings;
+  const off = (text) => {
+    input.checked = false;
+    s.notify = false;
+    saveSettings();
+    draw();
+    say(text);
+  };
+  if (!input.checked) return off('Keine Meldungen mehr; der Titel des Tabs zählt weiter.');
+  if (!notifySupported()) return off('Dieser Browser zeigt keine Meldungen; der Titel des Tabs zählt trotzdem.');
+  let permission = Notification.permission;
+  if (permission === 'default') {
+    try {
+      permission = await Notification.requestPermission();
+    } catch {
+      permission = 'denied';
+    }
+  }
+  if (permission !== 'granted') return off('Der Browser erlaubt dieser Seite keine Meldungen (Website-Einstellungen); der Titel des Tabs zählt trotzdem.');
+  s.notify = true;
+  saveSettings();
+  draw();
+  say('Meldungen an: eine Uhr, die knapp (▲) oder überfällig (✖) wird, meldet sich, solange dieser Tab offen ist.');
 }
 
 function cell(c) {
@@ -196,7 +280,14 @@ function settingsPanel() {
     saveSettings();
     refresh();
   } });
-  const summary = `${s.priorities.map((d) => `P${d}`).join(' ') || 'keine Priorität'} · ${s.hideWaiting ? 'Wartende ausgeblendet' : 'Wartende sichtbar'} · ${SLA_SORTS[s.sort]}`;
+  const blocked = s.notify && !notifyOn();
+  const notifyRow = h(
+    'div',
+    { class: 'level-row' },
+    h('label', {}, h('input', { type: 'checkbox', id: 'sla-notify', checked: s.notify ? true : undefined, onchange: (ev) => setNotify(ev.target) }), ' Meldungen des Browsers'),
+    h('span', { class: blocked ? 'hl-warn' : 'dim', id: 'sla-notify-state' }, blocked ? 'vom Browser nicht erlaubt: aus- und wieder einschalten' : 'bei ▲ und ✖, solange der Tab offen ist; nur Nummer, Uhr und Zeit'),
+  );
+  const summary = `${s.priorities.map((d) => `P${d}`).join(' ') || 'keine Priorität'} · ${s.hideWaiting ? 'Wartende ausgeblendet' : 'Wartende sichtbar'} · ${SLA_SORTS[s.sort]}${s.notify ? ' · Meldungen an' : ''}`;
   const details = h(
     'details',
     { id: 'sla-settings', open: s.expanded ? true : undefined, ontoggle: (ev) => {
@@ -205,6 +296,7 @@ function settingsPanel() {
     } },
     h('summary', {}, 'Einstellungen ', h('span', { class: 'dim', id: 'sla-settings-summary' }, summary), h('span', { class: 'dim' }, ' (s)')),
     h('div', { class: 'settings-body' }, prios, h('span', { class: 'dim' }, '(1–4)'), waiting, h('span', { class: 'dim' }, '(w)'), h('label', { for: 'sla-sort' }, 'Reihenfolge '), sort, h('span', { class: 'dim' }, '(o)'), h('label', { for: 'sla-open' }, 'Ordner der offenen Fälle '), open),
+    notifyRow,
     levelsBlock(),
   );
   return details;
@@ -222,7 +314,7 @@ function table() {
         ? h('tr', { class: 'broken', 'data-id': r.id }, h('td', { class: 'dim' }, '–'), h('td', { translate: 'no' }, caseButton(r)), h('td', { colspan: '7', class: 'hl-over' }, `nicht lesbar: ${r.error}`))
         : h(
             'tr',
-            { 'data-id': r.id },
+            { 'data-id': r.id, class: r.id === sla.flagged ? 'flagged' : undefined },
             h('td', { class: r.digit ? 'pr' : 'pr dim' }, r.digit ? `P${r.digit}` : 'P?'),
             h('td', { translate: 'no', title: r.title || undefined }, caseButton(r)),
             h('td', { class: 'company', translate: 'no' }, r.company),
@@ -519,7 +611,7 @@ async function refresh() {
     // a newer reading started meanwhile: it brings the files to reckon with
     if (my !== sla.readSeq) return;
     sla.read = read;
-    await reckon();
+    await reckon('read');
     say(`Gelesen ${new Date(sla.read.at).toLocaleTimeString('de-AT', { hour: '2-digit', minute: '2-digit' })}; die Uhren laufen jede Minute weiter.`);
   } catch (e) {
     say(`Nicht gelesen: ${errText(e)}`);
@@ -529,10 +621,10 @@ async function refresh() {
   }
 }
 
-/** The same files, the clock moved on or the view changed. */
-async function redraw() {
+/** The same files, the clock moved on (`tick`) or the view changed (`view`, see reckon). */
+async function redraw(why = 'view') {
   try {
-    if (sla.read) await reckon();
+    if (sla.read) await reckon(why);
     else draw();
   } catch (e) {
     say(`Nicht gerechnet: ${errText(e)}`);
@@ -569,6 +661,7 @@ function keys(ev) {
 
 async function main() {
   document.body.dataset.state = 'starting';
+  sla.baseTitle = document.title || sla.baseTitle;
   for (const icon of PAGE.icons ?? []) document.head.append(Object.assign(document.createElement('link'), { rel: 'icon', ...icon }));
   $('app').replaceChildren(
     h('header', { class: 'top' }, h('h1', {}, 'SLA'), h('p', { id: 'sla-status', class: 'status', role: 'status' })),
@@ -602,12 +695,12 @@ async function main() {
   say(`Bereit (${PAGE.engine})`);
   document.body.dataset.state = 'ready';
   document.addEventListener('keydown', keys);
-  // the clocks move on: every minute, and at once when the tab comes back
-  sla.timer = window.setInterval(() => {
-    if (document.visibilityState === 'visible') redraw();
-  }, 60_000);
+  // the clocks move on: every minute, also in a tab in the background (its title counts and its notifications come
+  // when another tab is in front; the browser runs a hidden tab's timer at most once a minute anyway), and at once
+  // when the tab comes back
+  sla.timer = window.setInterval(() => redraw('tick'), 60_000);
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') redraw();
+    if (document.visibilityState === 'visible') redraw('tick');
   });
   if (sla.folder?.permission === 'granted') await refresh();
 }

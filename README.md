@@ -301,7 +301,8 @@ what is left of its budget (`PF`: the update at the pace of a product defect).
 2. *Fall-Ordner wählen …* and pick the folder of the cases of one area (`…/Cases/SAP_Support/Cases`). The page reads
    below its folder of open cases (`Open`, a setting) each case's `.case.json` and newest
    `Research/NN_ActivityStream.md`, and nothing else; Chrome asks once per visit for the permission.
-3. The clocks move on every minute and when the tab comes back; *Neu lesen* (`r`) reads the files again.
+3. The clocks move on every minute, also in a tab in the background, and when the tab comes back; *Neu lesen* (`r`)
+   reads the files again.
 4. The number of a case opens it in the reading copy, as Enter in Neovim: the page hands the case folder to
    `casedesk.html` over a channel of the browser (`casedesk-web.open`); when none is open, it offers *casedesk.html
    öffnen* (beside `sla.html`) and the case follows. Chrome may ask there once for the folder.
@@ -312,6 +313,15 @@ below them the SLA numbers of each priority, typed and shown as in Neovim (`4h 3
 without/with a product defect, fix; `1bd` is a business day), with *geändert* and *Zurücksetzen*, the warning threshold
 in per cent, and *sla-dashboard.json laden …* to take the file of Neovim (its numbers, threshold and view). All of it is
 kept in `localStorage` as numbers and words of the view, never a case. A case that cannot be read is a row with why.
+
+**Notifications.** The title of the tab counts the cases with a clock overdue and (the others) under the warning
+threshold, `(2✖ 1▲) casedesk SLA`, so a tab in the background shows it too. *Meldungen des Browsers* in the settings (off
+by default) asks for the browser's permission; with it, a clock that goes to `▲` or `✖` is notified once, with the
+case's number, the clock and the time left or over, never the title or the company (a notification lands in the
+notification centre of the system). The first reading of a folder gives one summary with the numbers, not a
+notification per clock; changing the filters or the SLA numbers notifies nothing. A click on a notification brings the
+tab to the front and marks the case's row. Notifications come only while the tab is open (a page from `file://` has no
+service worker): keep it open in the background. Refused or not available, the page says so and the title still counts.
 
 The reckoning is casedesk.nvim's (op `sla`, `casedesk.web.sla`: the same core as `:Cases sla`), with the clock and the
 zone of the browser (its transitions from `Intl`, so business hours and summer time count as in Neovim); the numbers

@@ -2,13 +2,13 @@
 // (TESTS/fixtures/web-sla/requests.json at the pin) gives the rows the core gives for the same request: the same cases
 // in the same order, each cell with the same glyph and text. The expected rows come from the door in Node (wasmoon,
 // the same bundle); the comparison with Neovim itself is test/engine.test.mjs. Also: the view's settings and keys, the
-// clock moving on, no request, nothing of a case in the browser's storage.
+// clock moving on, no request, nothing of a case in the browser's storage; the notifications and the title of the tab.
 
 import { expect, test } from '@playwright/test';
 import { LuaFactory } from 'wasmoon';
 import { bundle, slaRequests } from '../build/bundle.mjs';
 import { WebEngine } from '../src/engine.js';
-import { atText, ballText, cellText } from '../src/sla/util.js';
+import { alarmNote, alarmSummary, alarmTitle, atText, ballText, cellText, slaAlarms } from '../src/sla/util.js';
 import { slaDoor, slaTree } from '../test/sla-fixtures.mjs';
 import { fakeCase, idbWrites, OWN_DB, pageUrl, spyOnIndexedDb, violations, watchPage } from './page';
 
@@ -304,4 +304,140 @@ test('without casedesk.html the page offers to open it, and the case follows onc
   await expect(opened).toHaveURL(/#view=case$/);
   await expect(opened.locator('#where')).toContainText('200001');
   await expect(page.locator('#sla-handover')).toHaveCount(0);
+});
+
+/** The rows the door gives for a request, in Node, as the page gets them (all priorities, the default view). */
+async function rowsOf(request: Record<string, unknown>): Promise<Row[]> {
+  const engine = await WebEngine.create({ factory: new LuaFactory(), bundle: await bundle() });
+  try {
+    const { params, blobs } = slaDoor({ ...request, view: { priorities: ['1', '2', '3', '4'], hide_waiting: false, sort: 'urgent' } });
+    const r = engine.call('sla', JSON.stringify({ params }), blobs);
+    expect(r.code, r.text).toBeNull();
+    return JSON.parse(r.text).rows as Row[];
+  } finally {
+    engine.close();
+  }
+}
+
+/**
+ * The browser's notifications as a stand-in: what the page shows is kept in `__notes`, each one in `__shown` (a click
+ * on it is a click event); the permission starts as `permission`, `requestPermission` answers `__answer`.
+ */
+async function fakeNotifications(page: import('@playwright/test').Page, permission: string) {
+  await page.addInitScript((start) => {
+    const w = window as unknown as { __notes: unknown[]; __shown: EventTarget[]; __asked: number; __answer: string; Notification: unknown };
+    w.__notes = [];
+    w.__shown = [];
+    w.__asked = 0;
+    w.__answer = 'granted';
+    class FakeNotification extends EventTarget {
+      static permission = start;
+      static async requestPermission() {
+        w.__asked += 1;
+        FakeNotification.permission = w.__answer;
+        return w.__answer;
+      }
+      constructor(title: string, options: Record<string, unknown> = {}) {
+        super();
+        w.__notes.push({ title, ...options });
+        w.__shown.push(this);
+      }
+      close() {}
+    }
+    w.Notification = FakeNotification;
+  }, permission);
+}
+
+const notes = (page: import('@playwright/test').Page) => page.evaluate(() => (window as unknown as { __notes: { title: string; body: string; tag: string }[] }).__notes);
+
+test('notifications: one summary on the first reading, then once per clock that goes to ▲ or ✖; the title counts', async ({ page }) => {
+  const now = SUMMER.now as number;
+  const later = now + 3 * 3600;
+  const before = slaAlarms(await rowsOf(SUMMER));
+  const after = slaAlarms(await rowsOf({ ...SUMMER, now: later }));
+  const seen = new Set(before.map((a) => a.key));
+  const fresh = after.filter((a) => !seen.has(a.key));
+  expect(before.length, 'clocks at ▲ or ✖ at the start').toBeGreaterThan(0);
+  expect(fresh.length, 'clocks that go to ▲ or ✖ in the three hours').toBeGreaterThan(0);
+
+  await page.clock.setFixedTime(new Date(now * 1000));
+  await fakeNotifications(page, 'granted');
+  await page.addInitScript(() => window.localStorage.setItem('casedesk-web.sla', JSON.stringify({ notify: true })));
+  await fakeCase(page, { name: 'Cases', tree: slaTree(SUMMER), writable: true });
+  await page.goto(pageUrl('sla.html'));
+  await expect(page.locator('body')).toHaveAttribute('data-state', 'ready', { timeout: 30_000 });
+  await page.locator('#sla-pick').click();
+  await expect(page.locator('#sla-table tbody tr')).toHaveCount((SUMMER.cases as unknown[]).length);
+  await expect(page).toHaveTitle(alarmTitle(before, 'casedesk SLA'));
+  // the first reading: what stands so already is one summary with the numbers, not one notification each
+  expect(await notes(page)).toEqual([{ ...alarmSummary(before), tag: 'casedesk-sla-summary', lang: 'de' }]);
+
+  // three hours on: each clock that went to ▲ or ✖ once, with its number, clock and time only
+  await page.clock.setFixedTime(new Date(later * 1000));
+  await page.clock.runFor(61_000);
+  await expect.poll(async () => (await notes(page)).length).toBe(1 + fresh.length);
+  expect((await notes(page)).slice(1)).toEqual(fresh.map((a) => ({ ...alarmNote(a), tag: `casedesk-sla-${a.key}`, lang: 'de' })));
+  await expect(page).toHaveTitle(alarmTitle(after, 'casedesk SLA'));
+  const words = (SUMMER.cases as { sidecar?: { company?: string; title?: string } }[]).flatMap((c) => [c.sidecar?.company, c.sidecar?.title]).filter((s): s is string => !!s && s.length > 2);
+  for (const n of await notes(page)) for (const s of words) expect(JSON.stringify(n), 'no company, no title').not.toContain(s);
+
+  // the next minute, the same clocks: nothing again; a filter off and on again: nothing either
+  await page.clock.runFor(61_000);
+  await page.keyboard.press('2');
+  await page.keyboard.press('2');
+  await page.keyboard.press('r');
+  await page.waitForTimeout(500);
+  expect((await notes(page)).length).toBe(1 + fresh.length);
+
+  // a click on a notification: the tab in front, the case's row marked and its number focused
+  await page.evaluate(() => (window as unknown as { __shown: EventTarget[] }).__shown[1].dispatchEvent(new Event('click')));
+  const row = page.locator(`#sla-table tbody tr[data-id="${fresh[0].id}"]`);
+  await expect(row).toHaveClass(/flagged/);
+  await expect(row.locator('.case-link')).toBeFocused();
+  await expect(page.locator('#sla-table tbody tr.flagged')).toHaveCount(1);
+
+  // nothing of a case in the settings
+  for (const [, v] of await page.evaluate(() => Object.entries(localStorage))) for (const a of after) expect(v).not.toContain(a.id);
+});
+
+test('the switch asks for the permission; refused or not there: the page says so, the title still counts', async ({ page }) => {
+  await page.clock.setFixedTime(new Date((SUMMER.now as number) * 1000));
+  await fakeNotifications(page, 'default');
+  await fakeCase(page, { name: 'Cases', tree: slaTree(SUMMER), writable: true });
+  await page.goto(pageUrl('sla.html'));
+  await expect(page.locator('body')).toHaveAttribute('data-state', 'ready', { timeout: 30_000 });
+  await page.locator('#sla-pick').click();
+  await expect(page.locator('#sla-table tbody tr')).toHaveCount((SUMMER.cases as unknown[]).length);
+  // off by default: the title counts all the same, nothing is notified
+  await expect(page).toHaveTitle(/^\(\d+[✖▲]/);
+  expect(await notes(page)).toEqual([]);
+  await page.locator('#sla-settings summary').click();
+  await expect(page.locator('#sla-notify')).not.toBeChecked();
+
+  // refused
+  await page.evaluate(() => ((window as unknown as { __answer: string }).__answer = 'denied'));
+  await page.locator('#sla-notify').click();
+  await expect(page.locator('#sla-status')).toContainText('erlaubt dieser Seite keine Meldungen');
+  await expect(page.locator('#sla-notify')).not.toBeChecked();
+  expect(await page.evaluate(() => (window as unknown as { __asked: number }).__asked)).toBe(1);
+
+  // allowed: on, kept, nothing notified for what stands already
+  await page.evaluate(() => {
+    const w = window as unknown as { __answer: string; Notification: { permission: string } };
+    w.__answer = 'granted';
+    w.Notification.permission = 'default';
+  });
+  await page.locator('#sla-notify').check();
+  await expect(page.locator('#sla-notify')).toBeChecked();
+  await expect(page.locator('#sla-settings-summary')).toContainText('Meldungen an');
+  expect(JSON.parse((await page.evaluate(() => localStorage.getItem('casedesk-web.sla'))) ?? '{}').notify).toBe(true);
+  expect(await notes(page)).toEqual([]);
+
+  // a browser without notifications
+  await page.locator('#sla-notify').uncheck();
+  await page.evaluate(() => delete (window as unknown as { Notification?: unknown }).Notification);
+  await page.locator('#sla-notify').click();
+  await expect(page.locator('#sla-status')).toContainText('zeigt keine Meldungen');
+  await expect(page.locator('#sla-notify')).not.toBeChecked();
+  await expect(page).toHaveTitle(/^\(\d+[✖▲]/);
 });

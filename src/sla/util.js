@@ -6,8 +6,79 @@
 /** The sorts of the table, as Neovim names them. */
 export const SLA_SORTS = { urgent: 'dringendste zuerst', priority: 'nach Priorität', company: 'nach Firma' };
 
-/** The settings of the view (localStorage; never a case). */
-export const SLA_DEFAULTS = { priorities: ['1', '2', '3', '4'], hideWaiting: false, sort: 'urgent', open: 'Open', expanded: false, levels: {}, warnAt: 0.25 };
+/** The settings of the view (localStorage; never a case). `notify`: the browser's notifications are wanted. */
+export const SLA_DEFAULTS = { priorities: ['1', '2', '3', '4'], hideWaiting: false, sort: 'urgent', open: 'Open', expanded: false, levels: {}, warnAt: 0.25, notify: false };
+
+/** The three clocks of a row, as the columns name them. */
+export const SLA_CLOCKS = { first: 'Erstreaktion', update: 'Rückmeldung', fix: 'Korrektur' };
+
+/**
+ * The clocks of the rows below the warning threshold (`warn`, ▲) or overdue (`over`, ✖), as the core marks a cell
+ * (`hl`): one entry per clock, `key` names case, clock and state (a clock that goes from ▲ to ✖ is a new entry).
+ */
+export function slaAlarms(rows) {
+  const out = [];
+  for (const r of Array.isArray(rows) ? rows : []) {
+    if (!r || r.error) continue;
+    for (const clock of Object.keys(SLA_CLOCKS)) {
+      const c = r[clock];
+      if (c && (c.hl === 'warn' || c.hl === 'over')) out.push({ key: `${r.id}|${clock}|${c.hl}`, id: r.id, clock, hl: c.hl, remaining: c.remaining });
+    }
+  }
+  return out;
+}
+
+/**
+ * One step of the notifications, after each reckoning. `prev`: the state of the step before (`{ root, open, keys }`) or
+ * null; `rows`: the rows of this reckoning; `from`: what they were read from (`root`, the folder's handle, and `open`, the
+ * name of the folder of open cases; another one is a first reading again); `why`: `read`, `tick` or `view` (see
+ * reckon in main.js). Gives the new state, the alarms now, the clocks to notify (`fresh`: new at ▲ or ✖ since the step
+ * before; none on a first reading or a change of the view) and the summary of a first reading (or null). The state
+ * holds the alarms now: a clock that leaves ▲ (a reply sent) and comes back later is new again. A case that cannot be
+ * read this time keeps its keys, so it is not notified again once it can.
+ */
+export function alarmStep(prev, rows, from, why) {
+  const now = slaAlarms(rows);
+  const first = !prev || prev.root !== from.root || prev.open !== from.open;
+  const fresh = first || why === 'view' ? [] : now.filter((a) => !prev.keys.has(a.key));
+  const broken = new Set((Array.isArray(rows) ? rows : []).filter((r) => r?.error).map((r) => r.id));
+  const kept = first ? [] : [...prev.keys].filter((k) => broken.has(k.slice(0, k.indexOf('|'))));
+  return {
+    state: { root: from.root, open: from.open, keys: new Set([...kept, ...now.map((a) => a.key)]) },
+    now,
+    fresh,
+    summary: first && why !== 'view' ? alarmSummary(now) : null,
+  };
+}
+
+/** The title of the tab: the cases with a clock overdue and (the others) below the threshold in front, `(2✖ 1▲) …`. */
+export function alarmTitle(alarms, base) {
+  const over = new Set(alarms.filter((a) => a.hl === 'over').map((a) => a.id));
+  const warn = new Set(alarms.filter((a) => a.hl === 'warn' && !over.has(a.id)).map((a) => a.id));
+  const parts = [];
+  if (over.size) parts.push(`${over.size}✖`);
+  if (warn.size) parts.push(`${warn.size}▲`);
+  return parts.length ? `(${parts.join(' ')}) ${base}` : base;
+}
+
+/**
+ * The text of a notification for one clock: the case's number, the clock, the time left or over. Never the title or
+ * the company: a notification lands in the system's notification centre.
+ */
+export function alarmNote(a) {
+  const left = typeof a.remaining === 'number' ? formatDuration(Math.abs(a.remaining)) : '';
+  const what = a.hl === 'over' ? 'überfällig' : 'knapp';
+  const body = a.hl === 'over' ? (left ? `seit ${left} überfällig` : 'überfällig') : left ? `noch ${left}` : 'unter der Warnschwelle';
+  return { title: `${a.hl === 'over' ? '✖' : '▲'} ${a.id}: ${SLA_CLOCKS[a.clock]} ${what}`, body };
+}
+
+/** The one text on the first reading: how many clocks are overdue and below the threshold already, or null. */
+export function alarmSummary(alarms) {
+  if (!alarms.length) return null;
+  const over = alarms.filter((a) => a.hl === 'over').length;
+  const warn = alarms.length - over;
+  return { title: 'SLA', body: [over ? `${over} ${over === 1 ? 'Uhr' : 'Uhren'} überfällig` : '', warn ? `${warn} knapp` : ''].filter(Boolean).join(', ') };
+}
 
 /** The most seconds an own SLA value may be (as casedesk.sla.level_text: longer than any contract). */
 const MAX_SLA_SECONDS = 5 * 52 * 7 * 86400;
@@ -41,6 +112,7 @@ export function readSlaSettings(raw) {
   if (typeof raw.expanded === 'boolean') s.expanded = raw.expanded;
   s.levels = readSlaLevels(raw.levels);
   if (typeof raw.warnAt === 'number' && raw.warnAt > 0 && raw.warnAt < 1) s.warnAt = raw.warnAt;
+  if (typeof raw.notify === 'boolean') s.notify = raw.notify;
   return s;
 }
 
