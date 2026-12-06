@@ -359,6 +359,7 @@ const note = (text) => h('div', { class: 'menu-note' }, text);
 function fileMenu() {
   const out = [item('Fallordner wählen …', () => chooseFolder()), item('Startseite', () => goStart()), item('Zahlen …', () => showNumbers({}), { disabled: pickerSupport(window) !== 'ok' }), item('Arbeitszeit …', () => showTime({}), { disabled: pickerSupport(window) !== 'ok' })];
   for (const a of list(st.cases?.areas)) out.push(item(`${a.name} Cases …`, () => showCaseList(a.name)));
+  out.push(item('Suchen …', () => showSearch(), { disabled: !st.cases, title: 'Über alle Fälle: Felder, liegengebliebene, Volltext' }));
   const recent = st.recentList ?? [];
   if (recent.length) {
     out.push(sep(), note('Zuletzt benutzt'));
@@ -808,6 +809,7 @@ let previewUrls = [];
 let previewSeq = 0;
 
 function dropPreview() {
+  globalThis.CSS?.highlights?.delete(HIT_HIGHLIGHT);
   if (previewUrl) URL.revokeObjectURL(previewUrl);
   previewUrl = null;
   for (const u of previewUrls) URL.revokeObjectURL(u);
@@ -1636,6 +1638,8 @@ async function loadCases() {
           renderCasesProgress();
         },
       );
+      // a copy of each sidecar for a search later: the call below moves the bytes it is handed to the worker
+      const metas = new Map(todo.map((f, i) => [caseKey(f), read[i].meta ? read[i].meta.slice() : null]));
       const blobs = [];
       const params = todo.map((f, i) => {
         let meta = null;
@@ -1648,7 +1652,9 @@ async function loadCases() {
       // where each case lies below the work repo: the path a task names a file of the case by
       const dirOf = new Map(list(layout.areas).map((a) => [a.name, list(a.dir)]));
       const paths = new Map(todo.map((f) => [caseKey(f), [...(dirOf.get(f.area) ?? []), f.state, f.name].join('/')]));
-      st.cases = { ...answer, missing, handles: new Map(todo.map((f) => [caseKey(f), f.handle])), paths };
+      // the sidecars as read and the open state of each area: what a search hands the core (`showSearch`)
+      const open = new Map(list(layout.areas).map((a) => [a.name, a.open]));
+      st.cases = { ...answer, missing, handles: new Map(todo.map((f) => [caseKey(f), f.handle])), paths, metas, open };
       const counts = list(answer.areas).map((a) => `${a.name} ${num(a.count)}`).join(', ');
       say(`Fälle gelesen: ${counts}${missing.length ? ` (nicht gefunden: ${missing.join(', ')})` : ''}`);
     },
@@ -1738,6 +1744,7 @@ function casesSection() {
         'div',
         { class: 'buttons' },
         list(c.areas).map((a) => h('button', { type: 'button', id: `cases-${a.name}`, onclick: () => showCaseList(a.name) }, `${a.name} Cases (${num(a.count)})`)),
+        h('button', { type: 'button', id: 'search-cases-open', onclick: () => showSearch() }, 'Suchen …'),
         h('button', { type: 'button', id: 'reload-cases', onclick: () => loadCases() }, 'Neu lesen'),
       ),
       list(c.missing).length ? h('p', { class: 'hint' }, 'Nicht gefunden in ', nt(w.name), ': ', list(c.missing).map((m) => nt(`${m}/`))) : null,
@@ -1774,6 +1781,388 @@ function showCaseList(name) {
   );
   renderSidebar();
   renderStatus();
+}
+
+// ── searching across the cases ───────────────────────────────────────────────────────────────────────────────────
+//
+// `:Cases find`, `:Cases stale` and `:Cases grep` of casedesk.nvim on the cases read: the fields of their sidecars,
+// the open ones gone quiet, the text of their files. The core decides (door `search`, `casedesk.web.search`); the page
+// hands it the sidecars it read with the cases and, for the full text, reads the files of one case after the other.
+// What was searched for stays in this page's memory only: the entry of the history names the view, nothing of it.
+
+/** The fields of the sidecar the view offers, in the words of the page (the core knows the aliases too). */
+const SEARCH_FIELDS = [
+  ['company', 'Firma'],
+  ['name', 'Kontakt'],
+  ['tosca_version', 'Tosca-Version'],
+  ['priority', 'Priorität'],
+  ['outcome', 'Ausgang'],
+  ['routed_to', 'Weitergeleitet an'],
+  ['tag', 'Tag'],
+  ['title', 'Titel'],
+  ['notes', 'Notizen'],
+];
+/** The largest file the full text reads; a log dump beyond it is left out and counted. */
+const SEARCH_MAX_BYTES = 4 * 1024 * 1024;
+/** The hits the view lists at most over all cases; more are counted per case. */
+const SEARCH_MAX_SHOWN = 500;
+/** The kinds of file the search of files offers (`fileKind` of the page). */
+const SEARCH_KINDS = [
+  ['', 'alle'],
+  ['image', 'Bilder'],
+  ['pdf', 'PDF'],
+  ['text', 'Text und Logs'],
+  ['office', 'Word, Excel, PowerPoint'],
+  ['archive', 'Archive'],
+  ['other', 'andere'],
+];
+/** The ways a pattern matches, as `:Cases` knows them. */
+const SEARCH_MODES = [
+  ['sub', 'enthält (ohne Groß/klein)'],
+  ['exact', 'genau gleich (ohne Groß/klein)'],
+  ['re', 'Lua-Muster (mit Groß/klein)'],
+];
+
+/** The last search, in memory: the view shows it again when one comes back to it. */
+let searchLast = { text: '', mode: 'sub', assets: false, stale: false, state: '', name: '', kind: '', fields: {} };
+/** The full text running now: `cancelled` stops it after the case it is reading. */
+let searchRun = null;
+
+/** The cases read, one list: the index is the id the core hands back. */
+function searchCases() {
+  return list(st.cases?.areas).flatMap((a) => list(a.groups).flatMap((g) => list(g.cases)));
+}
+
+/** What the core gets of the cases: the state, whether it is the open one of its area, the sidecar, the time touched. */
+function searchDoorCases(cases) {
+  const blobs = [];
+  const out = cases.map((c, id) => {
+    const bytes = st.cases?.metas?.get(caseKey(c));
+    return {
+      id,
+      state: c.state,
+      open: c.state === st.cases?.open?.get(c.area),
+      // a copy: a call moves the bytes it is handed to the worker
+      meta: bytes ? blobs.push(bytes.slice()) : null,
+      touched: typeof c.touched === 'number' ? c.touched : null,
+    };
+  });
+  return { cases: out, blobs };
+}
+
+const searchHow = (mode) => ({ exact: mode === 'exact', re: mode === 're' });
+
+/** The view: a form over the fields, quiet cases and the full text; the results below it. */
+async function showSearch() {
+  if (!st.cases) return goStart();
+  closeLog(true);
+  navCommit('search');
+  dropPreview();
+  const cases = searchCases();
+  const s = searchLast;
+  const states = [...new Set(list(st.cases.areas).flatMap((a) => list(a.groups).map((g) => g.state)))];
+  const field = ([key, label]) =>
+    h(
+      'div',
+      { class: 'search-field' },
+      h('label', { for: `search-f-${key}` }, label),
+      h('input', { type: 'text', id: `search-f-${key}`, name: key, list: `search-l-${key}`, value: s.fields[key] ?? '', autocomplete: 'off', spellcheck: 'false', translate: 'no' }),
+      h('datalist', { id: `search-l-${key}` }),
+    );
+  const stateField = h(
+    'div',
+    { class: 'search-field' },
+    h('label', { for: 'search-state' }, 'Status'),
+    h('select', { id: 'search-state' }, h('option', { value: '' }, 'alle'), states.map((x) => h('option', { value: x, selected: x === s.state, translate: 'no' }, x))),
+  );
+  const form = h(
+    'form',
+    { id: 'search-form', 'aria-labelledby': 'search-heading', onsubmit: (ev) => (ev.preventDefault(), runSearch()) },
+    h(
+      'div',
+      { class: 'search-field search-text' },
+      h('label', { for: 'search-text' }, 'Volltext (Markdown und Text der Fälle)'),
+      h('input', { type: 'search', id: 'search-text', value: s.text, autocomplete: 'off', spellcheck: 'false', enterkeyhint: 'search' }),
+    ),
+    h(
+      'div',
+      { class: 'search-row' },
+      h('label', { for: 'search-mode' }, 'Vergleich'),
+      h('select', { id: 'search-mode' }, SEARCH_MODES.map(([v, label]) => h('option', { value: v, selected: v === s.mode }, label))),
+      h('input', { type: 'checkbox', id: 'search-assets', checked: s.assets }),
+      h('label', { for: 'search-assets' }, 'auch unter ', nt('assets/'), ' (Logs)'),
+    ),
+    h('fieldset', {}, h('legend', {}, 'Felder der Fälle (alle angegebenen müssen passen)'), h('div', { class: 'search-fields' }, SEARCH_FIELDS.map(field), stateField)),
+    h(
+      'fieldset',
+      {},
+      h('legend', {}, 'Dateien der Fälle (Anhänge, wie ', nt(':Cases attachments find'), ')'),
+      h(
+        'div',
+        { class: 'search-fields' },
+        h('div', { class: 'search-field' }, h('label', { for: 'search-name' }, 'Dateiname'), h('input', { type: 'text', id: 'search-name', value: s.name ?? '', autocomplete: 'off', spellcheck: 'false', translate: 'no' })),
+        h('div', { class: 'search-field' }, h('label', { for: 'search-kind' }, 'Art'), h('select', { id: 'search-kind' }, SEARCH_KINDS.map(([v, label]) => h('option', { value: v, selected: v === (s.kind ?? '') }, label)))),
+      ),
+    ),
+    h(
+      'div',
+      { class: 'search-row' },
+      h('input', { type: 'checkbox', id: 'search-stale', checked: s.stale }),
+      h('label', { for: 'search-stale' }, 'nur offene, die zu lange liegen (wie ', nt(':Cases stale'), ': je Priorität eine Zahl von Tagen)'),
+    ),
+    h(
+      'div',
+      { class: 'buttons' },
+      h('button', { type: 'submit', id: 'search-run', class: 'primary' }, 'Suchen'),
+      h('button', { type: 'button', id: 'search-cancel', hidden: true, onclick: () => searchRun && (searchRun.cancelled = true) }, 'Abbrechen'),
+      h('button', { type: 'button', class: 'link', onclick: () => goStart() }, 'Zur Startseite'),
+    ),
+  );
+  $('log').replaceChildren(
+    h(
+      'div',
+      { class: 'search', id: 'search' },
+      h('h1', { id: 'search-heading' }, 'Suchen in den Fällen'),
+      h('p', { class: 'hint' }, `${num(cases.length)} Fälle gelesen. Wie `, nt(':Cases find'), ', ', nt(':Cases stale'), ' und ', nt(':Cases grep'), ' in Neovim.'),
+      h('search', {}, form),
+      h('p', { id: 'search-status', class: 'hint', role: 'status' }),
+      h('section', { id: 'search-results', 'aria-label': 'Ergebnisse' }),
+    ),
+  );
+  renderSidebar();
+  renderStatus();
+  // what each field holds across the cases, to pick from ("all cases of this company")
+  try {
+    const { cases: dc, blobs } = searchDoorCases(cases);
+    for (const [key] of SEARCH_FIELDS) {
+      const values = list((await door('search', { op: 'values', field: key, cases: dc }, blobs)).values);
+      $(`search-l-${key}`)?.replaceChildren(...values.map((v) => h('option', { value: v.value }, `${v.value} (${num(v.count)})`)));
+    }
+  } catch (e) {
+    console.warn(e);
+  }
+}
+
+/** Read the form, find the cases by their fields (and the quiet ones), then search the text of their files. */
+async function runSearch() {
+  if (!st.cases || searchRun) return;
+  const fields = {};
+  for (const [key] of SEARCH_FIELDS) {
+    const v = $(`search-f-${key}`)?.value.trim() ?? '';
+    if (v) fields[key] = v;
+  }
+  const s = {
+    text: $('search-text').value,
+    mode: $('search-mode').value,
+    assets: $('search-assets').checked,
+    stale: $('search-stale').checked,
+    state: $('search-state').value,
+    name: $('search-name').value.trim(),
+    kind: $('search-kind').value,
+    fields,
+  };
+  searchLast = s;
+  const status = $('search-status');
+  const out = $('search-results');
+  const how = searchHow(s.mode);
+  const cases = searchCases();
+  const { cases: dc, blobs } = searchDoorCases(cases);
+  const kv = { ...fields, ...(s.state ? { state: s.state } : {}) };
+  if (!Object.keys(kv).length && !s.stale && !s.text && !s.name && !s.kind) {
+    status.textContent = 'Ein Feld, „nur offene, die zu lange liegen“, einen Volltext oder eine Datei angeben.';
+    return;
+  }
+  let picked = cases.map((_, i) => i);
+  const quiet = new Map();
+  try {
+    if (Object.keys(kv).length) picked = list((await door('search', { op: 'fields', kv, cases: dc, ...how }, blobs)).ids);
+    if (s.stale) {
+      const rows = list((await door('search', { op: 'stale', now: Date.now(), cases: dc }, blobs)).rows);
+      for (const r of rows) quiet.set(r.id, r);
+      const keep = new Set(picked);
+      // oldest first, as :Cases stale lists them
+      picked = rows.map((r) => r.id).filter((id) => keep.has(id));
+    }
+  } catch (e) {
+    status.textContent = 'Nicht gesucht: ' + errText(e);
+    return;
+  }
+  const caseLine = (id) => {
+    const li = caseItem(cases[id], { state: true });
+    const q = quiet.get(id);
+    if (q) li.append(h('span', { class: 'dim' }, ` · seit ${num(q.days_idle)} Tagen still (ab ${num(q.threshold_days)})`));
+    return li;
+  };
+  if (!s.text && !s.name && !s.kind) {
+    status.textContent = `${num(picked.length)} ${picked.length === 1 ? 'Fall passt' : 'Fälle passen'}.`;
+    out.replaceChildren(picked.length ? h('ul', { class: 'case-list', id: 'search-cases' }, picked.map(caseLine)) : h('p', { class: 'hint' }, 'Kein Fall passt.'));
+    return;
+  }
+  await searchFiles(picked, cases, s, how, caseLine);
+}
+
+/** The files of one case a search looks at: by kind and by name (`:Cases attachments find`), the sidecar never. */
+async function searchCaseFiles(handle, s, how) {
+  let entries = handle ? (await listTree(handle).catch(() => [])).filter((e) => e.kind === 'file' && e.path !== '.case.json') : [];
+  if (s.kind) entries = entries.filter((e) => fileKind(e.name).kind === s.kind);
+  if (s.name && entries.length) {
+    const named = new Set(list((await door('search', { op: 'names', pattern: s.name, paths: entries.map((e) => e.path), ...how })).paths));
+    entries = entries.filter((e) => named.has(e.path));
+  }
+  return entries;
+}
+
+/**
+ * The files of the cases `ids`, one case after the other, shown as they come: with a full text the matching lines of
+ * the files it reads, without one the files a name or a kind picks.
+ */
+async function searchFiles(ids, cases, s, how, caseLine) {
+  const status = $('search-status');
+  const out = $('search-results');
+  const run = { cancelled: false };
+  searchRun = run;
+  $('search-run').disabled = true;
+  $('search-cancel').hidden = false;
+  const bar = h('progress', { id: 'search-progress', max: Math.max(1, ids.length), value: 0, 'aria-labelledby': 'search-status' });
+  const groups = h('div', { id: 'search-hits' });
+  out.replaceChildren(bar, groups);
+  const n = { total: 0, shown: 0, cases: 0, files: 0, skipped: 0, done: 0 };
+  const report = () => {
+    const left = n.skipped ? `, ${num(n.skipped)} Dateien über ${size(SEARCH_MAX_BYTES)} ausgelassen` : '';
+    const files = `${num(n.files)} ${n.files === 1 ? 'Datei' : 'Dateien'}`;
+    const ofCases = `${num(n.cases)} ${n.cases === 1 ? 'Fall' : 'Fällen'}`;
+    const found = s.text ? `${num(n.total)} Treffer in ${files} von ${ofCases}` : `${files} in ${ofCases}`;
+    status.textContent = `${num(n.done)} von ${num(ids.length)} Fällen durchsucht: ${found}${left}`;
+  };
+  report();
+  try {
+    for (const id of ids) {
+      // the view left, or another work repo chosen: what is still to read is not wanted
+      if (run.cancelled || !$('search-hits')?.isConnected || !st.cases) break;
+      const c = cases[id];
+      const entries = await searchCaseFiles(st.cases.handles.get(caseKey(c)), s, how);
+      let r = null;
+      if (!s.text) {
+        r = { hits: entries.map((e) => ({ path: e.path, line: null, text: '' })), total: entries.length, files: entries.length };
+      } else if (entries.length) {
+        const keep = new Set(list((await door('search', { op: 'readable', paths: entries.map((e) => e.path), assets: s.assets })).paths));
+        const files = [];
+        const blobs = [];
+        for (const e of entries) {
+          if (!keep.has(e.path)) continue;
+          try {
+            const file = await e.handle.getFile();
+            if (file.size > SEARCH_MAX_BYTES) {
+              n.skipped++;
+              continue;
+            }
+            files.push({ id, path: e.path, text: blobs.push(new Uint8Array(await file.arrayBuffer())) });
+          } catch {
+            // a file that went away is not searched
+          }
+        }
+        if (files.length) r = await door('search', { op: 'grep', pattern: s.text, files, ...how }, blobs);
+      }
+      if (r?.total) {
+        n.total += r.total;
+        n.files += r.files;
+        n.cases++;
+        const hits = list(r.hits).slice(0, Math.max(0, SEARCH_MAX_SHOWN - n.shown));
+        n.shown += hits.length;
+        // which match of its file a hit is: the view of the file marks that one
+        const seen = new Map();
+        const line = (x) => {
+          const nth = seen.get(x.path) ?? 0;
+          seen.set(x.path, nth + 1);
+          const mark = s.text ? { pattern: s.text, mode: s.mode, nth } : null;
+          return h(
+            'li',
+            {},
+            h('button', { type: 'button', class: 'link', translate: 'no', onclick: () => openSearchHit(c, x.path, mark) }, x.line == null ? x.path : `${x.path}:${x.line}`),
+            x.text ? ' ' : null,
+            x.text ? h('span', { class: 'search-line', translate: 'no' }, x.text) : null,
+          );
+        };
+        const more = r.total - hits.length;
+        const what = s.text ? 'Treffer' : 'Dateien';
+        groups.append(
+          h(
+            'section',
+            { class: 'search-case' },
+            h('ul', { class: 'case-list' }, caseLine(id)),
+            h('ul', { class: 'search-hits' }, hits.map(line), more > 0 ? h('li', { class: 'hint small' }, `… und ${num(more)} weitere ${what} in diesem Fall`) : null),
+          ),
+        );
+      }
+      n.done++;
+      bar.value = n.done;
+      report();
+    }
+  } catch (e) {
+    status.textContent = 'Suche abgebrochen: ' + errText(e);
+  } finally {
+    searchRun = null;
+    if ($('search-run')) $('search-run').disabled = false;
+    if ($('search-cancel')) $('search-cancel').hidden = true;
+    bar.remove();
+  }
+  if (run.cancelled) status.textContent += ' (abgebrochen)';
+  else if (!n.total && groups.isConnected) groups.replaceChildren(h('p', { class: 'hint' }, s.text ? 'Kein Treffer.' : 'Keine Datei passt.'));
+}
+
+/**
+ * A hit opens its case and shows the file in the view of the whole case. `mark` names the match to show: the `nth` one
+ * of `pattern` in the file's text as drawn, marked and scrolled to (a Lua pattern is not matched again here: the file
+ * is shown from its start).
+ */
+async function openSearchHit(c, path, mark = null) {
+  await openCase(c);
+  // the case did not open (the work repo forgotten meanwhile): the folder open before is not the one of the hit
+  if (!st.folder || st.folder.case?.area !== c.area || st.folder.case?.short !== c.short) return say(`Fall ${c.short}: nicht geöffnet`);
+  showAssets('all');
+  const e = list(st.folder.all).find((x) => x.kind === 'file' && x.path === path);
+  if (!e) return say(`${path}: nicht mehr im Fall`);
+  const button = [...document.querySelectorAll('#tree li.file')].find((li) => li.dataset.path === path)?.querySelector('button');
+  // the file shown is the view of the hit: one entry of the history, not two
+  await previewAsset(e, 'all', button, { replace: true });
+  if (mark && mark.mode !== 're') markInPreview(mark.pattern, mark.mode === 'exact', mark.nth);
+}
+
+/** The highlight of a search hit in the preview (CSS Custom Highlight API); dropped with the preview. */
+const HIT_HIGHLIGHT = 'casedesk-search-hit';
+
+/**
+ * Mark the `nth` match of `pattern` (without case) in the text of the preview and scroll it into the middle: the
+ * nearest match before it when the drawn text has fewer (Markdown drawn loses its markup). Without the Highlight API
+ * the place is still scrolled to.
+ */
+function markInPreview(pattern, whole, nth) {
+  const pane = $('asset-preview');
+  const want = pattern.toLowerCase();
+  if (!pane || !want) return false;
+  const walker = document.createTreeWalker(pane, NodeFilter.SHOW_TEXT);
+  const found = [];
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const text = node.data.toLowerCase();
+    // a letter whose lower case is longer (İ) would shift the offsets: such a text is not marked
+    if (text.length !== node.data.length) continue;
+    if (whole) {
+      const at = text.indexOf(want);
+      if (at >= 0 && text.trim() === want) found.push([node, at]);
+      continue;
+    }
+    for (let at = text.indexOf(want); at >= 0; at = text.indexOf(want, at + want.length)) found.push([node, at]);
+  }
+  if (!found.length) return false;
+  const [node, at] = found[Math.min(nth, found.length - 1)];
+  const range = new Range();
+  range.setStart(node, at);
+  range.setEnd(node, at + want.length);
+  if (globalThis.CSS?.highlights && typeof globalThis.Highlight === 'function') {
+    CSS.highlights.set(HIT_HIGHLIGHT, new Highlight(range));
+  }
+  node.parentElement?.scrollIntoView({ block: 'center' });
+  return true;
 }
 
 // ── the numbers of the monthly goal ──────────────────────────────────────────────────────────────────────────────
@@ -5492,7 +5881,7 @@ let navPending = null;
 /** Make the view on show the entry of the history: a new entry, or the same view drawn again in its place. */
 function navCommit(view, extra = {}, { replace = false } = {}) {
   const f = st.folder;
-  const caseBound = view !== 'start' && view !== 'area' && view !== 'numbers' && view !== 'time';
+  const caseBound = view !== 'start' && view !== 'area' && view !== 'numbers' && view !== 'time' && view !== 'search';
   const raw = { cd: NAV_VERSION, view, ...extra };
   if (caseBound && f) Object.assign(raw, { folder: f.id ?? null, token: f.token ?? null, ident: f.case ?? null });
   const state = readNavState(raw) ?? { cd: NAV_VERSION, view: 'start' };
@@ -5553,6 +5942,7 @@ async function restoreNow(state, my) {
     closeMenus();
     if (state.view === 'start') return goStart();
     if (state.view === 'area') return st.cases ? showCaseList(state.area) : goStart();
+    if (state.view === 'search') return st.cases ? showSearch() : goStart();
     if (state.view === 'numbers') return showNumbers({ kind: state.kind, anchor: state.anchor, until: state.until });
     if (state.view === 'time') return showTime({ kind: state.kind, anchor: state.anchor, until: state.until });
     if (!(await navFolder(state, my))) {

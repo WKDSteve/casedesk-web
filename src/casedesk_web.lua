@@ -1993,6 +1993,115 @@ local function tasklink_call(p, blobs)
   return out
 end
 
+--- Searching across the cases the page read (`casedesk.web.search`), as `:Cases find`, `:Cases stale` and
+--- `:Cases grep` do in Neovim. `op`: `fields` (the cases whose sidecar matches `kv`), `values` (what a field holds
+--- across them), `stale` (the open ones gone quiet at `now`), `readable` (which of `paths` the full text reads),
+--- `names` (which of `paths` have a name matching `pattern`, `:Cases attachments find`) or `grep` (the matching lines
+--- of `files`). A case is `{ id, state?, open?, meta? = blob, touched? }`, a file
+--- `{ id, path, text = blob }`; sidecars and files are read as a log is read (UTF-8, UTF-16, ...). `exact`/`re` pick
+--- the match rule.
+---@param p table
+---@param blobs string[]
+---@return table
+local function search_of(p, blobs)
+  if type(p) ~= "table" or type(p.op) ~= "string" then
+    bad("params.op is needed")
+  end
+  local search = require("casedesk.web.search")
+  local how = { exact = p.exact == true, re = p.re == true }
+  local function cases()
+    if type(p.cases) ~= "table" then
+      bad("params.cases (a list) is needed")
+    end
+    local out = {}
+    for i, c in ipairs(p.cases) do
+      if type(c) ~= "table" then
+        bad(("cases[%d] must be { id, state, open, meta?, touched? }"):format(i))
+      end
+      local meta
+      if c.meta ~= nil and c.meta ~= vim.NIL then
+        meta = blob(blobs, c.meta, "cases[" .. i .. "].meta", true)
+      end
+      out[i] = {
+        id = c.id,
+        state = opt(c.state),
+        open = c.open == true,
+        meta = meta,
+        touched = type(c.touched) == "number" and c.touched or nil,
+      }
+    end
+    return out
+  end
+  local out = { kind = "casedesk-web.search", schema = M.SCHEMA, op = p.op }
+  if p.op == "fields" then
+    if type(p.kv) ~= "table" or vim.islist(p.kv) and #p.kv > 0 then
+      bad("params.kv (an object of field = pattern) is needed")
+    end
+    -- a pattern is text; anything else (null, a number the page should not send) counts as "the field is set"
+    local kv = {}
+    for k, v in pairs(p.kv) do
+      kv[k] = type(v) == "string" and v or ""
+    end
+    out.ids = search.fields(cases(), kv, how)
+  elseif p.op == "values" then
+    out.values = search.values(cases(), opt(p.field) or bad("params.field"))
+  elseif p.op == "stale" then
+    if type(p.now) ~= "number" then
+      bad("params.now (ms) is needed")
+    end
+    local days = p.days
+    if days == vim.NIL then
+      days = nil
+    end
+    if days ~= nil and (type(days) ~= "number" or days < 0) then
+      bad("params.days must be a number of days")
+    end
+    out.rows = search.stale(cases(), p.now, { days = days and math.floor(days) or nil })
+  elseif p.op == "readable" then
+    if type(p.paths) ~= "table" then
+      bad("params.paths (a list) is needed")
+    end
+    local keep = {}
+    for _, path in ipairs(p.paths) do
+      if search.readable(path, p.assets == true) then
+        keep[#keep + 1] = path
+      end
+    end
+    out.paths = keep
+  elseif p.op == "names" then
+    -- the files whose name matches (`:Cases attachments find`): the rule of the full text on the last part of a path
+    if type(p.paths) ~= "table" then
+      bad("params.paths (a list) is needed")
+    end
+    local pattern = opt(p.pattern) or bad("params.pattern is needed")
+    local keep = {}
+    for _, path in ipairs(p.paths) do
+      if type(path) == "string" and search.matches(path:match("[^/]*$"), pattern, how) then
+        keep[#keep + 1] = path
+      end
+    end
+    out.paths = keep
+  elseif p.op == "grep" then
+    if type(p.files) ~= "table" then
+      bad("params.files (a list) is needed")
+    end
+    local files = {}
+    for i, f in ipairs(p.files) do
+      if type(f) ~= "table" or type(f.path) ~= "string" then
+        bad(("files[%d] must be { id, path, text }"):format(i))
+      end
+      -- a file that is no text (a broken encoding) finds nothing, the others are still searched
+      files[i] =
+        { id = f.id, path = f.path, text = (blob(blobs, f.text, "files[" .. i .. "].text", true)) }
+    end
+    local r = search.grep(files, opt(p.pattern), how)
+    out.hits, out.total, out.files = r.hits, r.total, r.files
+  else
+    bad("unknown op " .. p.op)
+  end
+  return out
+end
+
 --- The methods of the door. `params` is the decoded `params` of the request, `blobs` the texts handed in beside it.
 local METHODS = {
   hello = function()
@@ -2035,6 +2144,7 @@ local METHODS = {
   end,
   case_layout = case_layout,
   cases = cases_of,
+  search = search_of,
   goal = goal_of,
   time_blocks = time_blocks,
   sla = sla_call,

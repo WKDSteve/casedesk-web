@@ -476,7 +476,7 @@ export function knownRefs(item) {
 // sync sends it on), so neither holds a case number, a path or a name of a file.
 
 /** The views that are an entry of the history. */
-export const NAV_VIEWS = ['start', 'area', 'numbers', 'time', 'case', 'logs', 'assets', 'stream', 'boards'];
+export const NAV_VIEWS = ['start', 'area', 'search', 'numbers', 'time', 'case', 'logs', 'assets', 'stream', 'boards'];
 
 /** The sections of the assets view. */
 export const NAV_SECTIONS = ['assets', 'diagrams', 'all', 'trash'];
@@ -488,6 +488,7 @@ export const NAV_VERSION = 1;
 export const NAV_TITLES = {
   start: 'Start',
   area: 'Fälle',
+  search: 'Suchen',
   numbers: 'Zahlen',
   time: 'Arbeitszeit',
   case: 'Fall',
@@ -509,7 +510,8 @@ const navText = (v, max = 4096) => (typeof v === 'string' && v !== '' && v.lengt
 export function readNavState(raw) {
   if (typeof raw !== 'object' || raw === null || raw.cd !== NAV_VERSION || !NAV_VIEWS.includes(raw.view)) return null;
   const s = { cd: NAV_VERSION, view: raw.view };
-  if (raw.view === 'start') return s;
+  // the search names nothing of what was searched for: that stays in the page's memory
+  if (raw.view === 'start' || raw.view === 'search') return s;
   if (raw.view === 'area') {
     const area = navText(raw.area, 64);
     return area ? { ...s, area } : null;

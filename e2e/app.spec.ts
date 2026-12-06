@@ -501,6 +501,137 @@ test('the cases of the work repo: touched last, all SAP and CS cases by state, o
   await clean(page, watch);
 });
 
+const DAY = 24 * HOUR;
+/** Invented cases to search: an open P1 quiet for three days, an open P4 touched yesterday, a closed one. */
+function searchWork(now: number) {
+  const tree = {
+    [`${SAP}/Open/1268054/.case.json`]: JSON.stringify({ title: 'Anmeldung schlägt fehl', company: 'Invented AG', priority: '1 - Very High', tags: ['Licensing'] }),
+    [`${SAP}/Open/1268054/Summary.md`]: 'A needle in the summary',
+    [`${SAP}/Open/1268054/assets/agent.log`]: 'needle in a log',
+    [`${SAP}/Open/1268055/.case.json`]: JSON.stringify({ title: 'Ein anderer Fall', company: 'Other GmbH', priority: '4 - Low' }),
+    [`${SAP}/Open/1268055/Notes.md`]: 'nothing to find',
+    [`${SAP}/Closed/1100000/.case.json`]: JSON.stringify({ title: 'A closed invented case', company: 'invented ag' }),
+    [`${SAP}/Closed/1100000/Research/01_Notes.md`]: 'first line\n  Needle again  ',
+  };
+  const times = {
+    [`${SAP}/Open/1268054/Summary.md`]: now - 3 * DAY,
+    [`${SAP}/Open/1268054/assets/agent.log`]: now - 3 * DAY,
+    [`${SAP}/Open/1268055/Notes.md`]: now - DAY,
+    [`${SAP}/Closed/1100000/Research/01_Notes.md`]: now - 30 * DAY,
+  };
+  return { tree, times };
+}
+
+test('searching across the cases: fields as :Cases find, quiet ones as :Cases stale, the full text, a hit opens its file', async ({ page }) => {
+  await spyOnIndexedDb(page);
+  const { tree, times } = searchWork(Date.now());
+  await fakeCase(page, { name: 'WKDBook-Tricentis', tree, times });
+  const watch = await watchPage(page, 'casedesk.html');
+  await page.goto(pageUrl('casedesk.html'));
+  await expect(page.locator('body')).toHaveAttribute('data-state', 'ready', { timeout: 30_000 });
+  await page.locator('#pick-work').click();
+  await expect(page.locator('#recent-cases > li')).toHaveCount(3);
+
+  await page.locator('#search-cases-open').click();
+  const view = page.locator('#search');
+  await expect(view.getByRole('heading', { level: 1 })).toHaveText('Suchen in den Fällen');
+  // the address and the title name the view, nothing that was searched for
+  await expect(page).toHaveTitle('casedesk · Suchen');
+  expect(new URL(page.url()).hash).toBe('#view=search');
+  // what a field holds across the cases, to pick from: the same company without case counted once
+  await expect(page.locator('#search-l-company option')).toHaveCount(2);
+  await expect(page.locator('#search-l-company option').first()).toHaveAttribute('value', 'Invented AG');
+
+  // a field: a substring without case, as :Cases find
+  await page.locator('#search-f-company').fill('invented');
+  await page.locator('#search-run').click();
+  await expect(page.locator('#search-status')).toHaveText('2 Fälle passen.');
+  await expect(page.locator('#search-cases > li .link')).toHaveText(['1268054', '1100000']);
+  // the state folder narrows it
+  await page.locator('#search-state').selectOption('Closed');
+  await page.locator('#search-run').click();
+  await expect(page.locator('#search-cases > li .link')).toHaveText(['1100000']);
+
+  // the open ones gone quiet: a P1 three days, not the P4 of yesterday, not the closed one
+  await page.locator('#search-state').selectOption('');
+  await page.locator('#search-f-company').fill('');
+  await page.locator('#search-stale').check();
+  await page.locator('#search-run').click();
+  await expect(page.locator('#search-cases > li .link')).toHaveText(['1268054']);
+  await expect(page.locator('#search-cases > li').first()).toContainText('seit 3 Tagen still (ab 1)');
+
+  // the full text of the cases a field picks: Markdown, without assets/ ...
+  await page.locator('#search-stale').uncheck();
+  await page.locator('#search-f-company').fill('invented');
+  await page.locator('#search-text').fill('needle');
+  await page.locator('#search-run').click();
+  await expect(page.locator('#search-status')).toHaveText('2 von 2 Fällen durchsucht: 2 Treffer in 2 Dateien von 2 Fällen');
+  const hits = page.locator('.search-hits .link');
+  await expect(hits).toHaveText(['Summary.md:1', 'Research/01_Notes.md:2']);
+  await expect(page.locator('.search-line').nth(1)).toHaveText('Needle again');
+  // ... and with it, the logs there too
+  await page.locator('#search-assets').check();
+  await page.locator('#search-run').click();
+  await expect(hits).toHaveText(['assets/agent.log:1', 'Summary.md:1', 'Research/01_Notes.md:2']);
+  // a Lua pattern is case-sensitive, for the fields too (only the closed case's company is lowercase)
+  await page.locator('#search-mode').selectOption('re');
+  await page.locator('#search-text').fill('N%a+ again');
+  await page.locator('#search-run').click();
+  await expect(hits).toHaveText(['Research/01_Notes.md:2']);
+
+  // a hit opens its case and shows the file
+  await hits.first().click();
+  await expect(page.locator('#where')).toHaveText('1100000');
+  await expect(page.locator('#tab-all')).toHaveAttribute('aria-selected', 'true');
+  await expect(page.locator('#asset-preview h2')).toHaveText('Research/01_Notes.md');
+
+  // Back comes to the search, which still holds what was searched for (in memory only)
+  await page.goBack();
+  await page.goBack();
+  await expect(page.locator('#search-text')).toHaveValue('N%a+ again');
+
+  // a hit of a substring is marked where it stands in the file shown, and scrolled to
+  await page.locator('#search-mode').selectOption('sub');
+  await page.locator('#search-text').fill('needle');
+  await page.locator('#search-run').click();
+  await page.locator('.search-hits .link', { hasText: 'Research/01_Notes.md:2' }).click();
+  await expect(page.locator('#asset-preview h2')).toHaveText('Research/01_Notes.md');
+  await expect
+    .poll(() => page.evaluate(() => [...(CSS.highlights.get('casedesk-search-hit') ?? [])].map((r) => (r as Range).toString())))
+    .toEqual(['Needle']);
+  await page.goBack();
+  await page.goBack();
+
+  // the files of the cases by name and by kind, as :Cases attachments find
+  await page.locator('#search-text').fill('');
+  await page.locator('#search-name').fill('AGENT');
+  await page.locator('#search-run').click();
+  await expect(page.locator('#search-status')).toHaveText('2 von 2 Fällen durchsucht: 1 Datei in 1 Fall');
+  await expect(hits).toHaveText(['assets/agent.log']);
+  await page.locator('#search-name').fill('');
+  await page.locator('#search-kind').selectOption('text');
+  await page.locator('#search-run').click();
+  await expect(hits).toHaveText(['assets/agent.log', 'Summary.md', 'Research/01_Notes.md']);
+  await page.locator('#search-kind').selectOption('image');
+  await page.locator('#search-run').click();
+  await expect(page.locator('#search-hits')).toHaveText('Keine Datei passt.');
+
+  // the work repo forgotten while the hits are on show: a hit opens nothing, never the file of the case open before
+  await page.locator('#search-kind').selectOption('');
+  await page.locator('#search-text').fill('needle');
+  await page.locator('#search-run').click();
+  await expect(hits).toHaveText(['assets/agent.log:1', 'Summary.md:1', 'Research/01_Notes.md:2']);
+  await page.locator('#menubutton-settings').click();
+  await page.getByRole('menuitem', { name: 'Arbeits-Repo vergessen' }).click();
+  await hits.first().click();
+  await expect(page.locator('#message')).toHaveText('Fall 1268054: nicht geöffnet');
+  await expect(page.locator('#asset-preview')).toHaveCount(0);
+
+  // kept: nothing that was searched for, no company
+  const writes = await clean(page, watch);
+  for (const w of writes) for (const s of ['needle', 'Needle', 'Invented AG', 'invented']) expect(w.json).not.toContain(s);
+});
+
 test('without showDirectoryPicker the start page stays as it was: no cases part', async ({ page }) => {
   await spyOnIndexedDb(page);
   await page.addInitScript(() => {

@@ -64,5 +64,8 @@ return {
       .. "block changed, :Case log view in Neovim reads the file without a problem",
     -- e2e/write.spec.ts covers the eraser by mouse; the eraser end of a pen (buttons 32) cannot be sent by CDP
     "Markieren and Whiteboard with a real pen: its eraser end takes a mark, Ctrl+Z brings it back",
+    -- e2e/app.spec.ts covers the search on invented cases; the counts of Neovim are only known on the work repo
+    "Suchen … on the real work repo: a company finds as many cases as :Cases find company=<it>, Nur offene, die zu "
+      .. "lange liegen as many as :Cases stale, a word of the full text the same hits as :Cases grep; Abbrechen stops",
   },
 }

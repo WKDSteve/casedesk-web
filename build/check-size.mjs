@@ -19,16 +19,20 @@ import { root } from './bundle.mjs';
  * whiteboards), plus 10 %.
  * casedesk.html measured again 2026-12-01 at 579,212 B, after the tasks of a case (tasks-web), the log viewer from the
  * preview, and Back and Forward through the views (the browser's history), plus 10 %.
+ * casedesk.html measured again 2026-12-06 at 647,693 B, after the catalog from the page, marking like tasks-desktop and
+ * the search across the cases, plus 10 %.
  * engine-check.html measured again 2026-11-30 at 357,392 B: it carries the whole pure core, which gained the rules of a
  * case task and the requests to tasks-web (casedesk.task_rules, casedesk.web.tasklink); plus 10 %.
  * sla.html measured 2026-12-05 at 400,061 B, the SLA dashboard (the engine of the reading copy, its own script and
  * style); plus 10 %.
+ * engine-check.html measured again 2026-12-06 at 396,362 B, after the search across the cases (casedesk.web.search);
+ * plus 10 %.
  * @type {Record<string, number>}
  */
 export const BUDGET = {
-  'casedesk.html': 638_000,
+  'casedesk.html': 712_000,
   'sla.html': 441_000,
-  'engine-check.html': 394_000,
+  'engine-check.html': 436_000,
   'probe.html': 599_000,
 };
 

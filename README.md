@@ -75,6 +75,29 @@ states and cases, what a sidecar shows and the order of *Zuletzt berührt* come 
 after a restart of Chrome, *Fälle laden* asks for the permission again. Without `showDirectoryPicker` this part is not
 shown. *Einstellungen → Arbeits-Repo vergessen* drops the handle.
 
+### Searching across the cases
+
+*Suchen …* (on the start page beside the areas, and in the *Datei* menu) searches the cases read, as `:Cases find`,
+`:Cases stale` and `:Cases grep` do in Neovim:
+
+- **Felder der Fälle**: company, contact, Tosca version, priority, outcome, routed to, tag, title, notes of
+  `.case.json`, and the state folder. Every field filled in must match; each field offers the values the cases hold
+  (all cases of one company in two clicks).
+- **nur offene, die zu lange liegen**: the open cases untouched for at least the days of their priority (P1 1, P2 2,
+  P3 5, P4 10, without a priority 7), oldest first, with the days they have been quiet.
+- **Volltext**: the lines of the Markdown and text files of the cases the fields leave, each hit with case, file, line
+  and the line itself; a click opens the case, shows the file and marks the match there (a Lua pattern opens the file
+  at its start). With *auch unter assets/* the files there are read too, logs included (files over 4 MB are left out
+  and counted). The cases are read one after the other with a count; *Abbrechen* stops after the case being read.
+- **Dateien der Fälle**: the files of the cases by name and kind (pictures, PDF, text and logs, Office, archives), as
+  `:Cases attachments find`; with a full text only those files are searched.
+- **Vergleich**: a substring without case (the default), the whole value without case, or a Lua pattern (with case,
+  on the line as it is).
+
+The rule, the thresholds and which files are read come from casedesk.nvim's core (`casedesk.web.search`), the same
+`casedesk.query` uses in Neovim. What was searched for stays in the page's memory: the address and the history of the
+browser name the view only.
+
 ### The numbers of the monthly goal
 
 With the cases read, the start page shows **Dieser Monat**: how many cases count this month against the band of the

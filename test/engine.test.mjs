@@ -96,6 +96,31 @@ const FOUND_BLOBS = [
   JSON.stringify({ title: 'Ein CS-Fall' }),
 ];
 
+/** Cases of a search (invented), the page's index as their id: open P1, open P4 in UTF-16, closed, open without sidecar. */
+const SEARCH_NOW = Date.UTC(2026, 11, 6, 12);
+const SEARCH_DAY = 86_400_000;
+const utf16 = (s) => new Uint8Array([0xff, 0xfe, ...Buffer.from(s, 'utf16le')]);
+const SEARCH = {
+  cases: [
+    { id: 0, state: 'Open', open: true, meta: 1, touched: SEARCH_NOW - 2 * SEARCH_DAY },
+    { id: 1, state: 'Open', open: true, meta: 2, touched: SEARCH_NOW - 9 * SEARCH_DAY },
+    { id: 2, state: 'Closed', open: false, meta: 3, touched: SEARCH_NOW - 99 * SEARCH_DAY },
+    { id: 3, state: 'Open', open: true, meta: null },
+  ],
+  blobs: [
+    JSON.stringify({ company: 'Acme Corp', priority: '1 - Very High', tags: ['Licensing'] }),
+    utf16(JSON.stringify({ company: 4711, name: 'Ann', priority: 'P4' })),
+    JSON.stringify({ company: 'acme', tosca_version: '16.0' }),
+  ],
+};
+const SEARCH_FILES = {
+  files: [
+    { id: 0, path: 'Summary.md', text: 1 },
+    { id: 1, path: 'Research/01_Notes.md', text: 2 },
+  ],
+  blobs: ['# Summary\r\n  a needle here  \r\nnothing', utf16('Nadel: needle in UTF-16\n')],
+};
+
 let b;
 let fx;
 let engine;
@@ -203,6 +228,58 @@ describe('the door in wasmoon', () => {
     assert.equal(call('cases', { found: [], n: -1 }).code, 'bad_request');
     assert.equal(call('cases', { found: ['x'] }).code, 'bad_request');
     assert.equal(call('cases', { found: [{ area: 'CS', state: 'Open', name: '7', meta: 9 }] }).code, 'bad_request');
+  });
+
+  test('search: fields, values, stale, readable files and full text as :Cases does it, sidecars read as logs are', () => {
+    const { cases, blobs } = SEARCH;
+    const ids = (params) => ok('search', { op: 'fields', cases, ...params }, blobs).ids;
+    assert.deepEqual(ids({ kv: { company: 'acme' } }), [0, 2]);
+    assert.deepEqual(ids({ kv: { company: 'acme' }, exact: true }), [2]);
+    assert.deepEqual(ids({ kv: { company: '4711' } }), [1], 'a number as its digits, from a sidecar in UTF-16');
+    assert.deepEqual(ids({ kv: { contact: 'ann', account: '' } }), [1], 'the aliases of ServiceNow');
+    assert.deepEqual(ids({ kv: { tag: 'licensing' } }), [0]);
+    assert.deepEqual(ids({ kv: { state: 'closed' } }), [2]);
+    assert.deepEqual(ids({ kv: { company: '^A' }, re: true }), [0]);
+    assert.deepEqual(list(ids({ kv: {} })), [], 'no criterion finds nothing');
+    assert.deepEqual(
+      ok('search', { op: 'values', cases, field: 'account' }, blobs).values,
+      [
+        { value: '4711', count: 1 },
+        { value: 'acme', count: 1 },
+        { value: 'Acme Corp', count: 1 },
+      ],
+    );
+    const stale = (params) => ok('search', { op: 'stale', cases, now: SEARCH_NOW, ...params }, blobs).rows;
+    assert.deepEqual(
+      stale({}).map((r) => [r.id, r.days_idle, r.threshold_days]),
+      [[0, 2, 1]],
+      'a P1 two days quiet is stale, a P4 nine days not yet, a closed case never',
+    );
+    assert.deepEqual(stale({ days: 1 }).map((r) => r.id), [1, 0], 'one cutoff for all, oldest first');
+    const readable = (assets) => ok('search', { op: 'readable', paths: ['Summary.md', 'Replies/01.TXT', 'assets/agent.log', 'assets/a.md', 'shot.png'], assets }).paths;
+    assert.deepEqual(readable(false), ['Summary.md', 'Replies/01.TXT']);
+    assert.deepEqual(readable(true), ['Summary.md', 'Replies/01.TXT', 'assets/agent.log', 'assets/a.md']);
+    // the files of a case by their name, the rule of the full text on the last part of the path
+    const names = (pattern, how = {}) => ok('search', { op: 'names', pattern, paths: ['assets/Agent.log', 'assets/run/agent.LOG', 'agent/x.png', 'Summary.md'], ...how }).paths;
+    assert.deepEqual(names('agent'), ['assets/Agent.log', 'assets/run/agent.LOG']);
+    assert.deepEqual(names('agent.log', { exact: true }), ['assets/Agent.log', 'assets/run/agent.LOG']);
+    assert.deepEqual(list(names('^a%a+%.log$', { re: true })), []);
+    assert.deepEqual(names('%.LOG$', { re: true }), ['assets/run/agent.LOG']);
+    assert.equal(call('search', { op: 'names', paths: [] }).code, 'bad_request');
+    const grep = ok('search', { op: 'grep', pattern: 'NEEDLE', files: SEARCH_FILES.files }, SEARCH_FILES.blobs);
+    assert.deepEqual(grep.hits, [
+      { id: 0, path: 'Summary.md', line: 2, text: 'a needle here' },
+      { id: 1, path: 'Research/01_Notes.md', line: 1, text: 'Nadel: needle in UTF-16' },
+    ]);
+    assert.equal(grep.total, 2);
+    assert.equal(grep.files, 2);
+    assert.equal(ok('search', { op: 'grep', pattern: '', files: SEARCH_FILES.files }, SEARCH_FILES.blobs).total, 0);
+    // a file that is no text finds nothing, the others are still searched
+    const binary = ok('search', { op: 'grep', pattern: 'x', files: [{ id: 0, path: 'a.md', text: 1 }, { id: 0, path: 'b.md', text: 2 }] }, [new Uint8Array(8), 'x']);
+    assert.deepEqual(binary.hits.map((h) => h.path), ['b.md']);
+    for (const bad of [{}, { op: 'nope' }, { op: 'fields', cases }, { op: 'fields', cases, kv: ['x'] }, { op: 'fields', kv: {} }, { op: 'stale', cases }, { op: 'stale', cases, now: 1, days: -1 }, { op: 'values', cases }, { op: 'readable' }, { op: 'grep' }, { op: 'grep', files: [{ id: 0 }] }]) {
+      assert.equal(call('search', bad, blobs).code, 'bad_request', JSON.stringify(bad));
+    }
   });
 
   test('goal: the cases of each day, the time worked, the month against a band; a case carries its created', () => {
@@ -897,6 +974,18 @@ function scenario() {
   calls.push({ method: 'view', params: {} });
   calls.push({ method: 'case_layout', params: {} });
   calls.push({ method: 'cases', params: { found: FOUND }, blobs: FOUND_BLOBS });
+  for (const params of [
+    { op: 'fields', kv: { company: 'acme', tag: '' } },
+    { op: 'fields', kv: { company: '^%d+$' }, re: true },
+    { op: 'values', field: 'company' },
+    { op: 'stale', now: SEARCH_NOW },
+    { op: 'stale', now: SEARCH_NOW, days: 5 },
+  ]) {
+    calls.push({ method: 'search', params: { ...params, cases: SEARCH.cases }, blobs: SEARCH.blobs });
+  }
+  calls.push({ method: 'search', params: { op: 'readable', paths: ['a.md', 'assets/b.log'], assets: true } });
+  calls.push({ method: 'search', params: { op: 'names', pattern: 'AGENT', paths: ['assets/agent.log', 'b.md'] } });
+  calls.push({ method: 'search', params: { op: 'grep', pattern: 'needle', files: SEARCH_FILES.files }, blobs: SEARCH_FILES.blobs });
   calls.push({ method: 'stream_files', params: { names: ['01_ActivityStream.md', '01_ActivityStream.mapping.md'] } });
   calls.push({ method: 'stream_view', params: { stream: 1, mapping: 2 }, blobs: [STREAM, MAPPING] });
   calls.push({ method: 'file_rule', params: { op: 'new', name: 'Notiz', kind: 'markdown', taken: ['Notiz.md', 'notiz-2.md'] } });
