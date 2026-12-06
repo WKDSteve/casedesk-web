@@ -98,6 +98,25 @@ The rule, the thresholds and which files are read come from casedesk.nvim's core
 `casedesk.query` uses in Neovim. What was searched for stays in the page's memory: the address and the history of the
 browser name the view only.
 
+### The knowledge of the work repo
+
+*Wissen …* (on the start page and in the *Datei* menu, once the work repo is chosen) shows what lies beside the cases:
+`Workflow/` (templates, wordings, checklists), `Terminologie/`, `MyDomains/` and `Notes/`, a tab each, as a tree.
+
+- A click shows the file as the assets do: Markdown drawn (or its source), text, pictures, a PDF in a tab of its own,
+  anything else as a copy.
+- **Text kopieren** puts a Markdown or text file on the clipboard as plain text, cleaned as `:Case clipboard` cleans a
+  wording (no byte order mark, LF, no trailing blanks). With a case open, `<<customer>>` becomes the contact of its
+  `.case.json`; without one, or without a contact, the placeholder stays and the page says so.
+- **Dateiname** and **Volltext** search the tab on show, with the same *Vergleich* as the search across the cases; a
+  hit shows the file and marks the match.
+- `Notes/Credentials` (a folder or a file of that name, any case) is never opened, listed or read: the core decides
+  for each folder what the page may list before anything below it is opened.
+
+The view only reads. Which folders it shows, what it leaves out and how a copy is filled come from casedesk.nvim's core
+(`casedesk.web.knowledge`); `:Case clipboard` fills a wording by the same rule. What was looked for stays in the
+page's memory.
+
 ### The numbers of the monthly goal
 
 With the cases read, the start page shows **Dieser Monat**: how many cases count this month against the band of the

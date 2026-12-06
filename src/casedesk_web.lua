@@ -2102,6 +2102,78 @@ local function search_of(p, blobs)
   return out
 end
 
+--- The knowledge of the work repo outside the cases (`casedesk.web.knowledge`): `op` is `layout` (the areas),
+--- `shown` (which of `paths` the page may list: never `Notes/Credentials`), `readable` (which of them the full text
+--- reads), `names` (which have a name matching `pattern`), `grep` (the matching lines of `files`, each
+--- `{ id, path, text = blob }`) or `copy` (the text of `text` as it goes to the clipboard, `<<customer>>` the
+--- contact of the sidecar `meta` when one is handed in). `exact`/`re` pick the match rule.
+---@param p table
+---@param blobs string[]
+---@return table
+local function knowledge_of(p, blobs)
+  if type(p) ~= "table" or type(p.op) ~= "string" then
+    bad("params.op is needed")
+  end
+  local knowledge = require("casedesk.web.knowledge")
+  local search = require("casedesk.web.search")
+  local how = { exact = p.exact == true, re = p.re == true }
+  local function paths(keep)
+    if type(p.paths) ~= "table" then
+      bad("params.paths (a list) is needed")
+    end
+    local out = {}
+    for _, path in ipairs(p.paths) do
+      if type(path) == "string" and keep(path) then
+        out[#out + 1] = path
+      end
+    end
+    return out
+  end
+  local out = { kind = "casedesk-web.knowledge", schema = M.SCHEMA, op = p.op }
+  if p.op == "layout" then
+    out.areas = knowledge.AREAS
+  elseif p.op == "shown" then
+    out.paths = paths(function(path)
+      return knowledge.area_of(path) ~= nil
+    end)
+  elseif p.op == "readable" then
+    out.paths = paths(knowledge.readable)
+  elseif p.op == "names" then
+    local pattern = opt(p.pattern) or bad("params.pattern is needed")
+    out.paths = paths(function(path)
+      return knowledge.area_of(path) ~= nil and search.matches(path:match("[^/]*$"), pattern, how)
+    end)
+  elseif p.op == "grep" then
+    if type(p.files) ~= "table" then
+      bad("params.files (a list) is needed")
+    end
+    local files = {}
+    for i, f in ipairs(p.files) do
+      if type(f) ~= "table" or type(f.path) ~= "string" then
+        bad(("files[%d] must be { id, path, text }"):format(i))
+      end
+      files[i] =
+        { id = f.id, path = f.path, text = (blob(blobs, f.text, "files[" .. i .. "].text", true)) }
+    end
+    local r = knowledge.grep(files, opt(p.pattern), how)
+    out.hits, out.total, out.files = r.hits, r.total, r.files
+  elseif p.op == "copy" then
+    if not knowledge.readable(p.path) then
+      bad("params.path must be a text file of the knowledge")
+    end
+    local text = blob(blobs, p.text, "text")
+    local name
+    if p.meta ~= nil and p.meta ~= vim.NIL then
+      name = knowledge.contact((blob(blobs, p.meta, "meta", true)))
+    end
+    local filled, left = knowledge.fill(text, name)
+    out.text, out.left, out.filled = filled, left, name ~= nil and filled ~= knowledge.clean(text)
+  else
+    bad("unknown op " .. p.op)
+  end
+  return out
+end
+
 --- The methods of the door. `params` is the decoded `params` of the request, `blobs` the texts handed in beside it.
 local METHODS = {
   hello = function()
@@ -2145,6 +2217,7 @@ local METHODS = {
   case_layout = case_layout,
   cases = cases_of,
   search = search_of,
+  knowledge = knowledge_of,
   goal = goal_of,
   time_blocks = time_blocks,
   sla = sla_call,

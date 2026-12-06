@@ -134,20 +134,26 @@ const pathCollator = new Intl.Collator('de', { numeric: true });
 /**
  * Every folder and file under a folder handle, as flat entries sorted by path (numbers by value, so `2_x` comes
  * before `10_x`); a folder comes before what is in it. Only handles: nothing is read. Folders deeper than `maxDepth`
- * are not walked.
+ * are not walked. `prefix` goes in front of every path; `keep` (the paths of one folder -> those to list) drops
+ * entries before anything below them is opened: a folder it drops is never walked.
  * @param {{ values(): AsyncIterable<any> }} dir
+ * @param {number} [maxDepth]
+ * @param {{ prefix?: string, keep?: (paths: string[]) => Promise<Iterable<string>> }} [opts]
  * @returns {Promise<{ path: string, name: string, kind: 'file' | 'directory', depth: number, handle: any }[]>}
  */
-export async function listTree(dir, maxDepth = 8) {
+export async function listTree(dir, maxDepth = 8, { prefix = '', keep = null } = {}) {
   const out = [];
-  const walk = async (d, prefix, depth) => {
-    for await (const h of d.values()) {
-      const path = prefix ? `${prefix}/${h.name}` : h.name;
+  const walk = async (d, at, depth) => {
+    const kids = [];
+    for await (const h of d.values()) kids.push({ path: at ? `${at}/${h.name}` : h.name, h });
+    const kept = keep && kids.length ? new Set(await keep(kids.map((k) => k.path))) : null;
+    for (const { path, h } of kids) {
+      if (kept && !kept.has(path)) continue;
       out.push({ path, name: h.name, kind: h.kind === 'directory' ? 'directory' : 'file', depth, handle: h });
       if (h.kind === 'directory' && depth < maxDepth) await walk(h, path, depth + 1);
     }
   };
-  await walk(dir, '', 0);
+  await walk(dir, prefix, 0);
   // segment by segment: `a/b` follows `a`, and `a b` does not slip in between
   return out.sort((x, y) => {
     const a = x.path.split('/');
@@ -476,7 +482,7 @@ export function knownRefs(item) {
 // sync sends it on), so neither holds a case number, a path or a name of a file.
 
 /** The views that are an entry of the history. */
-export const NAV_VIEWS = ['start', 'area', 'search', 'numbers', 'time', 'case', 'logs', 'assets', 'stream', 'boards'];
+export const NAV_VIEWS = ['start', 'area', 'search', 'knowledge', 'numbers', 'time', 'case', 'logs', 'assets', 'stream', 'boards'];
 
 /** The sections of the assets view. */
 export const NAV_SECTIONS = ['assets', 'diagrams', 'all', 'trash'];
@@ -489,6 +495,7 @@ export const NAV_TITLES = {
   start: 'Start',
   area: 'Fälle',
   search: 'Suchen',
+  knowledge: 'Wissen',
   numbers: 'Zahlen',
   time: 'Arbeitszeit',
   case: 'Fall',
@@ -510,8 +517,8 @@ const navText = (v, max = 4096) => (typeof v === 'string' && v !== '' && v.lengt
 export function readNavState(raw) {
   if (typeof raw !== 'object' || raw === null || raw.cd !== NAV_VERSION || !NAV_VIEWS.includes(raw.view)) return null;
   const s = { cd: NAV_VERSION, view: raw.view };
-  // the search names nothing of what was searched for: that stays in the page's memory
-  if (raw.view === 'start' || raw.view === 'search') return s;
+  // the search and the knowledge name nothing of what was looked for: that stays in the page's memory
+  if (raw.view === 'start' || raw.view === 'search' || raw.view === 'knowledge') return s;
   if (raw.view === 'area') {
     const area = navText(raw.area, 64);
     return area ? { ...s, area } : null;

@@ -896,6 +896,34 @@ kbd {
   overflow-wrap: anywhere;
 }
 
+/* ── the knowledge of the work repo ── */
+
+.knowledge {
+  padding: 24px 32px;
+  overflow-wrap: anywhere;
+}
+
+.knowledge h1 {
+  font-size: 20px;
+  margin: 0 0 8px;
+}
+
+.knowledge form {
+  display: grid;
+  gap: 10px;
+  margin: 0 0 8px;
+}
+
+.knowledge .tabs {
+  flex-wrap: wrap;
+}
+
+/* a long tree scrolls beside the file shown */
+#know-list {
+  max-block-size: 75vh;
+  overflow: auto;
+}
+
 /* ── assets and diagrams ── */
 
 .assets {

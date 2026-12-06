@@ -154,6 +154,14 @@ export async function fakeCase(page: Page, opts: FakeCaseOpts): Promise<void> {
     // Classes, so that the methods live on the prototypes and a handle can be stored (a structured clone keeps `kind`
     // and `name`); what a handle stands for is kept in a WeakMap, never on the handle, so no text reaches IndexedDB.
     const of = new WeakMap<object, Node>();
+    // what the page opened: a folder walked (`path/`) or a file read (`path`), from the folder picked;
+    // `window.__opened()` lists them
+    const opened: string[] = [];
+    const pathOf = (n: Node) => {
+      const parts: string[] = [];
+      for (let x: Node | undefined = n; x && x !== root; x = parent.get(x)) parts.unshift(x.name);
+      return parts.join('/');
+    };
     class FakeFile {
       kind = 'file' as const;
       constructor(public name: string) {}
@@ -165,6 +173,7 @@ export async function fakeCase(page: Page, opts: FakeCaseOpts): Promise<void> {
       }
       async getFile() {
         const n = of.get(this) as Extract<Node, { kind: 'file' }>;
+        opened.push(pathOf(n));
         if (o.delayMs) await new Promise((r) => setTimeout(r, o.delayMs));
         if (o.unreadable?.includes(n.name)) throw Object.assign(new Error(`${n.name} cannot be read`), { name: 'NotReadableError' });
         // `base64:...` is a binary file (a docx, a picture), anything else its text; a file the page wrote has bytes
@@ -186,6 +195,7 @@ export async function fakeCase(page: Page, opts: FakeCaseOpts): Promise<void> {
       }
       async *values() {
         const n = of.get(this) as Extract<Node, { kind: 'directory' }>;
+        opened.push(`${pathOf(n)}/`);
         if (o.unreadable?.includes(n.name)) throw Object.assign(new Error(`${n.name} cannot be read`), { name: 'NotReadableError' });
         for (const c of n.children.values()) yield c.kind === 'directory' ? dirHandle(c) : fileHandle(c);
       }
@@ -203,6 +213,7 @@ export async function fakeCase(page: Page, opts: FakeCaseOpts): Promise<void> {
     const rootHandle = dirHandle(root);
     const catalogHandle = o.catalog ? fileHandle({ kind: 'file', ...o.catalog }) : null;
     const w = window as unknown as Record<string, unknown>;
+    w.__opened = () => opened.slice();
     if (o.askReadAfterReload) {
       // the first load of the tab may read; after a reload reading is `prompt` until a click grants it again
       const reloaded = sessionStorage.getItem('e2e-loaded') === '1';

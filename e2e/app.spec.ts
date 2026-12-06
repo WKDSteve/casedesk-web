@@ -637,6 +637,102 @@ test('searching across the cases: fields as :Cases find, quiet ones as :Cases st
   for (const w of writes) for (const s of ['needle', 'Needle', 'Invented AG', 'invented']) expect(w.json).not.toContain(s);
 });
 
+/** The text on the clipboard, its line ends as LF: the clipboard of Windows gives back CRLF for what was written. */
+async function clipText(page: Page): Promise<string> {
+  return (await page.evaluate(() => navigator.clipboard.readText())).replaceAll('\r\n', '\n');
+}
+
+test('the knowledge of the work repo: areas, a template copied with the contact of the case, never Notes/Credentials', async ({ page, context }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await spyOnIndexedDb(page);
+  const tree = {
+    [`${SAP}/Open/1268054/.case.json`]: JSON.stringify({ title: 'Anmeldung schlägt fehl', name: 'Ann Example' }),
+    [`${SAP}/Open/1268054/Summary.md`]: 'summary',
+    'Workflow/Templates/CloseCase.md': '\uFEFFHello <<customer>>,\r\n\r\nthe case is closed.  \r\n',
+    'Workflow/Templates/Wordings/Logs/TBoxLog.md': 'Please send the TBox log.\nThe needle is in it.',
+    'Terminologie/TBox.md': '# TBox\n\nThe engine that runs the tests.',
+    'MyDomains/Tosca/guide.pdf': 'base64:JVBERi0xLjQK',
+    'Notes/Team/list.md': 'Team needle',
+    'Notes/Credentials/vpn.md': 'needle secret-value-123',
+    'Notes/credentials.md': 'needle secret-other-456',
+  };
+  await fakeCase(page, { name: 'WKDBook-Tricentis', tree });
+  const watch = await watchPage(page, 'casedesk.html');
+  await page.goto(pageUrl('casedesk.html'));
+  await expect(page.locator('body')).toHaveAttribute('data-state', 'ready', { timeout: 30_000 });
+  await page.locator('#pick-work').click();
+  await expect(page.locator('#recent-cases > li')).toHaveCount(1);
+
+  await page.locator('#knowledge-open').click();
+  const view = page.locator('#knowledge');
+  await expect(view.getByRole('heading', { level: 1 })).toHaveText('Wissen des Arbeits-Repos');
+  await expect(page).toHaveTitle('casedesk · Wissen');
+  expect(new URL(page.url()).hash).toBe('#view=knowledge');
+  // a tab per area, with its files: the credentials are not among those of Notes/
+  await expect(view.getByRole('tab')).toHaveText(['Workflow (2)', 'Terminologie (1)', 'MyDomains (1)', 'Notes (1)']);
+  await expect(page.locator('#know-tree li')).toHaveText(['Templates/', 'CloseCase.md', 'Wordings/', 'Logs/', 'TBoxLog.md']);
+
+  // a template copied without a case open: cleaned, the placeholder left and said so
+  await page.locator('#know-tree .link', { hasText: 'CloseCase.md' }).click();
+  await expect(page.locator('#asset-preview h2')).toHaveText('Workflow/Templates/CloseCase.md');
+  await page.locator('#know-copy').click();
+  await expect(page.locator('#message')).toHaveText('CloseCase.md: kopiert, <<customer>> steht noch drin (kein Fall offen)');
+  expect(await clipText(page)).toBe('Hello <<customer>>,\n\nthe case is closed.');
+
+  // with a case open, its contact takes the place of the placeholder
+  await page.locator('#menubutton-file').click();
+  await page.getByRole('menuitem', { name: 'Startseite' }).click();
+  await page.locator('#recent-cases .link').first().click();
+  await expect(page.locator('#where')).toHaveText('1268054');
+  await page.locator('#menubutton-file').click();
+  await page.getByRole('menuitem', { name: 'Wissen …' }).click();
+  await page.locator('#know-tree .link', { hasText: 'CloseCase.md' }).click();
+  await expect(page.locator('#asset-preview')).toContainText('wird zum Kontakt von Fall 1268054');
+  await page.locator('#know-copy').click();
+  await expect(page.locator('#message')).toHaveText('CloseCase.md: kopiert, mit dem Kontakt von Fall 1268054');
+  expect(await clipText(page)).toBe('Hello Ann Example,\n\nthe case is closed.');
+
+  // the full text of an area: a hit opens the file, marked where it stands
+  await page.locator('#know-text').fill('needle');
+  await page.locator('#know-run').click();
+  await expect(page.locator('#know-status')).toHaveText('2 von 2 Dateien durchsucht: 1 Treffer in 1 Dateien');
+  await expect(page.locator('#know-hits .link')).toHaveText(['Workflow/Templates/Wordings/Logs/TBoxLog.md:2']);
+  await page.locator('#know-hits .link').click();
+  await expect(page.locator('#asset-preview h2')).toHaveText('Workflow/Templates/Wordings/Logs/TBoxLog.md');
+  await expect
+    .poll(() => page.evaluate(() => [...(CSS.highlights.get('casedesk-search-hit') ?? [])].map((r) => (r as Range).toString())))
+    .toEqual(['needle']);
+
+  // Notes/: the full text and the names find the team's file, never the credentials
+  await page.locator('#know-tab-Notes').click();
+  await expect(page.locator('#know-hits .link')).toHaveText(['Notes/Team/list.md:1']);
+  await page.locator('#know-text').fill('secret');
+  await page.locator('#know-run').click();
+  await expect(page.locator('#know-list')).toHaveText('Kein Treffer.');
+  await page.locator('#know-text').fill('');
+  await page.locator('#know-name').fill('cred');
+  await page.locator('#know-run').click();
+  await expect(page.locator('#know-list')).toHaveText('Keine Datei passt.');
+  await page.locator('#know-all').click();
+  await expect(page.locator('#know-tree li')).toHaveText(['Team/', 'list.md']);
+
+  // a PDF opens in a tab of its own or as a copy
+  await page.locator('#know-tab-MyDomains').click();
+  await page.locator('#know-tree .link', { hasText: 'guide.pdf' }).click();
+  await expect(page.locator('#as-tab')).toBeVisible();
+  await expect(page.locator('#know-copy')).toHaveCount(0);
+
+  // nothing below Notes/Credentials was ever opened, the file of that name neither
+  const opened: string[] = await page.evaluate(() => (window as unknown as { __opened: () => string[] }).__opened());
+  expect(opened).toContain('Notes/');
+  expect(opened.filter((p) => /^Notes\/credentials/i.test(p))).toEqual([]);
+  await expect(page.locator('body')).not.toContainText('secret');
+
+  // kept: nothing that was looked for, no contact
+  const writes = await clean(page, watch);
+  for (const w of writes) for (const s of ['needle', 'cred', 'Ann Example']) expect(w.json).not.toContain(s);
+});
+
 test('without showDirectoryPicker the start page stays as it was: no cases part', async ({ page }) => {
   await spyOnIndexedDb(page);
   await page.addInitScript(() => {

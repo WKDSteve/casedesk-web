@@ -67,5 +67,10 @@ return {
     -- e2e/app.spec.ts covers the search on invented cases; the counts of Neovim are only known on the work repo
     "Suchen … on the real work repo: a company finds as many cases as :Cases find company=<it>, Nur offene, die zu "
       .. "lange liegen as many as :Cases stale, a word of the full text the same hits as :Cases grep; Abbrechen stops",
+    -- e2e/app.spec.ts covers the knowledge on an invented work repo; the real folders and the clipboard of Windows
+    -- are only there
+    "Wissen … on the real work repo: the four tabs list Workflow, Terminologie, MyDomains and Notes, Notes shows no "
+      .. "Credentials; Text kopieren on a wording with <<customer>> and a case open pastes the contact into Outlook as "
+      .. "plain text, the same as :Case clipboard <wording>",
   },
 }

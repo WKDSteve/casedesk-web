@@ -282,6 +282,42 @@ describe('the door in wasmoon', () => {
     }
   });
 
+  test('knowledge: the areas, never Notes/Credentials, a wording copied with the contact of the case', () => {
+    assert.deepEqual(
+      ok('knowledge', { op: 'layout' }).areas.map((a) => a.dir),
+      ['Workflow', 'Terminologie', 'MyDomains', 'Notes'],
+    );
+    const paths = ['Workflow/Templates', 'Notes/Team', 'Notes/Credentials', 'notes/CREDENTIALS.md', 'Notes/Credentials.tar.gz', 'Notes/../Notes/Credentials/x.md', 'Cases/SAP_Support', 'MyDomains/Tosca/guide.pdf'];
+    assert.deepEqual(ok('knowledge', { op: 'shown', paths }).paths, ['Workflow/Templates', 'Notes/Team', 'MyDomains/Tosca/guide.pdf']);
+    assert.deepEqual(ok('knowledge', { op: 'readable', paths: ['Workflow/a.md', 'Notes/b.TXT', 'MyDomains/c.pdf', 'Notes/Credentials/d.md'] }).paths, ['Workflow/a.md', 'Notes/b.TXT']);
+    assert.deepEqual(ok('knowledge', { op: 'names', pattern: 'cred', paths: ['Notes/Credentials.md', 'Notes/Team/cred-howto.md'] }).paths, ['Notes/Team/cred-howto.md']);
+    // the full text drops what it may not read, whatever the page sent
+    const grep = ok(
+      'knowledge',
+      {
+        op: 'grep',
+        pattern: 'needle',
+        files: [
+          { id: 'a', path: 'Notes/Team/list.md', text: 1 },
+          { id: 'b', path: 'Notes/Credentials/vpn.md', text: 2 },
+        ],
+      },
+      ['a needle', 'needle secret'],
+    );
+    assert.deepEqual(grep.hits, [{ id: 'a', path: 'Notes/Team/list.md', line: 1, text: 'a needle' }]);
+    // a copy: cleaned as :Case clipboard cleans, the placeholder filled from the sidecar (here in UTF-16) or left
+    const wording = '\uFEFFHello <<customer>>,\r\n\r\nbye  \r\n';
+    const filled = ok('knowledge', { op: 'copy', path: 'Workflow/Templates/Close.md', text: 1, meta: 2 }, [wording, utf16(JSON.stringify({ name: 'Ann Example' }))]);
+    assert.deepEqual([filled.text, filled.left, filled.filled], ['Hello Ann Example,\n\nbye', false, true]);
+    const left = ok('knowledge', { op: 'copy', path: 'Workflow/Templates/Close.md', text: 1, meta: 2 }, [wording, '{"name":""}']);
+    assert.deepEqual([left.text, left.left, left.filled], ['Hello <<customer>>,\n\nbye', true, false]);
+    const plain = ok('knowledge', { op: 'copy', path: 'Terminologie/TBox.md', text: 1 }, ['# TBox\r\n']);
+    assert.deepEqual([plain.text, plain.left, plain.filled], ['# TBox', false, false]);
+    for (const bad of [{}, { op: 'nope' }, { op: 'shown' }, { op: 'names', paths: [] }, { op: 'grep' }, { op: 'copy', path: 'Notes/Credentials/vpn.md', text: 1 }, { op: 'copy', path: 'MyDomains/a.pdf', text: 1 }]) {
+      assert.equal(call('knowledge', bad, ['x']).code, 'bad_request', JSON.stringify(bad));
+    }
+  });
+
   test('goal: the cases of each day, the time worked, the month against a band; a case carries its created', () => {
     const created = ok('cases', { found: [{ area: 'CS', state: 'Open', name: '7', meta: 1, files: [] }] }, [JSON.stringify({ created: '2026-12-01T09:00:00+01:00' })]);
     assert.equal(created.areas[1].groups[0].cases[0].created, '2026-12-01T09:00:00+01:00');
