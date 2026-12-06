@@ -59,5 +59,10 @@ return {
     "Fallordner wählen with Chrome's real dialog on a case folder: the logs of assets/ are listed, one opens",
     "after a restart of Chrome the start page offers Zugriff erlauben und weiter, and the view follows",
     "Einstellungen, Startzeile für Chrome: the line opens the page as its own window",
+    -- e2e/catalog-entry.spec.ts covers the change on an invented catalog; the real file is only on the work machine
+    "Katalog: Eintrag ändern … on a known message with a copy of the real log-patterns.conf: git diff shows only that "
+      .. "block changed, :Case log view in Neovim reads the file without a problem",
+    -- e2e/write.spec.ts covers the eraser by mouse; the eraser end of a pen (buttons 32) cannot be sent by CDP
+    "Markieren and Whiteboard with a real pen: its eraser end takes a mark, Ctrl+Z brings it back",
   },
 }
