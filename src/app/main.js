@@ -2187,7 +2187,7 @@ const KNOW_DEPTH = 10;
 /** Files of the full text handed to the core in one call. */
 const KNOW_BATCH = 40;
 
-/** The areas as read from the work repo `work`: `{ work, areas: [{ name, dir, found, entries }] }`. */
+/** The areas as read from the work repo `work`: `{ work, areas: [{ name, dir, found, entries, error }] }`. */
 let knowRead = null;
 /** What the view was asked last: in the page's memory only (the history names the view, not what was looked for). */
 let knowLast = { area: null, name: '', text: '', mode: 'sub' };
@@ -2204,7 +2204,15 @@ async function readKnowledge(w) {
   const areas = [];
   for (const a of list((await door('knowledge', { op: 'layout' })).areas)) {
     const dir = await childFolder(w.handle, a.dir);
-    areas.push({ name: a.name, dir: a.dir, found: Boolean(dir), entries: dir ? await listTree(dir, KNOW_DEPTH, { prefix: a.dir, keep }) : [] });
+    // a folder below that cannot be read (a placeholder of a sync client) leaves this area unread, not the others
+    let entries = [];
+    let error = null;
+    try {
+      if (dir) entries = await listTree(dir, KNOW_DEPTH, { prefix: a.dir, keep });
+    } catch (e) {
+      error = errText(e);
+    }
+    areas.push({ name: a.name, dir: a.dir, found: Boolean(dir), entries, error });
   }
   return { work: w, areas };
 }
@@ -2271,6 +2279,7 @@ async function showKnowledge({ area = null, again = false, ask = true } = {}) {
   );
   let body;
   if (!cur || !cur.found) body = h('p', { class: 'hint' }, 'Kein Ordner ', nt(`${cur?.dir ?? ''}/`), ' in ', nt(w.name), '.');
+  else if (cur.error) body = h('p', { class: 'hint' }, nt(`${cur.dir}/`), ` nicht gelesen: ${cur.error}`);
   else body = h('div', { class: 'assets-body' }, h('div', { id: 'know-list' }), h('section', { class: 'assets-preview', id: 'asset-preview', 'aria-live': 'polite' }, h('p', { class: 'hint' }, 'Eine Datei anklicken.')));
   $('log').replaceChildren(
     h(
@@ -2286,7 +2295,7 @@ async function showKnowledge({ area = null, again = false, ask = true } = {}) {
   );
   renderSidebar();
   renderStatus();
-  if (cur?.found) {
+  if (cur?.found && !cur.error) {
     if (knowLast.name || knowLast.text) runKnowledge();
     else $('know-list').replaceChildren(knowTree(cur.entries));
   }

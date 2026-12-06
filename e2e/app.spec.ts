@@ -733,6 +733,25 @@ test('the knowledge of the work repo: areas, a template copied with the contact 
   for (const w of writes) for (const s of ['needle', 'cred', 'Ann Example']) expect(w.json).not.toContain(s);
 });
 
+test('the knowledge: a folder that cannot be read leaves its area unread, the other areas are shown', async ({ page }) => {
+  const tree = {
+    [`${SAP}/Open/1268054/.case.json`]: JSON.stringify({ title: 'x' }),
+    [`${SAP}/Open/1268054/Summary.md`]: 'summary',
+    'Workflow/Templates/CloseCase.md': 'Hello',
+    'MyDomains/Tosca/guide.md': 'guide',
+  };
+  await fakeCase(page, { name: 'WKDBook-Tricentis', tree, unreadable: ['Tosca'] });
+  await page.goto(pageUrl('casedesk.html'));
+  await expect(page.locator('body')).toHaveAttribute('data-state', 'ready', { timeout: 30_000 });
+  await page.locator('#pick-work').click();
+  await expect(page.locator('#recent-cases > li')).toHaveCount(1);
+  await page.locator('#knowledge-open').click();
+  await expect(page.locator('#knowledge').getByRole('tab')).toHaveText(['Workflow (1)', 'Terminologie (0)', 'MyDomains (0)', 'Notes (0)']);
+  await expect(page.locator('#know-tree li')).toHaveText(['Templates/', 'CloseCase.md']);
+  await page.locator('#know-tab-MyDomains').click();
+  await expect(page.locator('#knowledge')).toContainText('MyDomains/ nicht gelesen: NotReadableError: Tosca cannot be read');
+});
+
 test('without showDirectoryPicker the start page stays as it was: no cases part', async ({ page }) => {
   await spyOnIndexedDb(page);
   await page.addInitScript(() => {
