@@ -311,3 +311,8 @@ body[data-busy] #sla-main {
 .report-table .pr {
   font-weight: 600;
 }
+
+.tablist {
+  display: flex;
+  gap: 0.25rem;
+}

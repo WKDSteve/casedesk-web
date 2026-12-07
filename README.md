@@ -440,7 +440,8 @@ often the first response came in time, per priority and anchor (*ab Ticket-Einga
 clock started in, and the misses with how late they were, the latest first (a click on the number opens the case as
 above). A report looks back, so the page reads every state's folder below the chosen one (`Open`, `Closed`, `Solved`,
 …; not one that starts with `.` or `_`), the first time the tab shows and again with *Neu lesen* (`r`); Neovim's
-report takes every area with an SLA at once, the page the area of the folder chosen. *Jahr* narrows it to the cases
+report takes every area with an SLA at once, the page the area of the folder chosen. Of more than 2000 cases the page
+counts the newest 2000 (the highest numbers, whatever their state) and says how many it left out. *Jahr* narrows it to the cases
 whose `.case.json` names that `year` (`--year`), the years to choose being the ones the cases name. The quote is of the
 clocks with a reply after their anchor (`last_reply_sent`); one without is counted apart (*Ohne Antwort*), not as a
 miss, and written as Neovim writes it (`66.7%`, `–` with none). The SLA numbers of the settings count here too.

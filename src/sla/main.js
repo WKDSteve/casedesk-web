@@ -151,12 +151,16 @@ async function readTree() {
   return { at: Date.now(), cases, more, root, open: name };
 }
 
-/** Every case of the area for the report: the case folders below each folder of a state (`Open`, `Closed`, …). */
+/**
+ * Every case of the area for the report: the case folders below each folder of a state (`Open`, `Closed`, …). Past
+ * `MAX_SLA_CASES` the newest are kept (a higher number is a later case), whatever their state.
+ */
 async function readAll() {
   const root = sla.folder.handle;
   const states = await caseDirs(root);
   const dirs = [];
   for (const state of states) dirs.push(...(await caseDirs(state)));
+  dirs.sort((a, b) => byName(b, a));
   const { cases, more } = await readCases(dirs);
   return { at: Date.now(), cases, more, root, states: states.map((s) => s.name) };
 }
@@ -467,13 +471,18 @@ function tabList() {
     ev.preventDefault();
     showTab(next, true);
   };
+  // a tablist holds its tabs and nothing else: the hint of the key stands beside it
   return h(
     'div',
-    { class: 'tabs', role: 'tablist', 'aria-label': 'Ansicht', onkeydown: move },
-    ids.map((id) =>
-      h('button', { type: 'button', role: 'tab', class: 'tab', id: `sla-tab-${id}`, 'aria-selected': String(id === sla.tab), tabindex: id === sla.tab ? '0' : '-1', onclick: () => showTab(id) }, SLA_TABS[id]),
+    { class: 'tabs' },
+    h(
+      'div',
+      { class: 'tablist', role: 'tablist', 'aria-label': 'Ansicht', onkeydown: move },
+      ids.map((id) =>
+        h('button', { type: 'button', role: 'tab', class: 'tab', id: `sla-tab-${id}`, 'aria-selected': String(id === sla.tab), tabindex: id === sla.tab ? '0' : '-1', onclick: () => showTab(id) }, SLA_TABS[id]),
+      ),
     ),
-    h('span', { class: 'dim' }, ' (v)'),
+    h('span', { class: 'dim' }, '(v)'),
   );
 }
 

@@ -529,6 +529,9 @@ test('the tab Report: the cases of every state counted as :Cases sla report coun
   await expect(page.locator('#sla-table tbody tr')).toHaveCount((SUMMER.cases as unknown[]).length);
   await expect(page.locator('#sla-tab-clocks')).toHaveAttribute('aria-selected', 'true');
 
+  // a tablist holds its tabs and nothing else
+  await expect(page.locator('[role=tablist] > *')).toHaveCount(2);
+  await expect(page.locator('[role=tablist] > :not([role=tab])')).toHaveCount(0);
   await page.keyboard.press('v');
   await expect(page.locator('#sla-tab-report')).toHaveAttribute('aria-selected', 'true');
   await expect(page.locator('#sla-panel')).toHaveAttribute('aria-labelledby', 'sla-tab-report');
@@ -571,4 +574,21 @@ test('the tab Report: the cases of every state counted as :Cases sla report coun
     for (const s of ['Theta', '200098', 'priority']) expect(w.json).not.toContain(s);
   }
   for (const [, v] of await page.evaluate(() => Object.entries(localStorage))) for (const s of ['Theta', '200098', '2025']) expect(v).not.toContain(s);
+});
+
+test('a report over more cases than one reckoning takes keeps the newest, whatever their state, and says so', async ({ page }) => {
+  await page.clock.setFixedTime(new Date((SUMMER.now as number) * 1000));
+  // 2001 invented cases, sidecars only: the oldest (the lowest number) is the only one of 2024 and lies in Closed,
+  // which comes first by name; the newest lie in Open
+  const tree: Record<string, string> = { 'Closed/100000/.case.json': JSON.stringify({ priority: '2 - High', year: '2024' }) };
+  for (let n = 100001; n <= 102000; n++) tree[`Open/${n}/.case.json`] = JSON.stringify({ priority: '2 - High', year: '2026' });
+  await fakeCase(page, { name: 'Cases', tree, writable: true });
+  await page.goto(pageUrl('sla.html'));
+  await expect(page.locator('body')).toHaveAttribute('data-state', 'ready', { timeout: 30_000 });
+  await page.locator('#sla-pick').click();
+  await expect(page.locator('#sla-counts')).toBeVisible({ timeout: 30_000 });
+  await page.locator('#sla-tab-report').click();
+  await expect(page.locator('#sla-report-counts')).toContainText('1 weitere nicht gelesen (höchstens 2000)', { timeout: 60_000 });
+  await expect(page.locator('#sla-report-counts')).toContainText('2000 Cases mit Priorität');
+  await expect(page.locator('#sla-year option')).toHaveText(['Alle Jahre', '2026']);
 });
