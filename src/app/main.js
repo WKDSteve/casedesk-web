@@ -1591,7 +1591,12 @@ function blockNodes(blocks, ctx) {
   return blocks.map((b) => {
     switch (b.t) {
       case 'heading':
-        return h(`h${Math.min(6, (Number(b.level) || 1) + 2)}`, { class: 'doc-h' }, inlineNodes(list(b.inl), ctx));
+        // data-anchor: where a link `#anchor` lands (followRef), as Neovim names it
+        return h(
+          `h${Math.min(6, (Number(b.level) || 1) + 2)}`,
+          { class: 'doc-h', 'data-anchor': typeof b.anchor === 'string' ? b.anchor : null, tabindex: b.anchor ? '-1' : null },
+          inlineNodes(list(b.inl), ctx),
+        );
       case 'para':
         return list(b.inl).length ? h('p', {}, inlineNodes(list(b.inl), ctx)) : h('p', { class: 'doc-empty' }, h('br'));
       case 'list':
@@ -1641,10 +1646,154 @@ function inlineNodes(inl, ctx) {
     if (r.i) node = h('em', {}, node);
     if (r.u) node = h('u', {}, node);
     if (r.s) node = h('s', {}, node);
-    // the core lets only http(s) and mailto through
+    // the core lets only http(s) and mailto through as an address; a link of a Markdown file to a file beside it is
+    // `ref`, a path the page resolves itself (followRef), never an address the browser opens
     if (r.href) node = h('a', { href: r.href, target: '_blank', rel: 'noopener noreferrer' }, node);
+    else if (typeof r.ref === 'string' && r.ref !== '') {
+      const ref = r.ref;
+      node = h(
+        'a',
+        {
+          href: '#',
+          class: 'doc-ref',
+          title: ref,
+          translate: 'no',
+          onclick: (ev) => {
+            ev.preventDefault();
+            followRef(ref, ctx, ev.currentTarget);
+          },
+        },
+        node,
+      );
+    }
     return node;
   });
+}
+
+/** The path of a file of the case below the case folder, from its entry in a tab of the file view; null for the trash. */
+function caseRelPath(path, section) {
+  if (section === 'trash') return null;
+  if (section === 'diagrams') return joinPath('Research', DIAGRAMS_DIR, path);
+  if (section === 'all') return path;
+  return joinPath(ASSETS, path);
+}
+
+/**
+ * Where the document drawn with `ctx` lies: `{ work }` its path below the work repo (a case opened from the start page,
+ * the knowledge, a document of the repo in its window), `{ case }` its path below the case only (a folder picked by
+ * hand), null when unknown.
+ */
+function docPlace(ctx) {
+  const e = ctx.entry;
+  if (!e) return null;
+  if (typeof ctx.workPath === 'string') return { work: ctx.workPath };
+  if (ctx.entries && !ctx.section) return { work: e.path };
+  const rel = caseRelPath(e.path, ctx.section);
+  if (rel === null) return null;
+  const below = st.folder?.case?.repoPath;
+  return below ? { work: joinPath(below, rel) } : { case: rel };
+}
+
+/** The anchor of a link (`#heap-corruption`), as the core names a heading's: no `#`, decoded, lower case. */
+function anchorOf(ref) {
+  const i = ref.indexOf('#');
+  if (i < 0) return '';
+  let a = ref.slice(i + 1);
+  try {
+    a = decodeURIComponent(a);
+  } catch {
+    // a % that starts no escape stays as written
+  }
+  return a.trim().toLowerCase();
+}
+
+/** Scroll to the heading `anchor` names in `box` and give it the focus; says so when there is none. */
+function jumpToAnchor(box, anchor) {
+  if (!anchor || !box) return;
+  const hit = [...box.querySelectorAll('[data-anchor]')].find((el) => el.dataset.anchor === anchor);
+  if (!hit) return say(`Anker #${anchor} gibt es im Dokument nicht`);
+  hit.scrollIntoView({ block: 'start' });
+  hit.focus({ preventScroll: true });
+}
+
+/**
+ * Follow a link of a Markdown file to a file beside it (`../Terminologie/Terminologie.md#heap`): an anchor alone jumps in
+ * the document; a file of the case opens in the file view of the case; any other file of the work repo in a window of
+ * its own (`openWorkDoc`). A target out of the work repo (or, for a case picked by hand, out of the case) is refused.
+ */
+async function followRef(ref, ctx, from) {
+  const anchor = anchorOf(ref);
+  const bare = ref.split('#')[0].split('?')[0];
+  if (bare === '') return jumpToAnchor(from?.closest('.doc-body'), anchor);
+  const place = docPlace(ctx);
+  if (!place) return say(`Link ${ref}: der Ort des Dokuments ist unbekannt`);
+  const target = relativePath(place.work ?? place.case, bare);
+  if (!target) return say(`Link ${bare}: das Ziel liegt außerhalb ${place.work !== undefined ? 'des Arbeits-Repos' : 'des Falls (für Ziele im Arbeits-Repo den Fall über die Startseite öffnen)'}`);
+  const f = st.folder;
+  const below = f?.case?.repoPath;
+  const inCase = place.case !== undefined ? target : below && target.startsWith(`${below}/`) ? target.slice(below.length + 1) : null;
+  if (inCase !== null && f && !ctx.workPath) {
+    const hit = list(f.all).find((x) => x.kind === 'file' && x.path === inCase);
+    if (!hit) return say(`Link: ${inCase} gibt es im Fall nicht`);
+    showAssets('all');
+    const button = [...document.querySelectorAll('#tree li.file')].find((li) => li.dataset.path === inCase)?.querySelector('button') ?? null;
+    await previewAsset(hit, 'all', button);
+    return jumpToAnchor($('doc-body'), anchor);
+  }
+  if (place.case !== undefined) return say(`Link ${bare}: das Ziel liegt außerhalb des Falls (für Ziele im Arbeits-Repo den Fall über die Startseite öffnen)`);
+  return openWorkDoc(target, anchor);
+}
+
+/** A path below the work repo the page never reads: `Notes/Credentials`, as the knowledge leaves it out. */
+const isSecretPath = (path) => /^notes\/credentials(\/|$)/i.test(path);
+
+/** The handle of the file `path` below the work repo, or a reason why there is none. */
+async function workFile(path) {
+  const w = st.work;
+  if (!w) return { why: 'kein Arbeits-Repo gewählt' };
+  if (w.permission !== 'granted') {
+    w.permission = await grantAccess(w.handle, 'read');
+    if (w.permission !== 'granted') return { why: `${w.name}: kein Zugriff erlaubt` };
+  }
+  const parts = path.split('/');
+  const missing = { why: `${path} gibt es im Arbeits-Repo nicht` };
+  try {
+    // only the folders on the way are opened, as the rest of the page does (childFolder)
+    let dir = w.handle;
+    for (const part of parts.slice(0, -1)) {
+      dir = await childFolder(dir, part);
+      if (!dir) return missing;
+    }
+    const handle = await childFile(dir, parts.at(-1));
+    return handle ? { handle } : missing;
+  } catch (e) {
+    return { why: `${path}: ${errText(e)}` };
+  }
+}
+
+/** A Markdown or text file of the work repo in a window over the view; its links lead on from there. */
+async function openWorkDoc(path, anchor = '') {
+  if (isSecretPath(path)) return say(`Link: ${path} liest die Seite nie`);
+  const got = await workFile(path);
+  if (!got.handle) return say(`Link: ${got.why}`);
+  let file;
+  try {
+    file = await got.handle.getFile();
+  } catch (e) {
+    return say(`Link: ${path} nicht lesbar (${errText(e)})`);
+  }
+  const name = baseOf(path);
+  const isMd = /\.(md|markdown)$/i.test(name);
+  if (!(isMd || fileKind(name).kind === 'text')) return say(`Link: ${name} zeigt die Seite nur im Fall oder als Kopie`);
+  if (file.size > MAX_PREVIEW_TEXT) return say(`Link: ${name} ist größer als ${size(MAX_PREVIEW_TEXT)}`);
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const view = isMd ? await busy(() => door('doc_view', { name, blob: 1 }, [bytes]), () => {}) : null;
+  const body = h('div', { class: 'doc-body doc-window', id: 'work-doc' });
+  if (view) body.append(...docNodes(view, { entry: { path, name }, workPath: path, seq: previewSeq }));
+  else body.append(h('pre', { class: 'asset-text', translate: 'no' }, new TextDecoder().decode(bytes)));
+  dialog(h('span', { translate: 'no' }, path), body);
+  if (anchor) jumpToAnchor(body, anchor);
+  else body.focus?.();
 }
 
 /** A picture: shown once its bytes are there, else a note with its name. */
@@ -5311,7 +5460,7 @@ function contextTarget(el) {
   if (li && li.dataset.section !== 'trash') {
     const path = li.dataset.path;
     const section = li.dataset.section;
-    return { kind: 'file', name: path.split('/').at(-1), path: section === 'diagrams' ? joinPath('Research', DIAGRAMS_DIR, path) : section === 'all' ? path : joinPath(ASSETS, path) };
+    return { kind: 'file', name: path.split('/').at(-1), path: caseRelPath(path, section) };
   }
   const tile = el.closest?.('.tile');
   if (tile) {

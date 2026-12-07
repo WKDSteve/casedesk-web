@@ -327,11 +327,15 @@ A click on a `docx`, `xlsx` or `pptx` (and their macro and template kinds) shows
 - **PowerPoint**: one block per slide with its number and title, the text of its shapes with bullets by level, tables,
   pictures, and the slide's notes.
 - **Markdown** (`.md`, also `Research/Diagrams/Diagrams.md`): drawn, with pictures the note names from the same case; the
-  switch *Gerendert* shows the source.
+  switch *Gerendert* shows the source. A relative link opens its target in the page: a file of the case in the tab *Ganzer
+  Fall*, any other Markdown or text file of the work repo (`../../../../../Terminologie/Terminologie.md`) in a window over
+  the view, where its links lead on. An anchor (`#heap-corruption-exception-0xc0000374`) jumps to the heading, named as
+  in Neovim. A target out of the work repo, a file that is not there and `Notes/Credentials` are named in the status
+  line and never opened; for a folder picked by hand only targets in the case open.
 
 The files are read by casedesk.nvim's core (`casedesk.office`, `casedesk.markdown`) and drawn from text nodes only: no
-markup of a document reaches the page, and a link is kept only when it goes to `http(s)` or `mailto` (a `javascript:` link
-of a document is plain text). A picture is cut out of the file where the core says it lies and unpacked by the browser.
+markup of a document reaches the page, and a link is kept as an address only when it goes to `http(s)` or `mailto` (a
+`javascript:` link of a document is plain text); a relative link of a Markdown file is a path the page resolves itself. A picture is cut out of the file where the core says it lies and unpacked by the browser.
 A password-protected file or one in the old binary format says so; *Kopie speichern* stays.
 
 ### The absolute path of a file
