@@ -446,7 +446,7 @@ describe('the work time', () => {
       ['2026-12-03', '', null, '', 'Abwesenheit', ''],
     ]);
     const csv = timeCsv(rows);
-    assert.ok(csv.startsWith('﻿Datum;Von;Bis;Minuten;Art;Fall;Titel;Sicherheit;Notiz\r\n'));
+    assert.ok(csv.startsWith('\uFEFFDatum;Von;Bis;Minuten;Art;Fall;Titel;Sicherheit;Notiz\r\n'));
     const lines = csv.slice(1).split('\r\n');
     assert.equal(lines.length, 5, 'header, three rows, the empty end');
     assert.equal(lines[1], '2026-12-04;13:00;13:45;45;Arbeitszeit;CS/42;Fall zwei;nachgetragen;"Zeile\neins"');

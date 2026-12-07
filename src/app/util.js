@@ -875,7 +875,7 @@ export function timeCsv(rows) {
   };
   const lines = [TIME_COLUMNS.map(([, title]) => title).join(';')];
   for (const r of rows) lines.push(TIME_COLUMNS.map(([k]) => cell(r[k])).join(';'));
-  return '﻿' + lines.join('\r\n') + '\r\n';
+  return '\uFEFF' + lines.join('\r\n') + '\r\n';
 }
 
 /** The rows as a Markdown table under the heading `title`, the sum of the minutes below it. */
