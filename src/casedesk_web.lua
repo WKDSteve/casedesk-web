@@ -1009,6 +1009,105 @@ local function original(p)
   }
 end
 
+--- Most hunks `log_diff` hands out, and most lines of a side of one hunk (the rest is counted, not sent).
+M.MAX_DIFF_HUNKS = 500
+M.MAX_DIFF_LINES = 200
+
+--- The lines `from` .. `from + count - 1` of a side, at most `MAX_DIFF_LINES`: `{ text, entry?, line? }` each (a log
+--- side names the entry a line is and the line of the log it starts on).
+---@param side table  `Casedesk.Web.LogdiffSide`
+---@param from integer
+---@param count integer
+---@return table[] lines
+---@return integer more  lines left out
+local function diff_lines(side, from, count)
+  local out = {}
+  for i = from, from + math.min(count, M.MAX_DIFF_LINES) - 1 do
+    out[#out + 1] = side.src and { text = side.lines[i], entry = i, line = side.src[i] }
+      or { text = side.lines[i] }
+  end
+  return out, count - #out
+end
+
+--- `:Case log diff` (`casedesk.web.logdiff`): two logs compared one line per entry (`op = "files"`), or two entries
+--- of the open log in full (`op = "entries"`, by their position as `view` hands it out), ids, times and numbers masked
+--- (`bounds`: the bounds of a page source too). The hunks in the order of the logs, each with its lines.
+---@param p table  `{ op = "files", logs = { { name, blob }, { name, blob } }, bounds? }`
+---  or `{ op = "entries", entries = { pos, pos }, bounds? }`
+---@param blobs string[]
+---@return table  `{ names, sizes, counts, capped, hunks, more }`; a hunk `{ kind, a_start, a_count, b_start, b_count,
+---  left, right, left_more, right_more }`
+local function log_diff(p, blobs)
+  if type(p) ~= "table" then
+    bad("params are needed")
+  end
+  local logdiff = require("casedesk.web.logdiff")
+  local opts = { bounds = p.bounds == true }
+  local sides, names = {}, {}
+  if p.op == "files" then
+    if type(p.logs) ~= "table" or #p.logs ~= 2 then
+      bad("params.logs (two logs) is needed")
+    end
+    local doc_mod = require("casedesk.logview.doc")
+    for i, l in ipairs(p.logs) do
+      if type(l) ~= "table" or type(l.name) ~= "string" or l.name == "" then
+        bad(("logs[%d].name is needed"):format(i))
+      end
+      local name = l.name:match("[^/\\]+$") or l.name
+      local doc = doc_mod.build(blob(blobs, l.blob, "logs[" .. i .. "]"), name)
+      sides[i] = logdiff.doc_side(doc, opts)
+      names[i] = name
+    end
+  elseif p.op == "entries" then
+    local s = need_open()
+    if type(p.entries) ~= "table" or #p.entries ~= 2 then
+      bad("params.entries (two positions) is needed")
+    end
+    for i, pos in ipairs(p.entries) do
+      local e = type(pos) == "number" and s.doc.entries[pos] or nil
+      if not e then
+        bad(("entries[%d]: no entry %s"):format(i, tostring(pos)))
+      end
+      sides[i] = logdiff.entry_side(e, opts)
+      -- as Neovim names a side: the file, the line the entry starts on, its kind
+      local f = s.doc.files and s.doc.files[e.file or 1]
+      local file = f and f.path or s.doc.path
+      names[i] = ("%s:%d %s"):format(file:match("[^/\\]+$") or file, e.src, e.kind or "")
+    end
+  else
+    bad("params.op is files or entries")
+  end
+  local r = logdiff.compare(sides[1], sides[2])
+  local hunks = {}
+  for i = 1, math.min(#r.hunks, M.MAX_DIFF_HUNKS) do
+    local h = r.hunks[i]
+    local left, left_more = diff_lines(sides[1], h[1], h[2])
+    local right, right_more = diff_lines(sides[2], h[3], h[4])
+    hunks[i] = {
+      kind = (h[2] > 0 and h[4] > 0) and "changed" or h[2] > 0 and "left" or "right",
+      a_start = h[1],
+      a_count = h[2],
+      b_start = h[3],
+      b_count = h[4],
+      left = left,
+      right = right,
+      left_more = left_more,
+      right_more = right_more,
+    }
+  end
+  return {
+    kind = "casedesk-web.log_diff",
+    schema = M.SCHEMA,
+    op = p.op,
+    names = names,
+    sizes = { #sides[1].lines, #sides[2].lines },
+    counts = r.counts,
+    capped = r.capped,
+    hunks = hunks,
+    more = #r.hunks - #hunks,
+  }
+end
+
 --- One entry for the engine check: its head row and how many lines it unfolds to.
 ---@param e Casedesk.Logview.Entry
 ---@param normalize table
@@ -2477,6 +2576,7 @@ local METHODS = {
   catalog_entry = catalog_entry,
   catalog_change = catalog_change,
   original = original,
+  log_diff = log_diff,
   close = function()
     S = nil
     return { kind = "casedesk-web.closed", schema = M.SCHEMA }

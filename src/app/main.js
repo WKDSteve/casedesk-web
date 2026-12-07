@@ -84,6 +84,7 @@ const st = {
   flat: [], // visible nodes in order
   byId: new Map(),
   cursor: 0,
+  marks: [], // the positions of the entries marked with m for the diff (gd), oldest first, at most two
   groups: null,
   status: null,
   message: '',
@@ -415,6 +416,18 @@ function viewMenu() {
     item('Seitenleiste', () => toggleSidebar(), { check: s.sidebar }),
     item('Zeitstrahl', () => toggleTimeline(), { check: s.timeline }),
     item('Original zeigen', () => showOriginal(), { key: 'gO', disabled: !st.open }),
+    sep(),
+    item('Eintrag für den Vergleich markieren', () => st.flat[st.cursor] && toggleMark(st.flat[st.cursor]), {
+      key: 'm',
+      disabled: !st.open,
+      title: 'Den Eintrag unter dem Cursor markieren oder die Markierung wegnehmen (eine dritte verdrängt die älteste)',
+    }),
+    item(`Markierte Einträge vergleichen (${num(st.marks.length)}/2) …`, () => diffMarked(), {
+      key: 'gd',
+      disabled: st.marks.length < 2,
+      title: 'Die zwei markierten Einträge mit maskierten IDs, Zeiten und Zahlen vergleichen (:Case log diff)',
+    }),
+    sep(),
     item('Tasten …', () => showHelp(), { key: 'g?' }),
   ];
 }
@@ -769,6 +782,26 @@ function showLogPicker() {
     },
     'Angekreuzte zusammenlegen',
   );
+  const diffButton = h(
+    'button',
+    {
+      type: 'button',
+      id: 'logdiff',
+      title: 'Zwei Logs Eintrag für Eintrag vergleichen, IDs, Zeiten und Zahlen maskiert (:Case log diff)',
+      onclick: async () => {
+        const chosen = checks.filter((c) => c.checked).map((c) => f.logs[Number(c.dataset.index)]);
+        if (chosen.length !== 2) return say('Zum Vergleichen genau zwei Logs ankreuzen.');
+        if (diffButton.disabled) return;
+        diffButton.disabled = true;
+        try {
+          await diffLogs(chosen);
+        } finally {
+          diffButton.disabled = false;
+        }
+      },
+    },
+    'Zwei angekreuzte vergleichen …',
+  );
   log.replaceChildren(
     h(
       'div',
@@ -785,7 +818,7 @@ function showLogPicker() {
       f.logs.length
         ? h('table', { class: 'logs', id: 'logs' }, h('thead', {}, h('tr', {}, h('th', {}), h('th', {}, 'Log'), h('th', {}, 'Größe'))), h('tbody', {}, rows))
         : h('p', { class: 'hint' }, 'Keine Logs gefunden (Endungen: ' + (st.extensions ?? []).join(', ') + ').'),
-      f.logs.length > 1 ? mergeButton : null,
+      f.logs.length > 1 ? h('p', { class: 'actions' }, mergeButton, ' ', diffButton) : null,
       h(
         'p',
         { class: 'hint' },
@@ -1766,6 +1799,8 @@ async function openLogs(chosen) {
     // the catalog as it was read, for the check before an entry is written into it (`writeKnown`)
     st.open = { paths: chosen.map((l) => l.path), files: chosen, summary, catalogBytes: catalogCopy };
     st.timelineKey = null;
+    // the marks name positions of the log that was open
+    st.marks = [];
     // a new open starts without a range (the door forgets it too)
     st.range = null;
     st.filters = [];
@@ -1788,6 +1823,7 @@ function closeLog(quiet) {
   st.rows = [];
   st.flat = [];
   st.byId = new Map();
+  st.marks = [];
   st.groups = null;
   st.status = null;
   st.filters = [];
@@ -5960,7 +5996,7 @@ function rowEl(n, width) {
     return h('div', attrs, h('span', { class: 'lnum' }, ' '.repeat(width)), ' ', h('span', { class: 'gapline' }, n.label));
   }
   if (n.type === 'entry') {
-    attrs.class += ' entry' + (n.class ? ` lvl-${n.class}` : '');
+    attrs.class += ' entry' + (n.class ? ` lvl-${n.class}` : '') + (st.marks.includes(n.pos) ? ' marked' : '');
     const known = list(n.known);
     const items = st.open?.summary.catalog ? list(st.open.summary.catalog.items) : [];
     const first = known.length ? items.find((x) => x.index === known[0]) : null;
@@ -5978,6 +6014,7 @@ function rowEl(n, width) {
       n.tag ? h('span', { class: 'tag' }, n.tag + '  ') : null,
       n.rep ? h('span', { class: 'rep' }, n.rep + '  ') : null,
       n.source ? h('span', { class: 'source' }, n.source + '  ') : null,
+      st.marks.includes(n.pos) ? markSign() : null,
       h('span', { class: 'text' }, n.text),
       n.note ? h('span', { class: 'note' }, '  ⚠ ' + n.note) : null,
       n.delta ? h('span', { class: 'delta' }, '  ' + n.delta) : null,
@@ -6497,6 +6534,137 @@ async function showOriginal() {
   dialog([nt(r.name), `, Zeilen ${num(r.from)}–${num(r.to)}${r.to - r.from + 1 < to - from + 1 ? ` (von ${num(to - from + 1)})` : ''}`], h('pre', { class: 'original' }, text));
 }
 
+// ── log diff ─────────────────────────────────────────────────────────────────────────────────────────────────────
+//
+// `:Case log diff` (door `log_diff`, `casedesk.web.logdiff`): two logs one line per entry (two ticked in the list of
+// the case), or two entries marked with m in the reading copy (gd), in full. IDs, times and numbers are masked; the
+// hunks come from the core, so the page counts what Neovim counts. A line of a log jumps into its reading copy.
+
+/** The sign beside the text of an entry marked for the diff: a mark that is not a colour alone. */
+function markSign() {
+  return h('span', { class: 'marked-sign', title: 'Markiert für den Vergleich (gd)' }, '◆ ');
+}
+
+/** Mark the entry of node `n` for the diff, or take its mark away; a third mark pushes the oldest out (as Neovim). */
+function toggleMark(n) {
+  const e = entryOf(n);
+  if (typeof e?.pos !== 'number') return;
+  const at = st.marks.indexOf(e.pos);
+  if (at >= 0) st.marks.splice(at, 1);
+  else {
+    st.marks.push(e.pos);
+    if (st.marks.length > 2) st.marks.shift();
+  }
+  for (const x of st.flat) {
+    if (x.depth !== 0 || !x.el) continue;
+    const on = st.marks.includes(x.pos);
+    x.el.classList.toggle('marked', on);
+    const sign = x.el.querySelector('.marked-sign');
+    if (on && !sign) x.el.querySelector('.text')?.before(markSign());
+    if (!on) sign?.remove();
+  }
+  say(st.marks.length < 2 ? `${num(st.marks.length)} von 2 Einträgen markiert (m)` : '2 Einträge markiert: gd vergleicht sie');
+}
+
+/** Compare the two marked entries. */
+async function diffMarked(bounds = false) {
+  if (!st.open) return;
+  if (st.marks.length < 2) return say(`Mit m zuerst zwei Einträge markieren (${num(st.marks.length)} markiert)`);
+  const marks = [...st.marks];
+  const r = await busy(() => door('log_diff', { op: 'entries', entries: marks, bounds }));
+  if (r) showLogDiff(r, { marks, bounds, again: (b) => diffMarked(b) });
+}
+
+/** The bytes of a log of the list, with the size checks of `openLogs`. */
+async function logBytes(l) {
+  if (typeof l.size === 'number' && l.size > MAX_LOG_BYTES) throw new Error(`${l.path}: entpackt größer als ${size(MAX_LOG_BYTES)}`);
+  const file = await l.handle.getFile();
+  if (file.size > MAX_LOG_BYTES) throw new Error(`${l.path}: größer als ${size(MAX_LOG_BYTES)}`);
+  return new Uint8Array(await file.arrayBuffer());
+}
+
+/** Compare two logs of the case, one line per entry. */
+async function diffLogs(chosen, bounds = false) {
+  const r = await busy(async () => {
+    const blobs = [];
+    for (const l of chosen) blobs.push(await logBytes(l));
+    const logs = chosen.map((l, i) => ({ name: l.name ?? l.path.split('/').at(-1), blob: i + 1 }));
+    return door('log_diff', { op: 'files', logs, bounds }, blobs);
+  });
+  if (r) showLogDiff(r, { logs: chosen, bounds, again: (b) => diffLogs(chosen, b) });
+}
+
+/** Into the reading copy of `l` (opened unless it is open alone), at entry `pos`. */
+async function jumpIntoLog(l, pos) {
+  $('dialog').close();
+  const open = st.open && st.open.paths.length === 1 && st.open.paths[0] === l.path;
+  if (!open) await openLogs([l]);
+  if (st.open?.paths[0] === l.path) jumpToPos(pos);
+}
+
+const DIFF_KIND = { left: 'nur links', right: 'nur rechts', changed: 'geändert' };
+
+/** The hunks of a `log_diff` answer: the numbers, then each hunk with its lines on two sides. */
+function showLogDiff(r, ctx) {
+  const c = r.counts;
+  const facts = [`${num(c.only_left)} nur links`, `${num(c.only_right)} nur rechts`, `${num(c.changed)} geändert`, `${num(c.same)} gleich`];
+  const bounds = h('input', { type: 'checkbox', id: 'logdiff-bounds', checked: ctx.bounds, onchange: () => ($('dialog').close(), ctx.again(bounds.checked)) });
+  /** One side of a hunk: its lines, a line of a log a jump into its reading copy. */
+  const side = (lines, more, which, sign) => {
+    const items = list(lines).map((l) => {
+      const text = `${sign} ${l.text}`;
+      if (ctx.logs && typeof l.entry === 'number') {
+        return h(
+          'li',
+          {},
+          h('button', { type: 'button', class: 'link', translate: 'no', title: `Zeile ${num(l.line)} in der Lesekopie`, onclick: () => jumpIntoLog(ctx.logs[which], l.entry) }, text),
+        );
+      }
+      return h('li', { translate: 'no' }, text);
+    });
+    if (more > 0) items.push(h('li', { class: 'dim' }, `… ${num(more)} Zeilen mehr`));
+    return h('ul', { class: `logdiff-side ${which === 0 ? 'left' : 'right'}`, 'aria-label': which === 0 ? r.names[0] : r.names[1] }, items);
+  };
+  const hunks = list(r.hunks).map((x) => {
+    const where = ctx.logs ? `Eintrag ${num(x.a_count ? x.a_start : x.a_start + 1)} links, ${num(x.b_count ? x.b_start : x.b_start + 1)} rechts` : `Zeile ${num(x.a_count ? x.a_start : x.a_start + 1)} links, ${num(x.b_count ? x.b_start : x.b_start + 1)} rechts`;
+    return h(
+      'li',
+      { class: `logdiff-hunk ${x.kind}` },
+      h('p', { class: 'logdiff-where' }, h('strong', {}, DIFF_KIND[x.kind]), ` · ${where}`),
+      h('div', { class: 'logdiff-sides' }, side(x.left, x.left_more, 0, '−'), side(x.right, x.right_more, 1, '+')),
+    );
+  });
+  const jumps = ctx.marks
+    ? h(
+        'p',
+        { class: 'buttons' },
+        h('button', { type: 'button', id: 'logdiff-to-left', onclick: () => ($('dialog').close(), jumpToPos(ctx.marks[0])) }, 'Zum linken Eintrag'),
+        h('button', { type: 'button', id: 'logdiff-to-right', onclick: () => ($('dialog').close(), jumpToPos(ctx.marks[1])) }, 'Zum rechten Eintrag'),
+      )
+    : null;
+  dialog(
+    ['Vergleich ', nt(r.names[0]), ' ↔ ', nt(r.names[1])],
+    h(
+      'div',
+      { class: 'logdiff' },
+      h('p', { id: 'logdiff-counts' }, facts.join(' · ')),
+      h(
+        'p',
+        { class: 'hint' },
+        ctx.logs ? 'Eine Zeile je Eintrag (Art und Text, ohne Zeit); ein Klick auf eine Zeile öffnet die Lesekopie an diesem Eintrag. ' : 'Je Eintrag Kopf, JSON als Pfad: Wert, ein Seitenquelltext eine Zeile je Element. ',
+        'IDs, Datum, Uhrzeit und freistehende Zahlen sind maskiert.',
+      ),
+      h('p', {}, h('label', { for: 'logdiff-bounds' }, bounds, ' auch Positionen maskieren (--bounds)')),
+      r.capped ? h('p', { class: 'hint' }, 'Zu viele Unterschiede: der Teil zwischen dem gleichen Anfang und Ende steht als ein Block da.') : null,
+      hunks.length
+        ? h('ol', { id: 'logdiff-hunks' }, hunks)
+        : h('p', { id: 'logdiff-none' }, `Nach dem Maskieren kein Unterschied (${num(r.sizes[0])} Zeilen auf jeder Seite).`),
+      r.more > 0 ? h('p', { class: 'hint' }, `… und ${num(r.more)} weitere Stellen`) : null,
+      jumps,
+    ),
+  );
+}
+
 function showHelp() {
   const names = {
     toggle: 'Eintrag/Knoten auf- oder zuklappen',
@@ -6505,6 +6673,8 @@ function showHelp() {
     close_all: 'alles zuklappen',
     open_all: 'jeden Eintrag eine Stufe aufklappen',
     original: 'Original-Zeilen des Eintrags zeigen',
+    mark: 'Eintrag für den Vergleich markieren (zwei; ein dritter verdrängt den ältesten)',
+    diff: 'die zwei markierten Einträge vergleichen (maskiert)',
     next_error: 'nächster Fehler',
     prev_error: 'voriger Fehler',
     next_warn: 'nächste Warnung',
@@ -6730,6 +6900,10 @@ function run(action) {
       return openAll();
     case 'original':
       return showOriginal();
+    case 'mark':
+      return n && toggleMark(n);
+    case 'diff':
+      return diffMarked();
     case 'filter':
       return showFilterDialog();
     case 'range':

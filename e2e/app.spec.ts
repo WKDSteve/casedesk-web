@@ -262,6 +262,65 @@ test('repeats, exceptions, stack trees and merged logs', async ({ page }) => {
   await clean(page, watch);
 });
 
+test('log diff: two runs from the list, a line into the reading copy; two page sources marked with m, gd, --bounds', async ({ page }) => {
+  // a second run without the click request (and its response): one entry only on the left
+  const run2 = fx['browserstack-device.log'].split('\n');
+  run2.splice(9, 2);
+  await spyOnIndexedDb(page);
+  await fakeCase(page, { name: '4711-folder', tree: { ...TREE, 'assets/run2.log': run2.join('\n') } });
+  const watch = await watchPage(page, 'casedesk.html');
+  await page.goto(pageUrl('casedesk.html'));
+  await expect(page.locator('body')).toHaveAttribute('data-state', 'ready', { timeout: 30_000 });
+  await page.locator('#pick').click();
+
+  // one log ticked is not enough
+  await page.getByRole('checkbox', { name: 'browserstack-device.log zusammenlegen' }).check();
+  await page.locator('#logdiff').click();
+  await expect(page.locator('#message')).toContainText('genau zwei Logs');
+  await page.getByRole('checkbox', { name: 'run2.log zusammenlegen' }).check();
+  await page.locator('#logdiff').click();
+  const d = page.locator('#dialog');
+  await expect(d.locator('h2')).toHaveText('Vergleich browserstack-device.log ↔ run2.log');
+  await expect(d.locator('#logdiff-counts')).toHaveText('1 nur links · 0 nur rechts · 0 geändert · 10 gleich');
+  const hunk = d.locator('.logdiff-hunk');
+  await expect(hunk).toHaveCount(1);
+  await expect(hunk.locator('.logdiff-where')).toHaveText('nur links · Eintrag 8 links, 8 rechts');
+  // a line of the left log jumps into its reading copy, at that entry
+  await hunk.getByRole('button', { name: '− REQ    POST /element/<n>/click → null (<n> ms)' }).click();
+  await expect(d).not.toBeVisible();
+  await expect(page.locator('#where')).toHaveText('4711-TEST · browserstack-device.log');
+  await expect(cursor(page)).toHaveAttribute('data-id', 'e8');
+
+  // two entries: the two page sources, marked with m (a mark that is no colour alone), compared with gd
+  const sources = page.locator('#rows .row.entry', { hasText: 'page source ·' });
+  await expect(sources).toHaveCount(2);
+  await keys(page, 'g', 'd');
+  await expect(page.locator('#message')).toContainText('zwei Einträge markieren (0 markiert)');
+  await sources.nth(0).click();
+  await keys(page, 'm');
+  await sources.nth(1).click();
+  await keys(page, 'm');
+  await expect(page.locator('#rows .row.marked')).toHaveCount(2);
+  await expect(page.locator('#rows .row.marked .marked-sign')).toHaveCount(2);
+  const right = await sources.nth(1).getAttribute('data-id');
+  await keys(page, 'g', 'd');
+  await expect(d.locator('h2')).toContainText('browserstack-device.log:');
+  await expect(d.locator('.logdiff-side.left')).toContainText('−         TextView "Inventory" #title [40,20][600,90]');
+  await expect(d.locator('.logdiff-side.right')).toContainText('+         TextView "Home" #title [40,20][600,90]');
+  // the bounds masked too: the diff again, the checkbox kept
+  await d.locator('#logdiff-bounds').check();
+  await expect(d.locator('.logdiff-side.right')).toContainText('TextView "Home" #title <bounds>');
+  await expect(d.locator('#logdiff-bounds')).toBeChecked();
+  await d.locator('#logdiff-to-right').click();
+  await expect(d).not.toBeVisible();
+  await expect(cursor(page)).toHaveAttribute('data-id', right!);
+  // m again on a marked entry takes its mark away
+  await keys(page, 'm');
+  await expect(page.locator('#rows .row.marked')).toHaveCount(1);
+
+  await clean(page, watch);
+});
+
 test('the catalog of known messages, and a reload keeps the folder and the catalog but no content', async ({ page }) => {
   const watch = await start(page, true);
   await page.locator('#pick').click();

@@ -83,5 +83,8 @@ return {
     -- e2e/app.spec.ts covers the similar cases on invented cases; the real ranking is only known on the work repo
     "Ähnliche Fälle und Lösungen … on three real cases: the cases, their order and the shared terms are those "
       .. ":Case similar shows, a search finds the same solutions as :Cases solutions <query>",
+    -- e2e/app.spec.ts covers the log diff on the invented logs; two real runs of one customer are only in the cases
+    "Zwei angekreuzte vergleichen … on two real runs of a case, and m m gd on two page sources of a real log: the "
+      .. "places and the numbers are those :Case log diff writes without diff.nvim, a line opens its entry",
   },
 }

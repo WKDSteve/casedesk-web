@@ -39,6 +39,18 @@ the case folder you pick and nothing else, and writes nothing.
 3. Click a log. Tick several and press *Angekreuzte zusammenlegen* to read them as one, merged by time (UTC, a column
    names the log of each row).
 
+**Comparing two logs or two entries** works as `:Case log diff` in Neovim: tick two logs and press *Zwei angekreuzte
+vergleichen …* for one line per entry (kind and text, without the time: the flow of two runs, say the customer's log
+against your repro), or mark two entries in the reading copy with `m` (a third mark pushes the oldest out; `m` on a
+marked one takes its mark away) and press `gd` (*Ansicht → Markierte Einträge vergleichen*) for each entry in full:
+its head, JSON as `path: value`, a page source one row per element. IDs, dates, times and standalone numbers are
+masked first (`<id>`, `<date>`, `<time>`, `<n>`), the bounds of a page source too with *auch Positionen maskieren*
+(`--bounds`). The dialog names what differs in numbers (only left, only right, changed, the same) and lists each place
+with its lines side by side, `−` on the left, `+` on the right; a line of a log opens its reading copy at that entry,
+and *Zum linken/rechten Eintrag* goes back to a marked one. The masking and the line diff come from casedesk.nvim's
+core (`casedesk.web.logdiff`), the same diff Neovim writes without diff.nvim, so both count the same differences;
+past 1000 differences the middle stands as one block. The logs are read for the comparison only and kept nowhere.
+
 Above the reading copy the **timeline** shows what happened when (the same model as `gl` in Neovim,
 `lib.lua.logview.timeline`): the entries of each column as bars (a lane per log of a merge), errors and warnings in
 their colours below, the events (errors, known messages, gaps, sessions, slow requests) as marks, the axis on the clock

@@ -363,6 +363,8 @@ export const KEYS = {
   close_all: ['zM'],
   open_all: ['zR'],
   original: ['gO'],
+  mark: ['m'],
+  diff: ['gd'],
   next_error: [']e'],
   prev_error: ['[e'],
   next_warn: [']w'],

@@ -1121,6 +1121,45 @@ describe('the door in wasmoon', () => {
     assert.equal(doc.normalized[7], 'REQ    POST /element/<n>/click → null (<n> ms)');
   });
 
+  test('log diff: two runs one line per entry, two page sources in full, masked as :Case log diff', () => {
+    const lines = b.fixture.split('\n');
+    lines.splice(9, 2); // the click request and its response: one entry
+    const run2 = lines.join('\n');
+    const files = ok('log_diff', { op: 'files', logs: [{ name: 'assets/run1.log', blob: 1 }, { name: 'run2.log', blob: 2 }] }, [b.fixture, run2]);
+    assert.equal(files.kind, 'casedesk-web.log_diff');
+    assert.deepEqual(files.names, ['run1.log', 'run2.log']);
+    assert.deepEqual(files.sizes, [11, 10]);
+    assert.deepEqual(files.counts, { only_left: 1, only_right: 0, changed: 0, changed_left: 0, changed_right: 0, same: 10 });
+    assert.equal(files.capped, false);
+    assert.equal(files.more, 0);
+    assert.equal(files.hunks.length, 1);
+    const [h] = files.hunks;
+    assert.deepEqual([h.kind, h.a_start, h.a_count, h.b_start, h.b_count, h.right], ['left', 8, 1, 7, 0, []]);
+    // the line names its entry and the line of the log it starts on: a click jumps into the reading copy
+    assert.deepEqual(h.left, [{ text: 'REQ    POST /element/<n>/click → null (<n> ms)', entry: 8, line: 10 }]);
+    // the same log twice: nothing differs after the masks
+    const same = ok('log_diff', { op: 'files', logs: [{ name: 'a.log', blob: 1 }, { name: 'b.log', blob: 2 }] }, [b.fixture, b.fixture]);
+    assert.deepEqual([same.hunks, same.counts.same], [[], 11]);
+
+    // two entries of the open log: the two page sources, one row per element, the counters masked
+    ok('open', { logs: [{ name: 'device.log', blob: 1 }] }, [b.fixture]);
+    const sources = ok('view', {}).rows.filter((r) => r.pagesource).map((r) => r.pos);
+    assert.equal(sources.length, 2);
+    const entries = ok('log_diff', { op: 'entries', entries: sources });
+    assert.match(entries.names[0], /^device\.log:\d+ REQ$/);
+    const left = entries.hunks.flatMap((x) => x.left.map((l) => l.text));
+    const right = entries.hunks.flatMap((x) => x.right.map((l) => l.text));
+    assert.ok(left.includes('        TextView "Inventory" #title [40,20][600,90]'), left.join('\n'));
+    assert.ok(right.includes('        TextView "Home" #title [40,20][600,90]'), right.join('\n'));
+    assert.ok(entries.hunks.every((x) => x.left.every((l) => l.entry === undefined)));
+    const bounds = ok('log_diff', { op: 'entries', entries: sources, bounds: true });
+    assert.ok(bounds.hunks.some((x) => x.right.some((l) => l.text === '        TextView "Home" #title <bounds>')));
+
+    assert.equal(call('log_diff', { op: 'files', logs: [{ name: 'a.log', blob: 1 }] }, [b.fixture]).code, 'bad_request');
+    assert.equal(call('log_diff', { op: 'entries', entries: [1, 99] }).code, 'bad_request');
+    assert.equal(call('log_diff', { op: 'other' }).code, 'bad_request');
+  });
+
   test('open, view, unfold: rows, side bar groups, the page source in each mode', () => {
     const open = ok('open', { logs: [{ name: 'assets/browserstack-device.log', blob: 1 }] }, [fx['browserstack-device.log']]);
     assert.equal(open.format.id, 'browserstack');
@@ -1252,6 +1291,18 @@ function scenario() {
   // the export of what was unfolded just now (`openUnfolded`: the ids of the view before), with the timeline
   calls.push({ method: 'export', params: { time: 'utc', short: '1', taken: ['03_x.md'], timeline: true }, blobs: [], openUnfolded: true });
   calls.push({ method: 'original', params: { from: 1, to: 3, file: 2 } });
+  // the two logs of the merge compared one line per entry, two entries of the merged view (one of each file) in full
+  calls.push({
+    method: 'log_diff',
+    params: { op: 'files', logs: [{ name: 'merge-fileservice.log', blob: 1 }, { name: 'merge-gateway.log', blob: 2 }] },
+    blobs: [fx['merge-fileservice.log'], fx['merge-gateway.log']],
+  });
+  calls.push({ method: 'log_diff', params: { op: 'entries', entries: [1, 2], bounds: true } });
+  calls.push({
+    method: 'log_diff',
+    params: { op: 'files', logs: [{ name: 'browserstack-device.log', blob: 1 }, { name: 'appium-server.ndjson.log', blob: 2 }] },
+    blobs: [fx['browserstack-device.log'], fx['appium-server.ndjson.log']],
+  });
   // a range over midnight: as a text, then as the bounds of a column, then taken away
   calls.push({ method: 'open', params: { logs: [{ name: 'twoday-import.log', blob: 1 }] }, blobs: [fx['twoday-import.log']] });
   calls.push({ method: 'range', params: { text: '24:00-25:00' } });

@@ -462,6 +462,75 @@ mark.plain {
   inline-size: min(100%, 50ch);
 }
 
+/* the log diff: each hunk names what it is in words, then the left and the right side side by side; the signs − and
+   + say which side a line is, the colours only add to them */
+.logdiff {
+  max-inline-size: min(160ch, 92vw);
+}
+
+#logdiff-hunks {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.logdiff-hunk {
+  border-inline-start: 3px solid var(--line);
+  padding-inline-start: 8px;
+  margin-block: 0 10px;
+}
+
+.logdiff-hunk.left {
+  border-inline-start-color: var(--error);
+}
+
+.logdiff-hunk.right {
+  border-inline-start-color: var(--value);
+}
+
+.logdiff-hunk.changed {
+  border-inline-start-color: var(--warn);
+}
+
+.logdiff-where {
+  margin: 0 0 2px;
+}
+
+.logdiff-sides {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 8px;
+}
+
+.logdiff-side {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-family: var(--mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.logdiff-side.left li {
+  color: var(--error);
+}
+
+.logdiff-side.right li {
+  color: var(--value);
+}
+
+.logdiff-side button.link {
+  font: inherit;
+  color: inherit;
+  text-align: start;
+  white-space: pre-wrap;
+}
+
+/* an entry marked with m for the diff: the sign beside its text, the colour of the accent */
+.row.marked .marked-sign {
+  color: var(--accent);
+}
+
 /* the same error messages in other cases: a fingerprint, then the cases that carry it and where */
 .fingerprints {
   max-inline-size: 70ch;
