@@ -237,7 +237,7 @@ channel and schema (`tasks-web.handoff`, `tasks-handoff/1`):
 | Ansicht | time as written / UTC / relative to the first entry; repeats folded; page source labelled / all / clickable; unfold or fold all; side bar; the timeline; the original lines of a row; the keys |
 | Filter | add a filter (text, level, source, correlation id, direction: a substring, `/…/` a Lua pattern, `!` in front excludes), *only errors*, *errors and warnings*, drop the last, drop all; *Zeitraum …* (`gz`) and *Zeitraum aufheben* |
 | Katalog | pick the catalog of known messages (`WKDBook-Tricentis/Workflow/log-patterns.conf`, format: casedesk.nvim `docs/log-patterns.md`), stop using it, next/previous known message, its problems; *Als bekannt markieren …* writes the message under the cursor as a new entry (title, literal text or Lua pattern, explanation, severity, links), *Eintrag ändern …* changes the entry of the known message under the cursor |
-| Einstellungen | from when a distance between rows shows (`250 ms`) and a gap gets its own row (`5 min`), forget the folders used, pick or forget the work repo, the start line |
+| Einstellungen | from when a distance between rows shows (`250 ms`) and a gap gets its own row (`5 min`), forget the folders used, pick or forget the work repo, where the work repo lies on this computer (for absolute paths), the start line |
 
 ### Assets and diagrams
 
@@ -334,10 +334,19 @@ markup of a document reaches the page, and a link is kept only when it goes to `
 of a document is plain text). A picture is cut out of the file where the core says it lies and unpacked by the browser.
 A password-protected file or one in the old binary format says so; *Kopie speichern* stays.
 
+### The absolute path of a file
+
+A right click (or `Shift+F10`) on a log in the list of logs or on a file of the asset view offers *Absoluten Pfad
+kopieren*: the file's path on this computer goes to the clipboard. The browser does not tell where a folder lies, so the
+page asks once for the place of the work repo (*Einstellungen → Ort des Arbeits-Repos auf diesem Rechner …*, kept with
+the settings of the view). A Windows place (`E:\repos\WKDBook-Tricentis`, also written with `/`) gives the path with
+`\`, any other with `/`. Only a case opened from the start page has a known place in the work repo; for a folder picked
+by hand the item stays disabled.
+
 ### Tasks of the case
 
-A right click (or `Shift+F10`, the menu key) on the case, a file of the asset view or a tile of the Activity Stream opens
-a menu with the section *Tasks*; the menu *Fall* has the same section:
+A right click (or `Shift+F10`, the menu key) on the case, a file of the asset view, a log of the list or a tile of the
+Activity Stream opens a menu with the section *Tasks*; the menu *Fall* has the same section:
 
 - *Neue Task zu diesem Fall …*: the form of `:Case task new` (title, kind, who it waits on, acceptance, follow-up). The
   task is the one casedesk.nvim makes: the case only as its tag (`sap-<nr>`), never its title, company or contact; the
@@ -397,7 +406,8 @@ Keys as in Neovim (`g?` lists them):
 | `gO` | the original lines of the row |
 
 What is kept in the browser: in IndexedDB `casedesk-web` the handles of the folders used (with their names), of the
-work repo and of the catalog file; in `localStorage` the settings of the view (time mode, repeats, page source mode, distances, side bar) and the path of tasks-web.
+work repo and of the catalog file; in `localStorage` the settings of the view (time mode, repeats, page source mode, distances, side bar, the place of the work repo on this computer) and the path
+of tasks-web.
 Never a log, a line of it, a case file, a case's title or company, a stream, its mapping or the catalog's text: the
 lists of cases and the stream live in the page's memory only.
 

@@ -3,7 +3,7 @@
 
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
-import { baseOf, SHAPES, shapeStrokes, columnName, fileKind, fitScale, joinPath, parentOf, zoomStep, fileTimes, findCaseFolders, formatNumber, formatSize, formatWhen, inPool, relativePath, listTree, pageLocale, KeyReader, keyName, knownRefs, linkKind, listFiles, pieces, readNavState, viewHash, viewTitle, sameNavView, NAV_VERSION, rangeOf, shiftAnchor, dayOffsets, hoursText, dayDate, zipRows, timeRangeOf, clockMinutes, chosenDoc, MAX_TIME_DAYS, shiftFree, timeRequest, timelineLayout, timelineClock } from '../src/app/util.js';
+import { absolutePath, baseOf, SHAPES, shapeStrokes, columnName, fileKind, fitScale, joinPath, parentOf, zoomStep, fileTimes, findCaseFolders, formatNumber, formatSize, formatWhen, inPool, relativePath, listTree, pageLocale, KeyReader, keyName, knownRefs, linkKind, listFiles, pieces, readNavState, viewHash, viewTitle, sameNavView, NAV_VERSION, rangeOf, shiftAnchor, dayOffsets, hoursText, dayDate, zipRows, timeRangeOf, clockMinutes, chosenDoc, MAX_TIME_DAYS, shiftFree, timeRequest, timelineLayout, timelineClock } from '../src/app/util.js';
 
 
 describe('the files of a folder', () => {
@@ -252,6 +252,19 @@ describe('documents in the preview', () => {
     for (const t of ['https://e.invalid/x.png', 'data:image/png;base64,AA', '//host/x.png', 'javascript:alert(1)', '', '../../x.png']) {
       assert.equal(relativePath('notes/a.md', t), null, t);
     }
+  });
+
+  test('absolutePath: Windows form with \\ for a Windows place, / otherwise; nothing without a place or out of the repo', () => {
+    const rel = 'SAP-Support/300001/assets/00_a/log.txt';
+    assert.equal(absolutePath('E:\\repos\\Work', rel), 'E:\\repos\\Work\\SAP-Support\\300001\\assets\\00_a\\log.txt');
+    assert.equal(absolutePath('E:/repos/Work/', rel), 'E:\\repos\\Work\\SAP-Support\\300001\\assets\\00_a\\log.txt', 'a drive letter is Windows, / turned');
+    assert.equal(absolutePath('C:\\', 'a/b.log'), 'C:\\a\\b.log');
+    assert.equal(absolutePath('\\\\server\\share\\Work', 'a/b.log'), '\\\\server\\share\\Work\\a\\b.log');
+    assert.equal(absolutePath('/home/me/Work/', rel), '/home/me/Work/SAP-Support/300001/assets/00_a/log.txt');
+    assert.equal(absolutePath('/', 'a/./b.log'), '/a/b.log');
+    assert.equal(absolutePath('  /w  ', ''), '/w');
+    for (const base of ['', '   ', null, undefined]) assert.equal(absolutePath(base, rel), null, String(base));
+    assert.equal(absolutePath('/w', 'a/../../x'), null);
   });
 });
 

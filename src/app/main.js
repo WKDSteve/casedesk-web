@@ -35,6 +35,8 @@ const DEFAULT_SETTINGS = {
   goalHigh: 30,
   goalMetric: 'assigned',
   goalKind: 'month',
+  // where the work repo lies on this computer (`E:\repos\Work`): the browser does not tell, the user writes it once
+  repoDir: '',
 };
 const GOAL_METRICS = [
   ['assigned', 'angenommen'],
@@ -502,6 +504,7 @@ function settingsMenu() {
       ? [
           item('Arbeits-Repo wählen …', () => chooseWork()),
           item('Arbeits-Repo vergessen', () => forgetWork(), { disabled: !st.work }),
+          item('Ort des Arbeits-Repos auf diesem Rechner …', () => showRepoDirDialog(), { title: 'Für „Absoluten Pfad kopieren“: der Browser kennt den Ort nicht' }),
           item('Worklog-Ordner wählen …', () => chooseWorklog()),
           item('Worklog-Ordner vergessen', () => forgetWorklog(), { disabled: !st.worklog }),
         ]
@@ -754,9 +757,10 @@ function showLogPicker() {
   const rows = f.logs.map((l, i) => {
     const box = h('input', { type: 'checkbox', 'aria-label': `${l.path} zusammenlegen`, dataset: { index: String(i) } });
     checks.push(box);
+    // data-path: a right click on the row offers what it offers for a file of the asset view
     return h(
       'tr',
-      {},
+      { dataset: { path: l.path, section: f.assets ? 'assets' : 'all' } },
       h('td', {}, h('label', { class: 'pick' }, box)),
       h('td', {}, h('button', { type: 'button', class: 'link', translate: 'no', onclick: () => openLogs([l]) }, l.path)),
       h('td', { class: 'size', dataset: { index: String(i) } }, ''),
@@ -5233,9 +5237,77 @@ function taskItems(target) {
   ];
 }
 
-/** What a right click (or Shift+F10, the menu key) was on: a file of the asset view, a tile, else the case. */
+/** The section *Datei* of the context menu, for a file of the case; nothing for a tile or the case. */
+function fileItems(target) {
+  if (target?.kind !== 'file') return [];
+  const known = Boolean(st.folder?.case?.repoPath);
+  return [
+    note('Datei'),
+    item('Absoluten Pfad kopieren', () => copyAbsolutePath(target), {
+      disabled: !known,
+      title: known ? 'Der Pfad auf diesem Rechner, aus dem Ort des Arbeits-Repos (Einstellungen)' : 'Nur für einen Fall, der über die Startseite geöffnet wurde: sonst ist sein Ort im Arbeits-Repo unbekannt',
+    }),
+    sep(),
+  ];
+}
+
+/** Put the absolute path of a file of the case on the clipboard; without the place of the work repo, ask for it first. */
+async function copyAbsolutePath(target) {
+  const below = st.folder?.case?.repoPath;
+  if (!below) return say('Der Ort des Falls im Arbeits-Repo ist unbekannt (Fall über die Startseite öffnen).');
+  if (!st.settings.repoDir.trim()) return showRepoDirDialog(() => copyAbsolutePath(target));
+  const path = absolutePath(st.settings.repoDir, joinPath(below, target.path));
+  if (!path) return say('Kein absoluter Pfad für diese Datei.');
+  try {
+    await navigator.clipboard.writeText(path);
+    say(`Pfad kopiert: ${path}`);
+  } catch {
+    showCopyByHand('Absoluter Pfad', path);
+  }
+}
+
+/** A text the clipboard refused, selected in a dialog to copy by hand. */
+function showCopyByHand(title, text) {
+  const line = h('input', { id: 'copy-by-hand', type: 'text', readonly: true, size: '90', value: text, spellcheck: 'false', autocomplete: 'off', translate: 'no' });
+  dialog(title, h('div', {}, h('p', { class: 'hint' }, 'Die Zwischenablage ist hier nicht erreichbar: bitte von Hand kopieren (Strg+C).'), line));
+  line.select();
+}
+
+/** Where the work repo lies on this computer; `then` runs after it was saved. */
+function showRepoDirDialog(then) {
+  const s = st.settings;
+  const input = h('input', { id: 'set-repo-dir', type: 'text', size: '60', value: s.repoDir, spellcheck: 'false', autocomplete: 'off', translate: 'no', placeholder: 'E:\\repos\\Work' });
+  const submit = h('button', { type: 'submit', class: 'primary' }, 'Übernehmen');
+  const form = h(
+    'form',
+    {
+      method: 'dialog',
+      novalidate: true,
+      class: 'settings-form',
+      onsubmit: (ev) => {
+        ev.preventDefault();
+        clearFieldError(input);
+        const v = input.value.trim();
+        if (v !== '' && !/^([A-Za-z]:|\\\\|\/)/.test(v)) return fieldErrors([[input, 'Einen absoluten Pfad eintragen, etwa E:\\repos\\Work oder /home/ich/Work.']]);
+        dialogDirty = null;
+        $('dialog').close();
+        s.repoDir = v;
+        saveSettings();
+        if (v && then) then();
+        else say(v ? 'Ort des Arbeits-Repos gespeichert' : 'Ort des Arbeits-Repos vergessen');
+      },
+    },
+    h('p', { class: 'hint' }, 'Der Browser nennt keine absoluten Pfade. Mit diesem Ort wird „Absoluten Pfad kopieren“ möglich; auf Windows mit \\.', st.work ? [' Gewählt ist ', nt(st.work.name), '.'] : null),
+    h('label', {}, 'Ordner des Arbeits-Repos ', input),
+    h('div', { class: 'buttons' }, submit, h('button', { type: 'button', onclick: requestClose }, 'Abbrechen')),
+  );
+  dialog('Ort des Arbeits-Repos', form, () => input.value.trim() !== s.repoDir);
+  input.focus();
+}
+
+/** What a right click (or Shift+F10, the menu key) was on: a file of the asset view or the log list, a tile, else the case. */
 function contextTarget(el) {
-  const li = el.closest?.('li.file[data-path]');
+  const li = el.closest?.('li.file[data-path], #logs tr[data-path]');
   if (li && li.dataset.section !== 'trash') {
     const path = li.dataset.path;
     const section = li.dataset.section;
@@ -5259,7 +5331,7 @@ function onContextMenu(ev) {
   closeMenus();
   document.getElementById('context-menu')?.remove();
   const target = contextTarget(ev.target);
-  const panel = h('div', { class: 'menu-panel context-menu', role: 'menu', id: 'context-menu', 'aria-label': 'Kontextmenü' }, taskItems(target));
+  const panel = h('div', { class: 'menu-panel context-menu', role: 'menu', id: 'context-menu', 'aria-label': 'Kontextmenü' }, fileItems(target), taskItems(target));
   const wrap = h('div', { class: 'menu context-wrap', 'data-menu': 'context' }, panel);
   document.body.append(wrap);
   let x = ev.clientX;

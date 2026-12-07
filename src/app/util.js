@@ -22,6 +22,25 @@ export const baseOf = (path) => String(path).split('/').at(-1) ?? '';
 export const joinPath = (...parts) => parts.filter((p) => p !== '' && p !== undefined && p !== null).join('/');
 
 /**
+ * The absolute path of `rel` (a path with `/` below the work repo) on this computer, given where the work repo lies
+ * there (`base`, as the user wrote it). A Windows place (a drive letter or a `\`) gives the Windows form with `\`, else
+ * `/`; `null` without a place or for a part that leaves the repo.
+ */
+export function absolutePath(base, rel) {
+  const root = String(base ?? '').trim();
+  if (root === '') return null;
+  const parts = String(rel ?? '').split('/').filter((p) => p !== '' && p !== '.');
+  if (parts.some((p) => p === '..')) return null;
+  const windows = /^[A-Za-z]:/.test(root) || root.includes('\\');
+  const sep = windows ? '\\' : '/';
+  const trimmed = root.replace(/[\\/]+$/, '');
+  // the root itself (`/`, `C:\`) keeps its separator
+  const head = trimmed === '' ? sep : windows ? trimmed.replaceAll('/', '\\') : trimmed;
+  if (!parts.length) return head;
+  return head.endsWith(sep) ? head + parts.join(sep) : head + sep + parts.join(sep);
+}
+
+/**
  * Zoom of a picture: the next scale for `+`/`-` (steps of a fifth, between 5 % and 800 %), and the scale that fits a
  * picture of `w` x `h` into a box of `bw` x `bh` without making it larger than it is.
  */
