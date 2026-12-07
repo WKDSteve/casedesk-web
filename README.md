@@ -14,7 +14,8 @@ Four pages:
 
 - `casedesk.html`: the **reading copy of case logs**, with a menu bar and a side bar of errors, warnings, exceptions,
   gaps, repeats and known error messages.
-- `sla.html`: the **SLA dashboard**, the open cases of an area and their SLA clocks, as `:Cases sla dashboard`.
+- `sla.html`: the **SLA dashboard**, the open cases of an area and their SLA clocks, as `:Cases sla dashboard`, and
+  the report of the first responses met, as `:Cases sla report`.
 - `probe.html`: whether pages like these work on a machine at all.
 - `engine-check.html`: whether the Lua core starts in the browser.
 
@@ -434,9 +435,20 @@ priority the table shows (Neovim's hints are for P1 and P2 only), none it hides.
 tab to the front and marks the case's row. Notifications come only while the tab is open (a page from `file://` has no
 service worker): keep it open in the background. Refused or not available, the page says so and the title still counts.
 
-The reckoning is casedesk.nvim's (op `sla`, `casedesk.web.sla`: the same core as `:Cases sla`), with the clock and the
-zone of the browser (its transitions from `Intl`, so business hours and summer time count as in Neovim); the numbers
-are the shipped ones of casedesk.nvim unless changed above, read and written by its `casedesk.sla.level_text`.
+**Report.** The tab *Report* (`v` switches the tabs, the arrow keys move between them) is `:Cases sla report`: how
+often the first response came in time, per priority and anchor (*ab Ticket-Eingang*, *ab Zuweisung*), per month the
+clock started in, and the misses with how late they were, the latest first (a click on the number opens the case as
+above). A report looks back, so the page reads every state's folder below the chosen one (`Open`, `Closed`, `Solved`,
+…; not one that starts with `.` or `_`), the first time the tab shows and again with *Neu lesen* (`r`); Neovim's
+report takes every area with an SLA at once, the page the area of the folder chosen. *Jahr* narrows it to the cases
+whose `.case.json` names that `year` (`--year`), the years to choose being the ones the cases name. The quote is of the
+clocks with a reply after their anchor (`last_reply_sent`); one without is counted apart (*Ohne Antwort*), not as a
+miss, and written as Neovim writes it (`66.7%`, `–` with none). The SLA numbers of the settings count here too.
+
+The reckoning is casedesk.nvim's (op `sla`, `casedesk.web.sla`: the same core as `:Cases sla`; op `sla_report`,
+`casedesk.sla.report`, for the report), with the clock and the zone of the browser (its transitions from `Intl`, so
+business hours and summer time count as in Neovim); the numbers are the shipped ones of casedesk.nvim unless changed
+above, read and written by its `casedesk.sla.level_text`.
 
 ## The probe
 

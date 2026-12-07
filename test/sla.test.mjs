@@ -3,7 +3,7 @@
 
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
-import { alarmNote, alarmStep, alarmSummary, alarmTitle, atText, ballText, cellBar, cellText, formatDuration, isCaseFolder, newestStream, readSlaSettings, SLA_DEFAULTS, slaAlarms, zoneTransitions } from '../src/sla/util.js';
+import { alarmNote, alarmStep, alarmSummary, alarmTitle, atText, ballText, cellBar, cellText, formatDuration, isCaseFolder, newestStream, permilleText, quoteText, readSlaSettings, SLA_DEFAULTS, slaAlarms, zoneTransitions } from '../src/sla/util.js';
 
 describe('sla.html, the parts without the page', () => {
   test('the settings: field by field, anything else the default', () => {
@@ -139,5 +139,17 @@ describe('sla.html, the parts without the page', () => {
     assert.equal(newestStream(['01_ActivityStream.md', '10_ActivityStream.md', '02_ActivityStream.md', 'notes.md']), '10_ActivityStream.md');
     assert.equal(newestStream(['01_ActivityStream.mapping.md', 'ActivityStream.md']), null);
     assert.deepEqual(['1571772', '_archive', '.git'].map(isCaseFolder), [true, false, false]);
+  });
+});
+
+describe('the quote of the report', () => {
+  test('per mille as :Cases sla report writes it, a dash without a reply counted', () => {
+    assert.equal(permilleText(667), '66.7%');
+    assert.equal(permilleText(1000), '100.0%');
+    assert.equal(permilleText(0), '0.0%');
+    assert.equal(permilleText(5), '0.5%');
+    for (const v of [undefined, null, -1, 1.5, '500']) assert.equal(permilleText(v), '–', String(v));
+    assert.equal(quoteText({ met: 1, missed: 1, nodata: 0, total: 2, permille: 500 }), '1/2 (50.0%) met, 0 ohne last_reply_sent');
+    assert.equal(quoteText({ met: 0, missed: 0, nodata: 2, total: 0 }), '0/0 (–) met, 2 ohne last_reply_sent');
   });
 });

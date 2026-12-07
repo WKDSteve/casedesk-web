@@ -212,3 +212,17 @@ export function newestStream(names) {
 export function isCaseFolder(name) {
   return !/^[._]/.test(name);
 }
+
+/**
+ * The quote of a count of the report (door `sla_report`, `casedesk.sla.report`) as `:Cases sla report` writes it: the
+ * core's whole per mille as a percent with one decimal (`66.7%`), `–` without a reply counted.
+ */
+export function permilleText(permille) {
+  if (!Number.isInteger(permille) || permille < 0) return '–';
+  return `${Math.floor(permille / 10)}.${permille % 10}%`;
+}
+
+/** A line of the report as `:Cases sla report` writes it: `1/2 (50.0%) met, 0 ohne last_reply_sent`. */
+export function quoteText(g) {
+  return `${g.met}/${g.total} (${permilleText(g.permille)}) met, ${g.nodata} ohne last_reply_sent`;
+}

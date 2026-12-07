@@ -2,6 +2,8 @@
 // reads the folder of the cases of one area (`…/Cases/SAP_Support/Cases`): below its folder of open cases (`Open` by
 // default) each case's `.case.json` and newest `Research/NN_ActivityStream.md`. The Lua core reckons (door `sla`,
 // `casedesk.web.sla`); this file reads the files, gives the clock and the zone of the browser, and writes the table.
+// The tab Report is `:Cases sla report`: the cases of every state's folder (a report looks back, so Closed counts),
+// counted by the same core (door `sla_report`, `casedesk.sla.report`), per year of the sidecars or all of them.
 // What was read stays in this page's memory: IndexedDB `casedesk-web` keeps the folder's handle, localStorage the
 // settings of the view.
 //
@@ -37,7 +39,17 @@ const sla = {
   baseTitle: 'casedesk SLA',
   // the case a notification was clicked for: its row stays marked
   flagged: null,
+  // the tab shown: `clocks` (the open cases and their clocks) or `report` (`:Cases sla report`); in memory only
+  tab: 'clocks',
+  // the report: { read (as readAll gives it), answer (door `sla_report`), year (a text, null: all years) }; read the
+  // first time its tab is shown
+  report: null,
+  reportSeq: 0,
+  reportReadSeq: 0,
 };
+
+/** The tabs of the page, in their order. */
+const SLA_TABS = { clocks: 'Uhren', report: 'Report' };
 
 function h(tag, attrs = {}, ...children) {
   const node = document.createElement(tag);
@@ -110,30 +122,70 @@ async function readCase(dir) {
   return out;
 }
 
+const byName = (a, b) => a.name.localeCompare(b.name, undefined, { numeric: true });
+
+/** The case folders directly below `dir`, by name. */
+async function caseDirs(dir) {
+  const dirs = [];
+  for await (const e of dir.values()) if (e.kind === 'directory' && isCaseFolder(e.name)) dirs.push(e);
+  return dirs.sort(byName);
+}
+
+/** The first `MAX_SLA_CASES` of `dirs` read, `SLA_READERS` at a time; `more`: how many were left out. */
+async function readCases(dirs) {
+  const cases = [];
+  for (let i = 0; i < Math.min(dirs.length, MAX_SLA_CASES); i += SLA_READERS) {
+    cases.push(...(await Promise.all(dirs.slice(i, Math.min(i + SLA_READERS, MAX_SLA_CASES)).map(readCase))));
+  }
+  return { cases, more: Math.max(0, dirs.length - MAX_SLA_CASES) };
+}
+
 /** The open cases below the chosen folder, read again (the files change while the page is open). */
 async function readTree() {
   const root = sla.folder.handle;
   const name = sla.settings.open;
   const open = await childDir(root, name);
   if (!open) return { at: Date.now(), cases: [], missing: name, root, open: name };
-  const dirs = [];
-  for await (const e of open.values()) if (e.kind === 'directory' && isCaseFolder(e.name)) dirs.push(e);
-  dirs.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
-  const cases = [];
-  for (let i = 0; i < Math.min(dirs.length, MAX_SLA_CASES); i += SLA_READERS) {
-    cases.push(...(await Promise.all(dirs.slice(i, i + SLA_READERS).map(readCase))));
-  }
+  const { cases, more } = await readCases(await caseDirs(open));
   // `root` and `open`: where the cases come from (alarmStep: another folder is a first reading again)
-  return { at: Date.now(), cases, more: Math.max(0, dirs.length - MAX_SLA_CASES), root, open: name };
+  return { at: Date.now(), cases, more, root, open: name };
+}
+
+/** Every case of the area for the report: the case folders below each folder of a state (`Open`, `Closed`, …). */
+async function readAll() {
+  const root = sla.folder.handle;
+  const states = await caseDirs(root);
+  const dirs = [];
+  for (const state of states) dirs.push(...(await caseDirs(state)));
+  const { cases, more } = await readCases(dirs);
+  return { at: Date.now(), cases, more, root, states: states.map((s) => s.name) };
 }
 
 // ── reckoning and drawing ────────────────────────────────────────────────────────────────────────────────────────
 
-/** The zone of the browser over the years the cases may span: three years back, one ahead. */
-function zone(nowS) {
+/** The zone of the browser over the years the cases may span: `back` years back (three for open cases), one ahead. */
+function zone(nowS, back = 3) {
   const year = 365 * 86400;
-  return zoneTransitions(nowS - 3 * year, nowS + year, (ms) => -new Date(ms).getTimezoneOffset());
+  return zoneTransitions(nowS - back * year, nowS + year, (ms) => -new Date(ms).getTimezoneOffset());
 }
+
+/**
+ * The cases of a reading as the door takes them, each sidecar and stream a blob. Copies: the call hands its blobs to
+ * the worker (transferred, so detached here), and the same files are reckoned again.
+ */
+function caseBlobs(read) {
+  const blobs = [];
+  const cases = read.cases.map((c) => {
+    const out = { id: c.id };
+    if (c.sidecar) out.sidecar = blobs.push(c.sidecar.slice());
+    if (c.stream) out.stream = blobs.push(c.stream.slice());
+    return out;
+  });
+  return { cases, blobs };
+}
+
+/** The own SLA values of the settings, as the doors take them. */
+const ownLevels = () => (Object.keys(sla.settings.levels).length ? { overrides: sla.settings.levels } : {});
 
 /**
  * `why`: `read` (the files were read again: new alarms are notified, the first reading only as one summary), `tick`
@@ -145,18 +197,10 @@ async function reckon(why = 'view') {
   const my = ++sla.reckonSeq;
   const read = sla.read;
   const nowS = Math.floor(Date.now() / 1000);
-  const blobs = [];
-  // copies: the call hands its blobs to the worker (transferred, so detached here), and the same files are reckoned
-  // again every minute and with every change of the view
-  const cases = read.cases.map((c) => {
-    const out = { id: c.id };
-    if (c.sidecar) out.sidecar = blobs.push(c.sidecar.slice());
-    if (c.stream) out.stream = blobs.push(c.stream.slice());
-    return out;
-  });
+  // the same files are reckoned again every minute and with every change of the view
+  const { cases, blobs } = caseBlobs(read);
   const s = sla.settings;
-  const own = Object.keys(s.levels).length ? { overrides: s.levels } : {};
-  const answer = await door('sla', { now: nowS, zone: zone(nowS), cases, ...own, warn_at: s.warnAt, view: { priorities: s.priorities, hide_waiting: s.hideWaiting, sort: s.sort } }, blobs);
+  const answer = await door('sla', { now: nowS, zone: zone(nowS), cases, ...ownLevels(), warn_at: s.warnAt, view: { priorities: s.priorities, hide_waiting: s.hideWaiting, sort: s.sort } }, blobs);
   const levels = (await door('sla_levels', { op: 'list', overrides: s.levels })).levels;
   // a newer reckoning started meanwhile: its answer is the one to show
   if (my !== sla.reckonSeq) return;
@@ -164,6 +208,45 @@ async function reckon(why = 'view') {
   sla.levelList = levels;
   draw();
   alarm(read, why);
+}
+
+/** The report of the cases read for it, for the year chosen (door `sla_report`, as `:Cases sla report [--year N]`). */
+async function reckonReport() {
+  const r = sla.report;
+  if (!r?.read || !sla.engine) return;
+  const my = ++sla.reportSeq;
+  const nowS = Math.floor(Date.now() / 1000);
+  const { cases, blobs } = caseBlobs(r.read);
+  // a clock of the report may have started years ago: the zone over ten of them
+  const params = { now: nowS, zone: zone(nowS, 10), cases, ...ownLevels() };
+  if (r.year) params.year = r.year;
+  const answer = await door('sla_report', params, blobs);
+  if (my !== sla.reportSeq || r !== sla.report) return;
+  r.answer = answer;
+  draw();
+}
+
+/** Every case of the area read again for the report, and counted. */
+async function refreshReport() {
+  if (!sla.folder || sla.folder.permission !== 'granted') return draw();
+  const year = sla.report?.year ?? null;
+  say('Liest alle Fälle des Bereichs für den Report …');
+  document.body.dataset.busy = 'true';
+  try {
+    // its own count: reading the open cases meanwhile (the minute, `r` on the other tab) does not drop this one
+    const my = ++sla.reportReadSeq;
+    const read = await readAll();
+    if (my !== sla.reportReadSeq) return;
+    sla.report = { read, answer: null, year };
+    draw();
+    await reckonReport();
+    say(`Report gelesen ${new Date(read.at).toLocaleTimeString('de-AT', { hour: '2-digit', minute: '2-digit' })}: ${read.cases.length} Fälle aus ${read.states.length} Ordnern.`);
+  } catch (e) {
+    say(`Report nicht gelesen: ${errText(e)}`);
+    draw();
+  } finally {
+    delete document.body.dataset.busy;
+  }
 }
 
 // ── notifications and the title of the tab ───────────────────────────────────────────────────────────────────────
@@ -357,14 +440,117 @@ function draw() {
       h('button', { type: 'button', onclick: () => chooseFolder() }, 'Anderen Ordner wählen …'),
     );
   } else {
+    const clocks = [settingsPanel()];
+    if (sla.read?.missing) clocks.push(h('p', { class: 'hint', id: 'sla-missing' }, 'Im Ordner liegt kein Ordner ', h('span', { translate: 'no' }, sla.read.missing), ' der offenen Fälle (Einstellungen).'));
+    clocks.push(countsLine(), ...table(), h('p', { class: 'dim legend' }, 'PF: Update im Takt für Produktfehler · ✓ erfüllt · ● im Plan · ▲ knapp · ✖ überfällig · ⏸ steht'));
     out.push(
-      h('p', { class: 'where' }, 'Ordner ', h('strong', { translate: 'no', id: 'sla-folder' }, sla.folder.name), ' ', h('button', { type: 'button', id: 'sla-repick', onclick: () => chooseFolder() }, 'Anderen wählen …'), ' ', h('button', { type: 'button', id: 'sla-refresh', onclick: () => refresh() }, 'Neu lesen (r)')),
-      settingsPanel(),
+      h('p', { class: 'where' }, 'Ordner ', h('strong', { translate: 'no', id: 'sla-folder' }, sla.folder.name), ' ', h('button', { type: 'button', id: 'sla-repick', onclick: () => chooseFolder() }, 'Anderen wählen …'), ' ', h('button', { type: 'button', id: 'sla-refresh', onclick: () => refreshShown() }, 'Neu lesen (r)')),
+      handoverNote(),
+      tabList(),
+      h('div', { role: 'tabpanel', id: 'sla-panel', 'aria-labelledby': `sla-tab-${sla.tab}` }, sla.tab === 'report' ? reportPanel() : clocks),
     );
-    if (sla.read?.missing) out.push(h('p', { class: 'hint', id: 'sla-missing' }, 'Im Ordner liegt kein Ordner ', h('span', { translate: 'no' }, sla.read.missing), ' der offenen Fälle (Einstellungen).'));
-    out.push(handoverNote(), countsLine(), ...table(), h('p', { class: 'dim legend' }, 'PF: Update im Takt für Produktfehler · ✓ erfüllt · ● im Plan · ▲ knapp · ✖ überfällig · ⏸ steht'));
   }
   main.replaceChildren(...out);
+}
+
+// ── the tabs: the clocks of the open cases, the report ────────────────────────────────────────────────────────────
+//
+// A tablist as casedesk.html's (role tab, `aria-selected`); the arrow keys move between the tabs (`focusgroup` is not
+// yet in every browser of the target), `v` switches from anywhere.
+
+function tabList() {
+  const ids = Object.keys(SLA_TABS);
+  const move = (ev) => {
+    const i = ids.indexOf(sla.tab);
+    const next = { ArrowRight: ids[(i + 1) % ids.length], ArrowLeft: ids[(i + ids.length - 1) % ids.length], Home: ids[0], End: ids[ids.length - 1] }[ev.key];
+    if (!next) return;
+    ev.preventDefault();
+    showTab(next, true);
+  };
+  return h(
+    'div',
+    { class: 'tabs', role: 'tablist', 'aria-label': 'Ansicht', onkeydown: move },
+    ids.map((id) =>
+      h('button', { type: 'button', role: 'tab', class: 'tab', id: `sla-tab-${id}`, 'aria-selected': String(id === sla.tab), tabindex: id === sla.tab ? '0' : '-1', onclick: () => showTab(id) }, SLA_TABS[id]),
+    ),
+    h('span', { class: 'dim' }, ' (v)'),
+  );
+}
+
+/** Show a tab; the report is read the first time it is shown. `focus`: the tab gets the focus (arrow keys). */
+function showTab(id, focus = false) {
+  if (!Object.hasOwn(SLA_TABS, id)) return;
+  sla.tab = id;
+  draw();
+  if (focus) $(`sla-tab-${id}`)?.focus();
+  if (id === 'report' && !sla.report) refreshReport();
+}
+
+/** `r` and the button: read again what the tab shown is made of. */
+function refreshShown() {
+  return sla.tab === 'report' ? refreshReport() : refresh();
+}
+
+// ── the report: `:Cases sla report` ──────────────────────────────────────────────────────────────────────────────
+
+/** A table of the report in its scrolling region, named by its caption. */
+function reportTable(id, caption, heads, rows) {
+  return h(
+    'div',
+    { class: 'table-wrap', role: 'region', tabindex: '0', 'aria-labelledby': `${id}-caption` },
+    h('table', { id, class: 'report-table' }, h('caption', { id: `${id}-caption` }, caption), h('thead', {}, h('tr', {}, heads.map((t) => h('th', { scope: 'col', class: /^(Eingehalten|Gerissen|Quote|Ohne Antwort)$/.test(t) ? 'num' : undefined }, t)))), h('tbody', {}, rows)),
+  );
+}
+
+/** The cells of a count: met, missed, the quote, the ones without a reply. */
+function countCells(g) {
+  return [h('td', { class: 'num' }, String(g.met)), h('td', { class: g.missed ? 'num hl-over' : 'num' }, String(g.missed)), h('td', { class: 'num quote' }, permilleText(g.permille)), h('td', { class: 'num dim' }, String(g.nodata))];
+}
+
+function reportPanel() {
+  const r = sla.report;
+  const a = r?.answer;
+  const years = Array.isArray(a?.years) ? a.years : [];
+  const choose = async (ev) => {
+    r.year = ev.target.value || null;
+    try {
+      await reckonReport();
+    } catch (e) {
+      say(`Nicht gerechnet: ${errText(e)}`);
+    }
+  };
+  const year = h(
+    'select',
+    { id: 'sla-year', disabled: a ? undefined : true, onchange: choose },
+    h('option', { value: '' }, 'Alle Jahre'),
+    // a year chosen before that no case names any more stays choosable
+    [...new Set([...years, ...(r?.year ? [r.year] : [])])].sort().map((y) => h('option', { value: y, selected: y === r?.year ? true : undefined }, y)),
+  );
+  const out = [h('div', { class: 'report-head' }, h('label', { for: 'sla-year' }, 'Jahr '), year, h('span', { class: 'dim' }, ' nach dem Feld year der .case.json'))];
+  if (!a) return [...out, h('p', { class: 'dim', id: 'sla-report-wait' }, r?.read ? 'Rechnet …' : 'Liest alle Fälle des Bereichs …')];
+
+  const parts = [`${a.cases} Cases mit Priorität`, `aus ${r.read.states.length} Ordnern (${r.read.states.join(', ') || 'keiner'})`];
+  if (a.broken.length) parts.push(`${a.broken.length} nicht lesbar`);
+  if (r.read.more) parts.push(`${r.read.more} weitere nicht gelesen (höchstens ${MAX_SLA_CASES})`);
+  out.push(
+    h('p', { id: 'sla-report-counts' }, parts.join(' · ')),
+    h('p', { class: 'dim small' }, 'Meine Sicht, keine SNOW-Wahrheit — nur so gut wie last_reply_sent gepflegt ist. Eine Erstreaktion ohne last_reply_sent nach ihrem Anker zählt nicht in die Quote, sondern unter „Ohne Antwort“. Mit den SLA-Werten der Einstellungen (Reiter Uhren).'),
+  );
+  if (a.groups.length === 0) {
+    out.push(h('p', { class: 'dim', id: 'sla-report-empty' }, r.year ? `Keine Erstreaktion in ${r.year}.` : 'Keine Erstreaktion in diesen Fällen.'));
+  } else {
+    out.push(
+      reportTable('sla-report-groups', 'Erstreaktion je Priorität und Anker', ['Pr', 'Anker', 'Eingehalten', 'Gerissen', 'Quote', 'Ohne Antwort'], a.groups.map((g) => h('tr', {}, h('td', { class: 'pr' }, `P${g.digit}`), h('td', {}, g.label), ...countCells(g)))),
+      reportTable('sla-report-months', 'Je Monat, in dem die Uhr anlief', ['Monat', 'Pr', 'Anker', 'Eingehalten', 'Gerissen', 'Quote', 'Ohne Antwort'], a.months.map((m) => h('tr', {}, h('td', {}, m.month), h('td', { class: 'pr' }, `P${m.digit}`), h('td', {}, m.label), ...countCells(m)))),
+    );
+    out.push(
+      a.outliers.length
+        ? reportTable('sla-report-outliers', 'Ausreißer (gerissen), die spätesten zuerst', ['Case', 'Pr', 'Anker', 'Beginn', 'Frist', 'Verspätung'], a.outliers.map((o) => h('tr', { 'data-id': o.id }, h('td', { translate: 'no' }, caseButton(o)), h('td', { class: 'pr' }, `P${o.digit}`), h('td', {}, o.label), h('td', { class: 'when' }, formatAt(o.since, true)), h('td', { class: 'when' }, formatAt(o.deadline, true)), h('td', { class: 'hl-over' }, `+${formatDuration(o.delta)}`))))
+        : h('p', { class: 'dim', id: 'sla-report-no-outliers' }, 'Keine Erstreaktion gerissen.'),
+    );
+  }
+  if (a.broken.length) out.push(h('ul', { id: 'sla-report-broken', class: 'small' }, a.broken.map((b) => h('li', {}, h('span', { translate: 'no' }, b.id), ` nicht lesbar: ${b.error}`))));
+  return out;
 }
 
 // ── own SLA values and the warning threshold ─────────────────────────────────────────────────────────────────────
@@ -548,7 +734,8 @@ function casedeskHere(ms) {
 }
 
 function sendCase(id) {
-  const c = sla.read?.cases.find((x) => x.id === id);
+  // a row of the clocks or a miss of the report (read from every state's folder)
+  const c = sla.read?.cases.find((x) => x.id === id) ?? sla.report?.read?.cases.find((x) => x.id === id);
   if (!c?.dir) return say(`Der Ordner von ${id} ist nicht mehr gelesen: Neu lesen (r).`);
   caseChannel()?.postMessage({ to: 'casedesk', from: 'sla', type: 'open', id: `sla-open-${++openSeq}`, handle: c.dir, short: id });
   say(`Fall ${id} geht an casedesk.html …`);
@@ -586,18 +773,22 @@ async function chooseFolder() {
   if (r.kind === 'cancelled') return;
   if (r.kind !== 'picked') return say(`Ordner nicht gewählt: ${r.message}`);
   sla.folder = { handle: r.handle, name: displayName(r.handle.name), permission: 'granted' };
+  // the report of another folder is read again when its tab shows
+  sla.report = null;
   try {
     await sla.kv.put(SLA_FOLDER_KEY, { handle: r.handle });
   } catch (e) {
     console.warn(e);
   }
   await refresh();
+  if (sla.tab === 'report') await refreshReport();
 }
 
 async function allow() {
   sla.folder.permission = await grantAccess(sla.folder.handle, 'read');
-  if (sla.folder.permission === 'granted') await refresh();
-  else draw();
+  if (sla.folder.permission !== 'granted') return draw();
+  await refresh();
+  if (sla.tab === 'report') await refreshReport();
 }
 
 /** Read the tree again and reckon. */
@@ -626,6 +817,8 @@ async function redraw(why = 'view') {
   try {
     if (sla.read) await reckon(why);
     else draw();
+    // own SLA values count in the report too; the minute changes nothing there (a reply sent or not is in the files)
+    if (why === 'view' && sla.report?.read) await reckonReport();
   } catch (e) {
     say(`Nicht gerechnet: ${errText(e)}`);
   }
@@ -637,7 +830,14 @@ function keys(ev) {
   if (t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|SELECT|TEXTAREA)$/.test(t.tagName))) return;
   const s = sla.settings;
   if (!sla.folder || sla.folder.permission !== 'granted') return;
-  if (ev.key === 's') {
+  if (ev.key === 'v') {
+    showTab(sla.tab === 'report' ? 'clocks' : 'report');
+  } else if (ev.key === 'r') {
+    refreshShown();
+  } else if (sla.tab !== 'clocks') {
+    // the keys of the view below belong to the clocks
+    return;
+  } else if (ev.key === 's') {
     const d = $('sla-settings');
     if (d) d.open = !d.open;
   } else if (/^[1-4]$/.test(ev.key)) {
@@ -653,8 +853,6 @@ function keys(ev) {
     s.sort = order[(order.indexOf(s.sort) + 1) % order.length];
     saveSettings();
     redraw();
-  } else if (ev.key === 'r') {
-    refresh();
   } else return;
   ev.preventDefault();
 }

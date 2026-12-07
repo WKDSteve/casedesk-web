@@ -214,6 +214,22 @@ const SLA_FILE = JSON.stringify({
   warn_at: 0.4,
   view: { priorities: ['1', '3', '7'], hide_waiting: true, sort: 'company', expanded: true },
 });
+/**
+ * Invented cases for door `sla_report` in UTC, the way sla.html reads them from every state's folder: r1 replied in
+ * time, r2 200 s late (P1, 1 h around the clock), r3 of 2025 without a reply, r4 a sidecar that is no JSON.
+ */
+const REPORT = (() => {
+  const T0 = Date.UTC(2026, 0, 5, 8) / 1000;
+  const iso = (s) => new Date(s * 1000).toISOString().replace(/\.000Z$/, 'Z');
+  const stream = (s) => ['Activity', '', '1 total activities.', '', 'Field changes', iso(s).slice(0, 19).replace('T', ' '), 'Assigned to', 'Jane Agent was Empty', ''].join('\n');
+  const cases = [
+    { id: 'r1', sidecar: { year: '2026', priority: '1 - Very High', last_reply_sent: iso(T0 + 1800) }, stream_text: stream(T0) },
+    { id: 'r2', sidecar: { year: '2026', priority: '1 - Very High', last_reply_sent: iso(T0 + 3600 + 200) }, stream_text: stream(T0) },
+    { id: 'r3', sidecar: { year: 2025, priority: '2 - High' }, stream_text: stream(T0 - 20 * 86400) },
+    { id: 'r4', sidecar: '{ not json', stream_text: stream(T0) },
+  ];
+  return slaDoor({ now: T0 + 30 * 86400, zone: [{ at: 0, offset: 0 }], cases });
+})();
 const TIME_PARAMS = { since: '2026-12-02', until: '2026-12-03', offset: 60, offsets: { '2026-12-02': 60, '2026-12-03': 60 }, worklogs: [1] };
 const XLSX = xlsx();
 const PPTX = pptx();
@@ -673,6 +689,41 @@ describe('the door in wasmoon', () => {
     assert.equal(call('sla', {}).code, 'bad_request');
     assert.equal(call('sla', { ...first.params, cases: [{ sidecar: 1 }] }, ['{}']).code, 'bad_request');
     assert.equal(call('sla', { ...first.params, cases: [{ id: '1', sidecar: 9 }] }).code, 'bad_request');
+  });
+
+  test('sla_report: the counts of :Cases sla report per priority, anchor and month, the misses, the years; the refusals', () => {
+    const { params, blobs } = REPORT;
+    const all = ok('sla_report', params, blobs);
+    assert.equal(all.kind, 'casedesk-web.sla-report');
+    assert.deepEqual(all.years, ['2025', '2026']);
+    assert.equal(all.cases, 3, 'the cases with a priority, of every year');
+    assert.deepEqual(all.broken.map((b) => b.id), ['r4']);
+    const y2026 = ok('sla_report', { ...params, year: '2026' }, blobs);
+    // opened and assigned at the same moment: both anchors, one met and one missed each, the quote in whole per mille
+    assert.deepEqual(
+      y2026.groups.map((g) => [g.digit, g.label, g.met, g.missed, g.nodata, g.permille]),
+      [
+        ['1', 'ab Ticket-Eingang', 1, 1, 0, 500],
+        ['1', 'ab Zuweisung', 1, 1, 0, 500],
+      ],
+    );
+    assert.deepEqual([...new Set(y2026.months.map((m) => m.month))], ['2026-01']);
+    assert.deepEqual(y2026.outliers.map((o) => `${o.id} ${o.label} ${o.delta}`), ['r2 ab Ticket-Eingang 200', 'r2 ab Zuweisung 200']);
+    const y2025 = ok('sla_report', { ...params, year: '2025' }, blobs);
+    assert.deepEqual(y2025.groups.map((g) => [g.digit, g.met, g.missed, g.nodata, g.permille ?? null]), [
+      ['2', 0, 0, 1, null],
+      ['2', 0, 0, 1, null],
+    ]);
+    assert.deepEqual([...new Set(y2025.months.map((m) => m.month))], ['2025-12']);
+    assert.equal(ok('sla_report', { ...params, year: '1999' }, blobs).groups.length, 0);
+    // the same cases as door `sla` takes them, and its own values count here too
+    const own = ok('sla_report', { ...params, year: '2026', overrides: { 1: { first_response: 7200 } } }, blobs);
+    assert.deepEqual(own.groups.map((g) => [g.met, g.missed]), [
+      [2, 0],
+      [2, 0],
+    ]);
+    for (const year of [2026, 'x', '26', '']) assert.equal(call('sla_report', { ...params, year }, blobs).code, 'bad_request', String(year));
+    assert.equal(call('sla_report', {}).code, 'bad_request');
   });
 
   test('timeline: the columns, the dates over midnight, the events with their entries; a lane per log of a merge', () => {
@@ -1358,6 +1409,15 @@ function scenario() {
   {
     const { params, blobs } = slaDoor(SLA.find((x) => x.mustBeOk).request);
     calls.push({ method: 'sla', params: { ...params, overrides: own, warn_at: 0.5 }, blobs });
+  }
+  // the report of :Cases sla report: the fixture's cases (summer time in Vienna), the invented ones in UTC by year
+  for (const r of SLA.filter((x) => x.mustBeOk)) {
+    const { params, blobs } = slaDoor(r.request);
+    const { view: _view, warn_at: _warn, ...rest } = params;
+    calls.push({ method: 'sla_report', params: rest, blobs });
+  }
+  for (const year of [undefined, '2026', '2025']) {
+    calls.push({ method: 'sla_report', params: { ...REPORT.params, year, overrides: year === '2025' ? own : undefined }, blobs: REPORT.blobs });
   }
   for (const mode of ['merged', 'exact']) {
     calls.push({ method: 'time_blocks', params: { ...TIME_PARAMS, mode, away: true, breaks: true, notes: true }, blobs: [TIME_LOG] });

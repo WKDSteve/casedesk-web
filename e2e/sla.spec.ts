@@ -8,7 +8,7 @@ import { expect, test } from '@playwright/test';
 import { LuaFactory } from 'wasmoon';
 import { bundle, slaRequests } from '../build/bundle.mjs';
 import { WebEngine } from '../src/engine.js';
-import { alarmNote, alarmSummary, alarmTitle, atText, ballText, cellText, slaAlarms } from '../src/sla/util.js';
+import { alarmNote, alarmSummary, alarmTitle, atText, ballText, cellText, formatAt, formatDuration, permilleText, slaAlarms } from '../src/sla/util.js';
 import { slaDoor, slaTree } from '../test/sla-fixtures.mjs';
 import { fakeCase, idbWrites, OWN_DB, pageUrl, spyOnIndexedDb, violations, watchPage } from './page';
 
@@ -485,4 +485,90 @@ test("Chrome's own notifications on file://: with the permission granted, each n
   const real = () => page.evaluate(() => (window as unknown as { __real: { title: string; state: string }[] }).__real);
   await expect.poll(async () => (await real()).map((n) => n.state).join(','), { timeout: 10_000 }).toBe(fresh.map(() => 'show').join(','));
   expect((await real()).map((n) => n.title)).toEqual(fresh.map((a) => alarmNote(a).title));
+});
+
+type Count = { digit: string; label: string; met: number; missed: number; nodata: number; permille?: number; month?: string };
+type Report = { groups: Count[]; months: Count[]; outliers: { id: string; digit: string; label: string; since: number; deadline: number; delta: number }[]; years: string[]; cases: number; broken: { id: string }[] };
+
+/** The answer of door `sla_report` in Node (wasmoon, the same bundle) for the cases of a request. */
+async function expectedReport(request: Record<string, unknown>, year?: string): Promise<Report> {
+  const engine = await WebEngine.create({ factory: new LuaFactory(), bundle: await bundle() });
+  try {
+    const { params, blobs } = slaDoor(request);
+    const { view: _view, warn_at: _warn, ...rest } = params as Record<string, unknown>;
+    const r = engine.call('sla_report', JSON.stringify({ params: { ...rest, ...(year ? { year } : {}) } }), blobs);
+    expect(r.code, r.text).toBeNull();
+    return JSON.parse(r.text) as Report;
+  } finally {
+    engine.close();
+  }
+}
+
+/** The rows of a table of the report as text. */
+async function reportRows(page: import('@playwright/test').Page, id: string): Promise<string[][]> {
+  return page.locator(`#${id} tbody tr`).evaluateAll((trs) => trs.map((tr) => [...tr.querySelectorAll('td')].map((td) => (td.textContent ?? '').trim())));
+}
+
+const countRow = (g: Count) => [String(g.met), String(g.missed), permilleText(g.permille), String(g.nodata)];
+
+test('the tab Report: the cases of every state counted as :Cases sla report counts them, per year; the keys of the tabs', async ({ page }) => {
+  await page.clock.setFixedTime(new Date((SUMMER.now as number) * 1000));
+  await spyOnIndexedDb(page);
+  const stream = (FIXTURE.cases as { stream_text?: string }[])[0].stream_text;
+  // closed, of 2025: replied two days late (P2: 2 h around the clock), so a miss with its delay
+  const closed = { id: '200098', sidecar: { priority: '2 - High', year: '2025', company: 'Theta', title: 'Closed late', created: '2026-03-27T16:00:00Z', last_reply_sent: '2026-03-29T18:00:00Z' }, stream_text: stream };
+  const all = { ...SUMMER, cases: [...(SUMMER.cases as Record<string, unknown>[]), closed] };
+  // a folder of the area that starts with `_` holds no state; its cases do not count
+  const tree = { ...slaTree(SUMMER), ...slaTree({ cases: [closed] }, 'Closed'), ...slaTree({ cases: [{ ...closed, id: '200097' }] }, '_archive') };
+  await fakeCase(page, { name: 'Cases', tree, writable: true });
+  const watch = await watchPage(page, 'sla.html');
+  await page.goto(pageUrl('sla.html'));
+  await expect(page.locator('body')).toHaveAttribute('data-state', 'ready', { timeout: 30_000 });
+  await page.locator('#sla-pick').click();
+  // the clocks show the open cases only
+  await expect(page.locator('#sla-table tbody tr')).toHaveCount((SUMMER.cases as unknown[]).length);
+  await expect(page.locator('#sla-tab-clocks')).toHaveAttribute('aria-selected', 'true');
+
+  await page.keyboard.press('v');
+  await expect(page.locator('#sla-tab-report')).toHaveAttribute('aria-selected', 'true');
+  await expect(page.locator('#sla-panel')).toHaveAttribute('aria-labelledby', 'sla-tab-report');
+  const want = await expectedReport(all);
+  expect(want.outliers.length, 'the fixture has a miss').toBeGreaterThan(0);
+  await expect(page.locator('#sla-report-groups tbody tr')).toHaveCount(want.groups.length);
+  expect(await reportRows(page, 'sla-report-groups')).toEqual(want.groups.map((g) => [`P${g.digit}`, g.label, ...countRow(g)]));
+  expect(await reportRows(page, 'sla-report-months')).toEqual(want.months.map((m) => [m.month!, `P${m.digit}`, m.label, ...countRow(m)]));
+  expect(await reportRows(page, 'sla-report-outliers')).toEqual(want.outliers.map((o) => [o.id, `P${o.digit}`, o.label, formatAt(o.since, true), formatAt(o.deadline, true), `+${formatDuration(o.delta)}`]));
+  await expect(page.locator('#sla-report-counts')).toContainText(`${want.cases} Cases mit Priorität`);
+  await expect(page.locator('#sla-report-counts')).toContainText('aus 2 Ordnern (Closed, Open)');
+  await expect(page.locator('#sla-report-counts')).toContainText(`${want.broken.length} nicht lesbar`);
+  await expect(page.locator('#sla-year option')).toHaveText(['Alle Jahre', ...want.years]);
+
+  // one year: the cases whose sidecar names it
+  await page.locator('#sla-year').selectOption('2025');
+  const y2025 = await expectedReport(all, '2025');
+  await expect.poll(async () => JSON.stringify(await reportRows(page, 'sla-report-groups'))).toBe(JSON.stringify(y2025.groups.map((g) => [`P${g.digit}`, g.label, ...countRow(g)])));
+  expect(await reportRows(page, 'sla-report-outliers')).toEqual(y2025.outliers.map((o) => [o.id, `P${o.digit}`, o.label, formatAt(o.since, true), formatAt(o.deadline, true), `+${formatDuration(o.delta)}`]));
+  await expect(page.locator('#sla-year')).toHaveValue('2025');
+  // the number keys of the clocks do nothing here
+  await page.keyboard.press('2');
+  await expect(page.locator('#sla-report-groups tbody tr')).toHaveCount(y2025.groups.length);
+
+  // the arrow keys move between the tabs; the chosen year stays with the report
+  await page.locator('#sla-tab-report').focus();
+  await page.keyboard.press('ArrowLeft');
+  await expect(page.locator('#sla-tab-clocks')).toHaveAttribute('aria-selected', 'true');
+  await expect(page.locator('#sla-tab-clocks')).toBeFocused();
+  await expect(page.locator('#sla-table tbody tr')).toHaveCount((SUMMER.cases as unknown[]).length);
+  await page.keyboard.press('End');
+  await expect(page.locator('#sla-tab-report')).toBeFocused();
+  await expect(page.locator('#sla-year')).toHaveValue('2025');
+
+  expect(watch.requests, 'requests that left the page').toEqual([]);
+  expect(watch.errors, 'errors of the page').toEqual([]);
+  expect(await violations(page), 'violations of the policy').toEqual([]);
+  for (const w of await idbWrites(page)) {
+    expect(w.db, 'only the own database').toBe(OWN_DB);
+    for (const s of ['Theta', '200098', 'priority']) expect(w.json).not.toContain(s);
+  }
+  for (const [, v] of await page.evaluate(() => Object.entries(localStorage))) for (const s of ['Theta', '200098', '2025']) expect(v).not.toContain(s);
 });

@@ -1574,14 +1574,12 @@ local function sla_levels_call(p, blobs)
   return out
 end
 
---- The SLA dashboard of sla.html: op `sla` of the core (`casedesk.web.sla`, the reckoning of `:Cases sla`) over the
---- cases the page read. Each sidecar and stream comes as a blob and is decoded as a log is read (UTF-8, UTF-16,
---- Windows-1252); a sidecar that is no text becomes a row with its error, a stream that is none is left out.
----@param p table  `{ now, zone, cases = { { id, sidecar = blob, stream? = blob } }, levels?, business_hours?,
----  warn_at?, sla_file_sections?, view? }`
+--- The request of the core (`casedesk.web.sla`) from the params of door `sla` or `sla_report`: the cases with
+--- their blobs decoded, the levels with the own values laid over.
+---@param p table
 ---@param blobs string[]
 ---@return table
-local function sla_call(p, blobs)
+local function sla_request(p, blobs)
   if type(p) ~= "table" or type(p.cases) ~= "table" then
     bad("params.cases (a list) is needed")
   end
@@ -1611,7 +1609,7 @@ local function sla_call(p, blobs)
   if opt(p.overrides) ~= nil then
     levels, hours = sla_levels(p.overrides)
   end
-  local ok, r = pcall(require("casedesk.web.sla").run, {
+  return {
     now = p.now,
     zone = p.zone,
     cases = cases,
@@ -1620,17 +1618,66 @@ local function sla_call(p, blobs)
     warn_at = opt(p.warn_at),
     sla_file_sections = opt(p.sla_file_sections),
     view = opt(p.view),
-  })
+  }
+end
+
+--- A function of the core (`casedesk.web.sla`) over a request; its error as a bad request.
+---@param name "run"|"report"
+---@param req table
+---@return table
+local function sla_core(name, req)
+  local ok, r = pcall(require("casedesk.web.sla")[name], req)
   if not ok then
     -- without the "file:line: " Lua puts in front of a message
     bad((tostring(r):gsub("^[^\n]-:%d+: ", "")))
   end
+  return r
+end
+
+--- The SLA dashboard of sla.html: op `sla` of the core (`casedesk.web.sla`, the reckoning of `:Cases sla`) over the
+--- cases the page read. Each sidecar and stream comes as a blob and is decoded as a log is read (UTF-8, UTF-16,
+--- Windows-1252); a sidecar that is no text becomes a row with its error, a stream that is none is left out.
+---@param p table  `{ now, zone, cases = { { id, sidecar = blob, stream? = blob } }, levels?, business_hours?,
+---  warn_at?, sla_file_sections?, view? }`
+---@param blobs string[]
+---@return table
+local function sla_call(p, blobs)
+  local r = sla_core("run", sla_request(p, blobs))
   return {
     kind = "casedesk-web.sla",
     schema = M.SCHEMA,
     rows = r.rows,
     hidden = r.hidden,
     counts = r.counts,
+  }
+end
+
+--- Door `sla_report`: `:Cases sla report` over the cases the page read (every state of an area), the same
+--- reckoning as door `sla` (`casedesk.sla.report`): the counts per priority and anchor, per month the clock
+--- started in, the misses, the years of the sidecars for the choice, the cases counted and the broken ones.
+---@param p table  as door `sla` without `view` and `warn_at`, and `year?` (a text such as "2026"; none: all)
+---@param blobs string[]
+---@return table
+local function sla_report_call(p, blobs)
+  local req = sla_request(p, blobs)
+  local year = p.year
+  if year == vim.NIL then
+    year = nil
+  end
+  if year ~= nil and (type(year) ~= "string" or not year:match("^%d%d%d%d$")) then
+    bad('params.year must be a year such as "2026"')
+  end
+  req.year = year
+  local r = sla_core("report", req)
+  return {
+    kind = "casedesk-web.sla-report",
+    schema = M.SCHEMA,
+    groups = r.groups,
+    months = r.months,
+    outliers = r.outliers,
+    years = r.years,
+    cases = r.cases,
+    broken = r.broken,
   }
 end
 
@@ -2559,6 +2606,7 @@ local METHODS = {
   goal = goal_of,
   time_blocks = time_blocks,
   sla = sla_call,
+  sla_report = sla_report_call,
   sla_levels = sla_levels_call,
   timeline = timeline_call,
   range = range_call,

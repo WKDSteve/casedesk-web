@@ -63,5 +63,8 @@ return {
       .. " (number, clock, time; no company)",
     "a click on that notification brings the tab back and marks the case's row",
     "the title of the tab counts the cases, (n✖ m▲), also with notifications off",
+    "Report (v): the counts per priority and anchor match :Cases sla report in Neovim for the same area and year"
+      .. " (Neovim counts every area with an SLA; compare with one area's cases only)",
+    "Report: Jahr narrows the counts to the cases of that year; a miss's number opens the case in casedesk.html",
   },
 }

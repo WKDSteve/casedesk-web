@@ -252,3 +252,62 @@ body[data-busy] #sla-main {
   border-inline-start: 3px solid var(--accent);
   background: var(--panel);
 }
+
+/* the tabs (clocks, report): the selected one from aria-selected, so the look never disagrees with what is announced */
+.tabs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 0.25rem;
+  margin-block: 0.6rem 0.4rem;
+  border-block-end: 1px solid var(--line);
+}
+
+.tab {
+  border-end-start-radius: 0;
+  border-end-end-radius: 0;
+  border-block-end: 0;
+  background: transparent;
+}
+
+.tab[aria-selected='true'] {
+  background: var(--panel);
+  font-weight: 600;
+  box-shadow: inset 0 -3px 0 var(--accent);
+}
+
+.report-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.3rem;
+  margin-block: 0.5rem;
+}
+
+.report-table {
+  border-collapse: collapse;
+  margin-block-end: 1rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.report-table caption {
+  padding-block: 0.3rem;
+  font-weight: 600;
+  text-align: start;
+}
+
+.report-table th,
+.report-table td {
+  padding: 0.2rem 0.9rem 0.2rem 0;
+  border-block-end: 1px solid var(--line);
+  text-align: start;
+  white-space: nowrap;
+}
+
+.report-table .num {
+  text-align: end;
+}
+
+.report-table .pr {
+  font-weight: 600;
+}
