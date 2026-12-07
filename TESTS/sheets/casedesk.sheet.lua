@@ -72,5 +72,10 @@ return {
     "Wissen … on the real work repo: the four tabs list Workflow, Terminologie, MyDomains and Notes, Notes shows no "
       .. "Credentials; Text kopieren on a wording with <<customer>> and a case open pastes the contact into Outlook as "
       .. "plain text, the same as :Case clipboard <wording>",
+    -- e2e/app.spec.ts covers the overview on an invented case; the real sidecars, support infos and file times are
+    -- only in the work repo
+    "Überblick on three real cases (one with a ToscaSupportInfo): the card and the versions read as :Case info and "
+      .. ":Case versions, the SLA line as the case's row in sla.html, the sessions as :Case timeline; SNOW öffnen and "
+      .. "Resolve öffnen open the ticket in a new tab",
   },
 }

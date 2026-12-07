@@ -38,6 +38,7 @@ export const APP_SCRIPTS = [
   ['node_modules', 'appkit-web', 'src', 'folder-input.js'],
   ['src', 'client.js'],
   ['src', 'app', 'util.js'],
+  ['src', 'sla', 'util.js'],
   ['src', 'app', 'main.js'],
 ];
 

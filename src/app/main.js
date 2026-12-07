@@ -765,6 +765,7 @@ function showLogPicker() {
       'div',
       { class: 'picker' },
       h('h1', {}, 'Fall ', nt(f.caseName)),
+      overviewCard(f),
       h(
         'p',
         { class: 'hint' },
@@ -798,6 +799,237 @@ function showLogPicker() {
       // a file that went away shows no size; opening it says why
     }
   });
+}
+
+// ── the overview on top of a case ────────────────────────────────────────────────────────────────────────────────
+//
+// What `:Case info`, `:Case versions` and `:Case timeline` show in Neovim, with the SLA clocks of the case and in brief
+// what State.md and Task.md say: read only, built by the core (door `overview`, door `sla`).
+
+/** Largest ToscaSupportInfo the overview reads; a report is a few hundred KiB. */
+const MAX_SUPPORTINFO_BYTES = 16 * 1024 * 1024;
+/** Files of a case whose times the work sessions are read from, at most. */
+const MAX_OVERVIEW_FILES = 5000;
+/** The rows of the card as the page names them (the core names them as Neovim's card). */
+const OVERVIEW_LABELS = {
+  case: 'Fall',
+  state: 'Status',
+  title: 'Titel',
+  company: 'Firma',
+  priority: 'Priorität',
+  tosca_version: 'Tosca',
+  name: 'Kontakt',
+  notes: 'Notiz',
+  links: 'Links',
+  outcome: 'Ergebnis',
+  routed_to: 'Weitergeleitet an',
+  cause: 'Ursache',
+};
+/** Work sessions the bar shows, the newest. */
+const OVERVIEW_SESSIONS = 12;
+
+/** The card on top of the case, filled once its files are read. */
+function overviewCard(f) {
+  const title = () => h('h2', { id: 'overview-title' }, 'Überblick');
+  const card = h('article', { class: 'overview', id: 'overview', 'aria-labelledby': 'overview-title', 'aria-busy': 'true' }, title(), h('p', { class: 'hint' }, 'wird gelesen …'));
+  fillOverview(f, card).catch((err) => {
+    if (st.folder !== f || !card.isConnected) return;
+    card.setAttribute('aria-busy', 'false');
+    card.replaceChildren(title(), h('p', { class: 'hint' }, `Überblick nicht gelesen: ${errText(err)}`));
+  });
+  return card;
+}
+
+/** The bytes of a file of the case, or null when there is none or it is larger than `max`. */
+async function caseText(path, max) {
+  const bytes = await caseBytes(path);
+  return bytes && bytes.length <= max ? bytes : null;
+}
+
+async function fillOverview(f, card) {
+  const ident = f.case ?? {};
+  const short = ident.short ? String(ident.short) : f.caseName;
+  // the files and their times: the work sessions, and the ToscaSupportInfo the versions come from
+  const entries = list(f.all).filter((e) => e.kind === 'file').slice(0, MAX_OVERVIEW_FILES);
+  const files = (
+    await Promise.all(
+      entries.map(async (e) => {
+        try {
+          return { path: e.path, mtime: Math.floor((await e.handle.getFile()).lastModified / 1000), entry: e };
+        } catch {
+          return null; // a file that went away has no time
+        }
+      }),
+    )
+  ).filter(Boolean);
+  const fileAnswer = await door('overview', { op: 'files', files: files.map(({ path, mtime }) => ({ path, mtime })) });
+
+  const blobs = [];
+  const params = { op: 'card', short, area: ident.area ?? null, case_state: ident.state ?? null };
+  const meta = await caseText('.case.json', MAX_META_BYTES);
+  // a copy: the call hands its blobs to the worker, and the sidecar goes to the clocks too
+  if (meta) params.meta = blobs.push(meta.slice());
+  const state = await caseText('State.md', MAX_META_BYTES);
+  if (state) params.state = blobs.push(state);
+  const task = await caseText('Task.md', MAX_META_BYTES);
+  if (task) params.task = blobs.push(task);
+  const si = fileAnswer.supportinfo ? files.find((x) => x.path === fileAnswer.supportinfo) : null;
+  let siNote = null;
+  if (si) {
+    const file = await si.entry.handle.getFile();
+    if (file.size > MAX_SUPPORTINFO_BYTES) siNote = `${si.path}: größer als ${size(MAX_SUPPORTINFO_BYTES)}, nicht gelesen`;
+    else params.supportinfo = blobs.push(new Uint8Array(await file.arrayBuffer()));
+  }
+  const info = await door('overview', params, blobs);
+  const clocks = meta ? await caseClocks(f, short, meta) : null;
+  // another case opened meanwhile, or the page went elsewhere: this answer is not shown
+  if (st.folder !== f || !card.isConnected) return;
+  card.setAttribute('aria-busy', 'false');
+  card.replaceChildren(...overviewParts(info, fileAnswer, clocks, si?.path ?? null, siNote, Boolean(meta)));
+}
+
+/** The SLA row of the one case (door `sla`, as sla.html reckons it), or null without one. */
+async function caseClocks(f, short, meta) {
+  const nowS = Math.floor(Date.now() / 1000);
+  const blobs = [meta];
+  const c = { id: short, sidecar: 1 };
+  const newest = newestStream(list(f.streams).map((s) => s.name));
+  const handle = newest ? list(f.streams).find((s) => s.name === newest)?.handle : null;
+  if (handle) {
+    try {
+      c.stream = blobs.push(new Uint8Array(await (await handle.getFile()).arrayBuffer()));
+    } catch {
+      // a stream that cannot be read leaves the clocks without its messages
+    }
+  }
+  const zone = zoneTransitions(nowS - 3 * 365 * 86400, nowS + 365 * 86400, (ms) => -new Date(ms).getTimezoneOffset());
+  const a = await door('sla', { now: nowS, zone, cases: [c], view: { priorities: ['1', '2', '3', '4'], hide_waiting: false, sort: 'urgent' } }, blobs);
+  return list(a.rows)[0] ?? null;
+}
+
+/** One clock of the SLA line: its name, glyph and the time left. */
+function clockPart(name, c) {
+  if (!c) return null;
+  return h('span', { class: `clock hl-${c.hl}` }, `${name} `, h('span', { 'aria-hidden': 'true' }, c.glyph), ' ', cellText(c));
+}
+
+/** A link of the case for a new tab, or null. */
+function caseLink(url, text, id) {
+  return typeof url === 'string' ? h('a', { href: url, target: '_blank', rel: 'noopener noreferrer', id, translate: 'no' }, text) : null;
+}
+
+/** A part of State.md or Task.md: its heading opens the file there, its first lines below. */
+function briefPart(file, part) {
+  return h(
+    'div',
+    { class: 'brief' },
+    h('h4', {}, h('button', { type: 'button', class: 'link', title: `${file} öffnen, Zeile ${part.line}`, onclick: () => openCaseFile(file, { pattern: part.heading, whole: true, nth: 0 }) }, part.heading)),
+    h('ul', {}, list(part.lines).map((l) => h('li', {}, l))),
+    part.more > 0 ? h('p', { class: 'hint' }, `… ${num(part.more)} weitere Zeilen`) : null,
+  );
+}
+
+function overviewParts(info, fileAnswer, row, siPath, siNote, hasMeta) {
+  const out = [h('h2', { id: 'overview-title' }, 'Überblick')];
+  const content = h('div', { class: 'overview-body' });
+  out.push(content);
+  if (!hasMeta) content.append(h('p', { class: 'hint' }, 'Keine ', nt('.case.json'), ' in diesem Ordner: die Karte bleibt leer.'));
+  if (info.problem) content.append(h('p', { class: 'hint warn' }, nt('.case.json'), `: ${info.problem}`));
+  content.append(
+    h(
+      'dl',
+      { class: 'card-rows' },
+      list(info.rows).flatMap((r) => [h('dt', {}, OVERVIEW_LABELS[r.key] ?? r.label), h('dd', { translate: r.key === 'state' ? undefined : 'no', dataset: { key: r.key } }, r.value)]),
+    ),
+  );
+  // the clocks in one line, as a row of sla.html
+  if (row?.error) content.append(h('p', { class: 'sla-line hl-over', id: 'overview-sla' }, `SLA: nicht lesbar: ${row.error}`));
+  else if (row) {
+    content.append(
+      h(
+        'p',
+        { class: 'sla-line', id: 'overview-sla' },
+        'SLA: ',
+        h('span', { class: `hl-${row.ball.hl}` }, `Ball ${ballText(row.ball)}`),
+        [clockPart('Erstreaktion', row.first), clockPart('Rückmeldung', row.update), clockPart('Korrektur', row.fix)].filter(Boolean).flatMap((x) => [' · ', x]),
+      ),
+    );
+  } else if (hasMeta) content.append(h('p', { class: 'sla-line hint', id: 'overview-sla' }, 'SLA: keine Uhr für diesen Fall (keine Priorität oder nicht offen).'));
+  // the versions of the ToscaSupportInfo
+  const v = info.versions;
+  if (v) {
+    const watched = list(v.watched).map((e) => `${e.name} ${e.version ?? '?'}`);
+    content.append(
+      h(
+        'div',
+        { class: 'versions', id: 'overview-versions' },
+        h('h3', {}, 'Versionen ', h('span', { class: 'dim' }, '(', h('button', { type: 'button', class: 'link', onclick: () => openCaseFile(siPath, null) }, nt(siPath)), ')')),
+        h(
+          'p',
+          { translate: 'no' },
+          [v.testsuite ? `Testsuite ${v.testsuite}` : null, v.tbox_build ? `TBox ${v.tbox_build}` : null, v.api_core ? `API ${v.api_core}` : null, ...watched].filter(Boolean).join(' · ') || '—',
+        ),
+        list(v.unusual).length ? h('p', { class: 'hint warn' }, `Auffällig im TBox-Ordner (${num(v.unusual.length)}): `, nt(v.unusual.map((e) => e.name).join(', '))) : null,
+      ),
+    );
+  } else if (siNote) content.append(h('p', { class: 'hint' }, siNote));
+  // State.md and Task.md in brief
+  for (const doc of [info.state, info.task]) {
+    if (!doc) continue;
+    const parts = list(doc.parts).map((p) => briefPart(doc.file, p));
+    const open = list(doc.open);
+    content.append(
+      h(
+        'section',
+        { class: 'brief-file', dataset: { file: doc.file } },
+        h('h3', {}, h('button', { type: 'button', class: 'link', onclick: () => openCaseFile(doc.file, null) }, nt(doc.file))),
+        parts.length ? parts : h('p', { class: 'hint' }, 'Nichts unter den bekannten Überschriften.'),
+        open.length ? h('div', { class: 'brief' }, h('h4', {}, `Angefordert, noch nicht geliefert (${num(open.length)})`), h('ul', {}, open.map((r) => h('li', {}, r.what, r.requested ? h('span', { class: 'dim' }, ` (angefordert ${r.requested})`) : null)))) : null,
+      ),
+    );
+  }
+  // the work sessions as a small bar, the newest last
+  const sessions = list(fileAnswer.sessions);
+  if (sessions.length) {
+    const shown = sessions.slice(-OVERVIEW_SESSIONS);
+    const worked = sessions.filter((s) => !s.artifact).reduce((n, s) => n + (s.finish - s.start), 0);
+    content.append(
+      h(
+        'div',
+        { class: 'sessions', id: 'overview-sessions' },
+        h('h3', {}, `Arbeitssitzungen (${num(sessions.length)}, mindestens ${formatDuration(worked)})`),
+        h(
+          'ol',
+          {},
+          shown.map((s) =>
+            h(
+              'li',
+              { class: s.artifact ? 'artifact' : undefined, title: s.artifact ? `${num(s.files)} Dateien in derselben Sekunde: ein Sammelstempel (git pull), nicht messbar` : `${num(s.files)} Dateien` },
+              formatAt(s.start, true),
+              ' ',
+              h('span', { class: 'dim' }, s.artifact ? 'Stempel' : formatDuration(s.finish - s.start)),
+            ),
+          ),
+        ),
+        sessions.length > shown.length ? h('p', { class: 'hint' }, `die neuesten ${num(shown.length)}; eine Sitzung endet nach ${num(fileAnswer.gap_minutes)} Minuten ohne Änderung`) : null,
+      ),
+    );
+  }
+  const links = [caseLink(info.snow, 'SNOW öffnen', 'overview-snow'), caseLink(info.resolve, 'Resolve öffnen', 'overview-resolve')].filter(Boolean);
+  if (links.length) out.push(h('footer', {}, links.flatMap((a, i) => (i ? [' · ', a] : [a]))));
+  return out;
+}
+
+/** Open a file of the case in the file view, the `nth` match of `mark.pattern` marked (a hit, a heading). */
+async function openCaseFile(path, mark = null) {
+  if (!st.folder || !path) return;
+  showAssets('all');
+  const e = list(st.folder.all).find((x) => x.kind === 'file' && x.path === path);
+  if (!e) return say(`${path}: nicht mehr im Fall`);
+  const button = [...document.querySelectorAll('#tree li.file')].find((li) => li.dataset.path === path)?.querySelector('button');
+  // the file shown is the view of the click: one entry of the history, not two
+  await previewAsset(e, 'all', button, { replace: true });
+  if (mark) markInPreview(mark.pattern, mark.whole, mark.nth);
 }
 
 // ── assets and diagrams ──────────────────────────────────────────────────────────────────────────────────────────
@@ -1696,7 +1928,7 @@ async function openCase(c) {
   const handle = st.cases?.handles.get(caseKey(c));
   if (!handle) return;
   const id = await rememberFolder(handle);
-  await useFolder(handle, { area: c.area, short: c.short, repoPath: st.cases?.paths?.get(caseKey(c)) ?? null }, id);
+  await useFolder(handle, { area: c.area, short: c.short, state: c.state ?? null, repoPath: st.cases?.paths?.get(caseKey(c)) ?? null }, id);
 }
 
 /** One case in a list: its number (opens it), title, company, and where wanted its state and when it was touched. */
@@ -2128,13 +2360,7 @@ async function openSearchHit(c, path, mark = null) {
   await openCase(c);
   // the case did not open (the work repo forgotten meanwhile): the folder open before is not the one of the hit
   if (!st.folder || st.folder.case?.area !== c.area || st.folder.case?.short !== c.short) return say(`Fall ${c.short}: nicht geöffnet`);
-  showAssets('all');
-  const e = list(st.folder.all).find((x) => x.kind === 'file' && x.path === path);
-  if (!e) return say(`${path}: nicht mehr im Fall`);
-  const button = [...document.querySelectorAll('#tree li.file')].find((li) => li.dataset.path === path)?.querySelector('button');
-  // the file shown is the view of the hit: one entry of the history, not two
-  await previewAsset(e, 'all', button, { replace: true });
-  if (mark && mark.mode !== 're') markInPreview(mark.pattern, mark.mode === 'exact', mark.nth);
+  await openCaseFile(path, mark && mark.mode !== 're' ? { pattern: mark.pattern, whole: mark.mode === 'exact', nth: mark.nth } : null);
 }
 
 /** The highlight of a search hit in the preview (CSS Custom Highlight API); dropped with the preview. */

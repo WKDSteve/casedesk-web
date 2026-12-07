@@ -75,6 +75,27 @@ states and cases, what a sidecar shows and the order of *Zuletzt berührt* come 
 after a restart of Chrome, *Fälle laden* asks for the permission again. Without `showDirectoryPicker` this part is not
 shown. *Einstellungen → Arbeits-Repo vergessen* drops the handle.
 
+### The overview of a case
+
+On top of an opened case, *Überblick* shows what Neovim shows with `:Case info`, `:Case versions` and
+`:Case timeline`, read only:
+
+- **the card**: number (with the ServiceNow id when the sidecar has a year), state, title, company, priority, Tosca
+  version, contact, notes, the number of links; outcome, routed-to and cause only when set;
+- **SLA**: whose turn it is and the three clocks (first response, update, fix) in one line, as a row of `sla.html`
+  reckons them from `.case.json` and the newest Activity Stream;
+- **Versionen**: from the newest `ToscaSupportInfo*.txt` of the case: test suite, TBox build, API core, the watched
+  DLLs, and the DLLs in the TBox folder that come from no known vendor;
+- **State.md** and **Task.md** in brief: the first lines under *Problem in einem Satz*, *Stand der Bearbeitung*,
+  *Offene Gegenproben* and under *Ziel*, *Ausdrücklich nicht gewollt*, plus what was requested and not yet delivered;
+  a click on a heading opens the file there;
+- **Arbeitssitzungen**: the sittings found in the file times (a gap of two hours ends one), the newest twelve; several
+  files on the very same second are a bulk stamp (`git pull`), not work;
+- **SNOW öffnen** and **Resolve öffnen**: the case's links from `.case.json`, each in a new tab.
+
+All of it comes from casedesk.nvim's core (`casedesk.web.overview`), the same rules Neovim uses; the links of
+`Links.md` are not read here.
+
 ### Searching across the cases
 
 *Suchen …* (on the start page beside the areas, and in the *Datei* menu) searches the cases read, as `:Cases find`,

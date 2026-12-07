@@ -2174,6 +2174,88 @@ local function knowledge_of(p, blobs)
   return out
 end
 
+--- A text handed in as a blob, or nil when none was (`n` absent) or it is no text.
+---@param blobs string[]
+---@param n any
+---@param what string
+---@return string|nil
+local function soft_text(blobs, n, what)
+  if n == nil or n == vim.NIL then
+    return nil
+  end
+  return (blob(blobs, n, what, true))
+end
+
+--- The overview on top of a case (`casedesk.web.overview`): `op` is `files` (the work sessions from `files`, each
+--- `{ path, mtime }` in epoch seconds, and which of them is the ToscaSupportInfo to read) or `card` (the infocard
+--- from the sidecar `meta`, the parts of `state` (`State.md`) and `task` (`Task.md`), and the versions of
+--- `supportinfo`; each a blob, absent when the case has no such file). `area`, `short` and `case_state` name the case.
+---@param p table
+---@param blobs string[]
+---@return table
+local function overview_of(p, blobs)
+  if type(p) ~= "table" or type(p.op) ~= "string" then
+    bad("params.op is needed")
+  end
+  local overview = require("casedesk.web.overview")
+  local out = { kind = "casedesk-web.overview", schema = M.SCHEMA, op = p.op }
+  if p.op == "files" then
+    if type(p.files) ~= "table" then
+      bad("params.files (a list) is needed")
+    end
+    out.supportinfo = overview.supportinfo_pick(p.files) or vim.NIL
+    local sessions = {}
+    for i, s in ipairs(overview.sessions(p.files)) do
+      sessions[i] = { start = s.start, finish = s.finish, files = #s.events, artifact = s.artifact }
+    end
+    out.sessions = sessions
+    out.gap_minutes = overview.SESSION_GAP_MINUTES
+  elseif p.op == "card" then
+    if type(p.short) ~= "string" or p.short == "" then
+      bad("params.short is needed")
+    end
+    local card = overview.card(
+      soft_text(blobs, p.meta, "meta"),
+      { short = p.short, area = opt(p.area), state = opt(p.case_state) }
+    )
+    out.rows, out.snow, out.resolve = card.rows, card.snow or vim.NIL, card.resolve or vim.NIL
+    out.problem = card.problem or vim.NIL
+    local state = soft_text(blobs, p.state, "state")
+    if state then
+      local s = overview.state(state)
+      out.state = { file = overview.STATE, parts = s.parts, open = s.open }
+    else
+      out.state = vim.NIL
+    end
+    local task = soft_text(blobs, p.task, "task")
+    out.task = task and { file = overview.TASK, parts = overview.task(task).parts } or vim.NIL
+    local si = soft_text(blobs, p.supportinfo, "supportinfo")
+    if si then
+      local d = overview.versions(si)
+      local function entries(list)
+        local r = {}
+        for i, e in ipairs(list) do
+          r[i] = { name = e.name, version = e.version or vim.NIL }
+        end
+        return r
+      end
+      out.versions = {
+        testsuite = d.testsuite or vim.NIL,
+        tbox_build = d.tbox_build or vim.NIL,
+        api_core = d.api_core or vim.NIL,
+        report_created = d.report_created or vim.NIL,
+        watched = entries(d.watched),
+        unusual = entries(d.unusual),
+      }
+    else
+      out.versions = vim.NIL
+    end
+  else
+    bad("unknown op " .. p.op)
+  end
+  return out
+end
+
 --- The methods of the door. `params` is the decoded `params` of the request, `blobs` the texts handed in beside it.
 local METHODS = {
   hello = function()
@@ -2218,6 +2300,7 @@ local METHODS = {
   cases = cases_of,
   search = search_of,
   knowledge = knowledge_of,
+  overview = overview_of,
   goal = goal_of,
   time_blocks = time_blocks,
   sla = sla_call,

@@ -1349,3 +1349,78 @@ test('the whole case in a tab of its own: replies, notes and research beside the
   await expect(page.locator('#tab-all')).toHaveAttribute('aria-selected', 'true');
   await clean(page, watch);
 });
+
+test('the overview on top of a case: the card, the clocks, the versions, State.md and Task.md in brief, the sessions', async ({ page }) => {
+  await spyOnIndexedDb(page);
+  const snow = 'https://support-hub.tricentis.com/now/x_ttng2_sapresolve_case/0123456789abcdef0123456789abcdef';
+  const resolve = 'https://resolve.sap.com/site#resolve-Display/Incident/002075129400001234_123456_2026';
+  const tree = {
+    '.case.json': JSON.stringify({ case: '123456', year: 2026, title: 'Login\nfails', company: 'Example AG', priority: '2 - High', name: 'Ann Example', links: [snow, resolve, 'https://www.w3.org/2001/XMLSchema'], tags: ['config'] }),
+    'State.md': '# State\n\n## Problem in einem Satz\n\nLogin fails after the update.\n\n## Stand der Bearbeitung\n\nAsked for the agent log.\n\n## Angefordert\n\n| Was | Angefordert | Geliefert |\n| --- | --- | --- |\n| Agent log | 2026-12-01 | |\n',
+    'Task.md': '# Task\n\n## Ziel\n\nLogin works again.\n',
+    'assets/ToscaSupportInfo.txt': [
+      'TCSupportInfo Version 1.2.3',
+      'Tosca Testsuite Version: 25.1.7',
+      'Tbox Home Directory: C:\\Tricentis\\TBox',
+      '',
+      'C:\\Tricentis\\TBox',
+      '    Tricentis.AutomationBase.dll',
+      '    Version: 34.8.0.280 (280)',
+      '    Example_Custom_Controls.dll',
+    ].join('\r\n'),
+  };
+  // two sittings: 09:00 to 09:40, and the support info four hours later
+  const t0 = Date.UTC(2026, 10, 25, 8, 0, 0);
+  const times = { '.case.json': t0, 'State.md': t0 + 20 * 60_000, 'Task.md': t0 + 40 * 60_000, 'assets/ToscaSupportInfo.txt': t0 + 4 * 3_600_000 };
+  await fakeCase(page, { name: '123456', tree, times });
+  const watch = await watchPage(page, 'casedesk.html');
+  await page.goto(pageUrl('casedesk.html'));
+  await expect(page.locator('body')).toHaveAttribute('data-state', 'ready', { timeout: 30_000 });
+  await page.locator('#pick').click();
+
+  const card = page.locator('#overview');
+  await expect(card).toHaveAttribute('aria-busy', 'false');
+  await expect(card.locator('dd[data-key="title"]')).toHaveText('Login fails');
+  await expect(card.locator('dd[data-key="company"]')).toHaveText('Example AG');
+  await expect(card.locator('dd[data-key="name"]')).toHaveText('Ann Example');
+  await expect(card.locator('dd[data-key="priority"]')).toHaveText('2 - High');
+  await expect(card.locator('dd[data-key="links"]')).toHaveText('2');
+  await expect(card.locator('dd[data-key="cause"]')).toHaveText('config');
+  await expect(card.locator('#overview-sla')).toContainText('SLA:');
+  await expect(card.locator('#overview-versions')).toContainText('Testsuite 25.1.7 · TBox 34.8.0.280 (280)');
+  await expect(card.locator('#overview-versions')).toContainText('Example_Custom_Controls.dll');
+  // State.md and Task.md in brief, what is still owed
+  await expect(card.locator('[data-file="State.md"]')).toContainText('Login fails after the update.');
+  await expect(card.locator('[data-file="State.md"]')).toContainText('Agent log (angefordert 2026-12-01)');
+  await expect(card.locator('[data-file="Task.md"]')).toContainText('Login works again.');
+  // the sittings as a bar
+  await expect(card.locator('#overview-sessions li')).toHaveCount(2);
+  await expect(card.locator('#overview-sessions h3')).toHaveText('Arbeitssitzungen (2, mindestens 40m)');
+  // the case's links open in a tab of their own, without a way back to this page
+  for (const [id, url] of [
+    ['#overview-snow', snow],
+    ['#overview-resolve', resolve],
+  ]) {
+    await expect(card.locator(id)).toHaveAttribute('href', url);
+    await expect(card.locator(id)).toHaveAttribute('target', '_blank');
+    await expect(card.locator(id)).toHaveAttribute('rel', 'noopener noreferrer');
+  }
+  // a heading of the brief opens the file in the file view
+  await card.getByRole('button', { name: 'Stand der Bearbeitung', exact: true }).click();
+  await expect(page.locator('#tab-all')).toHaveAttribute('aria-selected', 'true');
+  await expect(page.locator('#asset-preview')).toContainText('Asked for the agent log.');
+  await clean(page, watch);
+});
+
+test('the overview of a case without State.md, Task.md, support info or links: only the card, the logs below as before', async ({ page }) => {
+  const watch = await start(page);
+  await page.locator('#pick').click();
+  const card = page.locator('#overview');
+  await expect(card).toHaveAttribute('aria-busy', 'false');
+  await expect(card.locator('dd[data-key="title"]')).toHaveText('An invented case');
+  await expect(card.locator('[data-file]')).toHaveCount(0);
+  await expect(card.locator('#overview-versions')).toHaveCount(0);
+  await expect(card.locator('footer')).toHaveCount(0);
+  await expect(page.locator('#logs tbody tr')).toHaveCount(5);
+  await clean(page, watch);
+});

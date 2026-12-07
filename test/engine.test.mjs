@@ -16,6 +16,81 @@ import { WebEngine } from '../src/engine.js';
 
 const CATALOG = readFileSync(join(root, 'e2e', 'fixtures', 'log-patterns.conf'), 'utf8');
 
+/** An invented case for the overview: its file times, sidecar, State.md, Task.md and ToscaSupportInfo. */
+const OVERVIEW = (() => {
+  const t0 = 1764572400;
+  const files = [
+    { path: 'Summary.md', mtime: t0 },
+    { path: 'State.md', mtime: t0 + 1200 },
+    { path: 'assets/ToscaSupportInfo.txt', mtime: t0 + 2400 },
+    // a bulk stamp: three files on one second (git pull)
+    { path: 'Task.md', mtime: t0 + 14400 },
+    { path: 'assets/ToscaSupportInfo (2).txt', mtime: t0 + 14400 },
+    { path: 'Research/01_ActivityStream.md', mtime: t0 + 14400 },
+  ];
+  const meta = JSON.stringify({
+    case: '123456',
+    year: 2026,
+    title: 'Login\nfails',
+    company: 'Example AG',
+    priority: '2 - High',
+    tosca_version: '2025.1',
+    name: 'Ann Example',
+    links: [
+      ' https://support-hub.tricentis.com/now/x_ttng2_sapresolve_case/0123456789abcdef0123456789abcdef ',
+      'https://resolve.sap.com/site#resolve-Display/Incident/002075129400001234_123456_2026',
+      'https://www.w3.org/2001/XMLSchema',
+      7,
+    ],
+    tags: [' Config '],
+  });
+  const state = [
+    '# State',
+    '',
+    '## Problem in einem Satz',
+    'Login fails after the update.',
+    '',
+    '## Stand der Bearbeitung',
+    '<!-- what was done -->',
+    'one',
+    'two',
+    'three',
+    'four',
+    'five',
+    '',
+    '## Angefordert',
+    '| Was | Angefordert | Geliefert |',
+    '| --- | --- | --- |',
+    '| Agent log | 2026-12-01 | |',
+    '| Screenshot | 2026-11-30 | 2026-12-02 |',
+  ].join('\r\n');
+  const task = '# Task\n\n## Ziel\n\nLogin works again.\n\n## Ausdrücklich nicht gewollt\n\n- No reinstall.\n';
+  const supportinfo = [
+    'TCSupportInfo Version 1.2.3',
+    'Report created 2026-08-05 12:00:00',
+    'Tosca Testsuite Version: 25.1.7',
+    'Entry Assembly: TCShell.exe',
+    'Tricentis Home Directory: C:\\Tricentis',
+    'Commander Home Directory: C:\\Tricentis\\Commander',
+    'Tbox Home Directory: C:\\Tricentis\\Commander\\TBox',
+    '',
+    'C:\\Tricentis\\Commander\\TBox',
+    '    Tricentis.AutomationBase.dll',
+    '    Version: 34.8.0.280 (280)',
+    '    Tricentis.Automation.Api.Core.dll',
+    '    Version: 34.8.0.280 (280)',
+    '    WebDriver.dll',
+    '    Version: 4.1.0',
+    '    Example_Custom_Controls.dll',
+  ].join('\r\n');
+  return {
+    t0,
+    files,
+    card: { op: 'card', short: '123456', area: 'SAP', case_state: 'Open', meta: 1, state: 2, task: 3, supportinfo: 4 },
+    blobs: [meta, state, task, supportinfo],
+  };
+})();
+
 /**
  * What the page finds below an invented work repo: names, file times (ms) and sidecars (blobs by number, UTF-16 one
  * among them, as a sidecar written by a Windows tool may be). `_archive` is no case, `Gone` no state.
@@ -315,6 +390,67 @@ describe('the door in wasmoon', () => {
     assert.deepEqual([plain.text, plain.left, plain.filled], ['# TBox', false, false]);
     for (const bad of [{}, { op: 'nope' }, { op: 'shown' }, { op: 'names', paths: [] }, { op: 'grep' }, { op: 'copy', path: 'Notes/Credentials/vpn.md', text: 1 }, { op: 'copy', path: 'MyDomains/a.pdf', text: 1 }]) {
       assert.equal(call('knowledge', bad, ['x']).code, 'bad_request', JSON.stringify(bad));
+    }
+  });
+
+  test('overview: the card as :Case info, the versions as :Case versions, the sessions as :Case timeline', () => {
+    const files = ok('overview', { op: 'files', files: OVERVIEW.files });
+    assert.equal(files.supportinfo, 'assets/ToscaSupportInfo (2).txt');
+    // two sittings and a bulk stamp: 09:00-09:40, then 13:00 with three files on one second
+    assert.deepEqual(
+      files.sessions.map((s) => [s.start, s.finish, s.files, s.artifact]),
+      [
+        [OVERVIEW.t0, OVERVIEW.t0 + 2400, 3, false],
+        [OVERVIEW.t0 + 14400, OVERVIEW.t0 + 14400, 3, true],
+      ],
+    );
+    assert.equal(files.gap_minutes, 120);
+    assert.equal(ok('overview', { op: 'files', files: [{ path: 'a.md', mtime: 1 }] }).supportinfo, null);
+
+    const card = ok('overview', OVERVIEW.card, OVERVIEW.blobs);
+    const row = (key) => card.rows.find((r) => r.key === key)?.value;
+    assert.equal(row('case'), '123456 (SAP0000 123456 2026)');
+    assert.equal(row('state'), 'Open');
+    assert.equal(row('title'), 'Login fails');
+    assert.equal(row('name'), 'Ann Example');
+    assert.equal(row('notes'), '—');
+    // the w3.org namespace is extractor junk, not a link
+    assert.equal(row('links'), '2');
+    assert.equal(row('cause'), 'config');
+    assert.equal(card.rows.some((r) => r.key === 'outcome'), false);
+    assert.match(card.snow, /^https:\/\/support-hub\.tricentis\.com\//);
+    assert.match(card.resolve, /^https:\/\/resolve\.sap\.com\//);
+    assert.equal(card.problem, null);
+    assert.equal(card.state.file, 'State.md');
+    assert.deepEqual(
+      card.state.parts.map((p) => [p.heading, p.line, p.lines, p.more]),
+      [
+        ['Problem in einem Satz', 3, ['Login fails after the update.'], 0],
+        ['Stand der Bearbeitung', 6, ['one', 'two', 'three', 'four'], 1],
+      ],
+    );
+    assert.deepEqual(card.state.open, [{ what: 'Agent log', requested: '2026-12-01' }]);
+    assert.deepEqual(
+      card.task.parts.map((p) => [p.heading, p.lines]),
+      [
+        ['Ziel', ['Login works again.']],
+        ['Ausdrücklich nicht gewollt', ['No reinstall.']],
+      ],
+    );
+    assert.deepEqual(
+      [card.versions.testsuite, card.versions.tbox_build, card.versions.api_core],
+      ['25.1.7', '34.8.0.280 (280)', '34.8.0.280 (280)'],
+    );
+    assert.deepEqual(card.versions.watched, [{ name: 'WebDriver.dll', version: '4.1.0' }]);
+    assert.deepEqual(card.versions.unusual, [{ name: 'Example_Custom_Controls.dll', version: null }]);
+
+    // no files of the case: an empty card, no parts, no versions
+    const bare = ok('overview', { op: 'card', short: '7', area: 'CS' });
+    assert.equal(bare.rows.find((r) => r.key === 'case').value, '7');
+    assert.deepEqual([bare.state, bare.task, bare.versions, bare.snow, bare.resolve, bare.problem], [null, null, null, null, null, null]);
+    assert.equal(ok('overview', { op: 'card', short: '7', meta: 1 }, ['[1]']).problem, 'the sidecar is no JSON object');
+    for (const bad of [{}, { op: 'nope' }, { op: 'files' }, { op: 'card' }, { op: 'card', short: '' }]) {
+      assert.equal(call('overview', bad).code, 'bad_request', JSON.stringify(bad));
     }
   });
 
@@ -1022,6 +1158,9 @@ function scenario() {
   calls.push({ method: 'search', params: { op: 'readable', paths: ['a.md', 'assets/b.log'], assets: true } });
   calls.push({ method: 'search', params: { op: 'names', pattern: 'AGENT', paths: ['assets/agent.log', 'b.md'] } });
   calls.push({ method: 'search', params: { op: 'grep', pattern: 'needle', files: SEARCH_FILES.files }, blobs: SEARCH_FILES.blobs });
+  calls.push({ method: 'overview', params: { op: 'files', files: OVERVIEW.files } });
+  calls.push({ method: 'overview', params: OVERVIEW.card, blobs: OVERVIEW.blobs });
+  calls.push({ method: 'overview', params: { op: 'card', short: '7', area: 'CS' } });
   calls.push({ method: 'stream_files', params: { names: ['01_ActivityStream.md', '01_ActivityStream.mapping.md'] } });
   calls.push({ method: 'stream_view', params: { stream: 1, mapping: 2 }, blobs: [STREAM, MAPPING] });
   calls.push({ method: 'file_rule', params: { op: 'new', name: 'Notiz', kind: 'markdown', taken: ['Notiz.md', 'notiz-2.md'] } });

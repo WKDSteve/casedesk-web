@@ -155,13 +155,13 @@ export function formatDuration(seconds) {
   return sign + parts.join(' ');
 }
 
-const pad2 = (n) => String(n).padStart(2, '0');
+const slaPad2 = (n) => String(n).padStart(2, '0');
 
 /** `31.03.` or `31.03. 14:05` of an epoch in the browser's zone, as Neovim writes `%d.%m.` and `%d.%m. %H:%M`. */
 export function formatAt(epoch, withTime) {
   const d = new Date(epoch * 1000);
-  const day = `${pad2(d.getDate())}.${pad2(d.getMonth() + 1)}.`;
-  return withTime ? `${day} ${pad2(d.getHours())}:${pad2(d.getMinutes())}` : day;
+  const day = `${slaPad2(d.getDate())}.${slaPad2(d.getMonth() + 1)}.`;
+  return withTime ? `${day} ${slaPad2(d.getHours())}:${slaPad2(d.getMinutes())}` : day;
 }
 
 /** A time of the columns *Kunde* and *Gesendet*: `31.03. 14:05`, or `-` without one (as Neovim writes it). */
