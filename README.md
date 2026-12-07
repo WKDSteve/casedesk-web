@@ -393,7 +393,10 @@ The side bar on the right groups the rows of the view (after filters): **Fehler*
 **Lücken**, **Wiederholungen** and, with a catalog, **Bekannt**, each known message with its explanation, its links
 (a URL opens in a new tab, `case:` names a case), its task and ticket when the catalog names them (the task by
 its id: the browser has no task vault) and the rows it matches. A click jumps to the row. Drag the edge to
-widen it; the page keeps the width.
+widen it; the page keeps the width. While a file of the case or of the knowledge is on show (and no log), the bar lists
+the file's links: those of a drawn document (a link to a file beside it does what it does in the document, an address
+opens in a new tab) or the `http(s)` addresses of a text, each target once. The button at its top (`»`/`«`) folds the
+bar to a strip and opens it again, as *Ansicht → Seitenleiste* does; the page keeps it folded across files and visits.
 
 Keys as in Neovim (`g?` lists them):
 

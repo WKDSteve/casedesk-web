@@ -73,6 +73,7 @@ const st = {
   settings: loadSettings(),
   folder: null, // { handle, name, caseName, logs: [{ path, handle }], dir }
   open: null, // { paths, summary, files: [{ path, handle }] }
+  docLinks: null, // the links of the file in the preview, for the side bar: { name, links } (setDocLinks)
   filters: [],
   timeOverride: null, // 'utc' while a merged view shows UTC without the setting saying so
   catalog: null, // { handle, name, text?, permission }
@@ -210,7 +211,13 @@ function layout() {
       { class: 'workspace', id: 'workspace' },
       h('section', { id: 'log', class: 'log', tabindex: '0', role: 'tree', 'aria-label': 'Lesekopie' }),
       h('div', { id: 'splitter', class: 'splitter', role: 'separator', 'aria-orientation': 'vertical', 'aria-label': 'Breite der Seitenleiste', tabindex: '0' }),
-      h('aside', { id: 'sidebar', class: 'sidebar', 'aria-label': 'Treffer' }),
+      // folded, the bar keeps a strip with its button: one click brings it back, whatever the view
+      h(
+        'aside',
+        { id: 'sidebar', class: 'sidebar', 'aria-label': 'Treffer' },
+        h('button', { type: 'button', id: 'side-toggle', class: 'side-toggle', 'aria-controls': 'side-body', onclick: () => toggleSidebar() }),
+        h('div', { id: 'side-body', class: 'side-body' }),
+      ),
     ),
     h('footer', { id: 'status', class: 'status' }),
     h('dialog', { id: 'dialog', class: 'dialog' }),
@@ -244,9 +251,15 @@ function layout() {
 }
 
 function applySidebar() {
-  const side = $('sidebar');
-  side.hidden = !st.settings.sidebar;
-  $('splitter').hidden = !st.settings.sidebar;
+  const open = st.settings.sidebar;
+  $('sidebar').classList.toggle('collapsed', !open);
+  $('side-body').hidden = !open;
+  $('splitter').hidden = !open;
+  const toggle = $('side-toggle');
+  toggle.setAttribute('aria-expanded', String(open));
+  toggle.setAttribute('aria-label', open ? 'Seitenleiste einklappen' : 'Seitenleiste ausklappen');
+  toggle.title = open ? 'Seitenleiste einklappen' : 'Seitenleiste ausklappen (Treffer, Links)';
+  toggle.textContent = open ? '»' : '«';
   setSidebarWidth(st.settings.sidebarWidth);
 }
 
@@ -257,7 +270,8 @@ function setSidebarWidth(w) {
   const max = Math.max(SIDE_MIN, window.innerWidth - 300);
   const width = Math.round(Math.max(SIDE_MIN, Math.min(max, w)));
   st.settings.sidebarWidth = width;
-  $('sidebar').style.width = width + 'px';
+  // folded, the strip is as wide as its button; the width stays for when it opens
+  $('sidebar').style.width = st.settings.sidebar ? width + 'px' : '';
   const bar = $('splitter');
   bar.setAttribute('aria-valuemin', String(SIDE_MIN));
   bar.setAttribute('aria-valuemax', String(max));
@@ -1095,6 +1109,8 @@ function dropPreview() {
   previewUrl = null;
   for (const u of previewUrls) URL.revokeObjectURL(u);
   previewUrls = [];
+  // the next view says its own links (showPaneLinks); the side bar is drawn by whoever draws next
+  st.docLinks = null;
 }
 
 /**
@@ -1301,6 +1317,7 @@ async function previewAsset(e, section, button, { replace = false, virtual = nul
       previewUrls = [];
       if (rendered && view) target.replaceChildren(...docNodes(view, { entry: e, section }));
       else target.replaceChildren(h('pre', { class: 'asset-text', translate: 'no' }, text));
+      if (target.isConnected) showPaneLinks(pane, e.path);
     };
     if (view) {
       out.push(
@@ -1329,6 +1346,7 @@ async function previewAsset(e, section, button, { replace = false, virtual = nul
     out.push(h('p', { class: 'hint' }, 'Keine Vorschau für diese Art: Kopie speichern.'));
   }
   pane.replaceChildren(...out);
+  showPaneLinks(pane, e.path);
 }
 
 // ── zips of the case ─────────────────────────────────────────────────────────────────────────────────────────────
@@ -2904,6 +2922,7 @@ async function knowPreview(e, button = null, mark = null) {
       // the pictures of a document: files of the same area, by their path from it
       if (rendered && view) target.replaceChildren(...docNodes(view, { entry: e, entries: area?.entries ?? [] }));
       else target.replaceChildren(h('pre', { class: 'asset-text', translate: 'no' }, text));
+      if (target.isConnected) showPaneLinks(pane, e.path);
     };
     if (view) {
       out.push(
@@ -2923,6 +2942,7 @@ async function knowPreview(e, button = null, mark = null) {
     out.push(h('p', { class: 'hint' }, 'Keine Vorschau für diese Art: Kopie speichern.'));
   }
   pane.replaceChildren(...out);
+  showPaneLinks(pane, e.path);
   if (mark && mark.mode !== 're') markInPreview(mark.pattern, mark.mode === 'exact', mark.nth);
 }
 
@@ -6379,10 +6399,14 @@ function closeAll() {
 }
 
 function renderSidebar() {
-  const side = $('sidebar');
+  const side = $('side-body');
   if (!side) return;
+  if ((!st.open || !st.groups) && st.docLinks) {
+    side.replaceChildren(docLinksPanel(st.docLinks));
+    return;
+  }
   if (!st.open || !st.groups) {
-    side.replaceChildren(h('div', { class: 'side-empty' }, h('h2', {}, 'Treffer'), h('p', { class: 'hint' }, 'Ein Log öffnen, dann stehen hier Fehler, Warnungen, Exceptions, Lücken, Wiederholungen und bekannte Meldungen.')));
+    side.replaceChildren(h('div', { class: 'side-empty' }, h('h2', {}, 'Treffer'), h('p', { class: 'hint' }, 'Ein Log öffnen, dann stehen hier Fehler, Warnungen, Exceptions, Lücken, Wiederholungen und bekannte Meldungen. Beim Ansehen einer Datei stehen hier ihre Links.')));
     return;
   }
   const out = [h('h2', {}, 'Treffer')];
@@ -6406,6 +6430,67 @@ function renderSidebar() {
     out.push(details);
   }
   side.replaceChildren(...out);
+}
+
+/**
+ * The links of the file on show, for the side bar: those of a drawn document (Markdown, Word, PowerPoint) taken from the
+ * drawing, so a click does what a click in the document does; the `http(s)` addresses of a text. `null` clears them.
+ * @param {string | null} name
+ * @param {{ box?: Element, text?: string }} from
+ */
+function setDocLinks(name, { box = null, text = null } = {}) {
+  if (name === null) {
+    st.docLinks = null;
+    return renderSidebar();
+  }
+  const links = [];
+  const seen = new Set();
+  const add = (key, link) => {
+    if (seen.has(key)) return;
+    seen.add(key);
+    links.push(link);
+  };
+  if (box) {
+    for (const a of box.querySelectorAll('a')) {
+      const label = a.textContent.trim() || a.title || a.getAttribute('href');
+      // each target once, under the label it has first
+      if (a.classList.contains('doc-ref')) add(`ref ${a.title}`, { text: label, target: a.title, follow: () => a.click() });
+      else if (a.getAttribute('href')) add(`href ${a.getAttribute('href')}`, { text: label, href: a.getAttribute('href') });
+    }
+  }
+  if (text) {
+    for (const m of text.matchAll(/https?:\/\/[^\s<>"'`)\]]+/g)) {
+      // the sentence's comma or full stop after an address is not part of it
+      const url = m[0].replace(/[.,;:!?]+$/, '');
+      add(`href ${url}`, { text: url, href: url });
+    }
+  }
+  st.docLinks = { name, links };
+  renderSidebar();
+}
+
+/** The links of the file the preview `pane` shows: its drawn document, else the addresses of its text. */
+function showPaneLinks(pane, path) {
+  setDocLinks(path, { box: pane.querySelector('.doc-body'), text: pane.querySelector('pre.asset-text')?.textContent ?? null });
+}
+
+function docLinksPanel(d) {
+  const items = d.links.map((l) =>
+    h(
+      'li',
+      {},
+      l.href
+        ? h('a', { href: l.href, target: '_blank', rel: 'noopener noreferrer', translate: 'no', title: l.href }, l.text)
+        : h('button', { type: 'button', class: 'jump', translate: 'no', title: l.target, onclick: () => l.follow() }, l.text),
+    ),
+  );
+  return h(
+    'div',
+    { class: 'doc-links', id: 'doc-links' },
+    h('h2', {}, `Links (${num(d.links.length)})`),
+    h('p', { class: 'hint', translate: 'no' }, d.name),
+    items.length ? h('ul', {}, items) : h('p', { class: 'hint' }, 'Die Datei enthält keine Links.'),
+  );
 }
 
 function jumpButton(id, label) {
