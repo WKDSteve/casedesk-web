@@ -432,8 +432,34 @@ mark.plain {
 }
 
 #search-progress,
-#fp-progress {
+#fp-progress,
+#sim-progress {
   inline-size: 100%;
+}
+
+/* similar cases and their solutions: two parts, each case on its own line with the reason it is listed */
+.similar {
+  max-inline-size: 80ch;
+  overflow-wrap: anywhere;
+}
+
+.similar section + section {
+  margin-block-start: 12px;
+}
+
+.similar h3 {
+  margin: 0 0 4px;
+  font-size: inherit;
+}
+
+/* the label above the field, as the forms guide asks */
+#sim-solutions-form label {
+  display: block;
+  margin-block-end: 2px;
+}
+
+#sim-query {
+  inline-size: min(100%, 50ch);
 }
 
 /* the same error messages in other cases: a fingerprint, then the cases that carry it and where */

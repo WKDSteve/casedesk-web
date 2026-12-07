@@ -722,6 +722,73 @@ test('the same error messages in other cases: of an entry and of the log, the to
   for (const w of writes) for (const s of ['RdpConnectionException', 'SharedError', 'Anmeldung']) expect(w.json).not.toContain(s);
 });
 
+/** Invented cases for the similar cases: two about one Fiori problem, one about the DEX agent, one about a printer. */
+function similarWork() {
+  return {
+    [`${SAP}/Open/1268054/.case.json`]: JSON.stringify({ title: 'Unmapped Control nach Fiori Update' }),
+    [`${SAP}/Open/1268054/Summary.md`]: 'Nach dem Fiori Update meldet der Browser Chrome ein Unmapped Control, Steuerelement nicht erkannt, Tabelle leer.',
+    [`${SAP}/Open/1268055/.case.json`]: JSON.stringify({ title: 'Fiori Unmapped Control' }),
+    [`${SAP}/Open/1268055/Notes.md`]: 'Unmapped Control im Fiori Launchpad, Steuerelement Tabelle nicht erkannt, Browser Chrome.',
+    [`${SAP}/Open/1268055/Solution/Solution.md`]: '# 1268055 Solution\n\n## Status\nGelöst\n\n## Lösung\nXScan neu installiert\n\n## Schlagworte\nUnmapped Control, Fiori',
+    [`${SAP}/Closed/1100000/.case.json`]: JSON.stringify({ title: 'DEX agent startet nicht' }),
+    [`${SAP}/Closed/1100000/Summary.md`]: 'Der Team agent startet nicht, GPO blockiert die unattended Ausfuehrung des Dienstes.',
+    [`${SAP}/Closed/1100000/Solution.md`]: '## Status\nWorkaround\n\n## Lösung\nGPO Ausnahme fuer den Distributed Execution agent gesetzt',
+    [`${SAP}/Closed/1100001/.case.json`]: JSON.stringify({ title: 'Drucker druckt nicht' }),
+    [`${SAP}/Closed/1100001/Summary.md`]: 'Drucker im Werk druckt leere Seiten seit dem Treiber Wechsel, Warteschlange haengt.',
+    [`${SAP}/Closed/1100001/Solution/UNCONFIRMED-Solution.md`]: '## Lösung\nDrucker Treiber neu installiert',
+  };
+}
+
+test('similar cases and their solutions from the overview: the reasons, the solution of a case, a search; a click opens the file', async ({ page }) => {
+  await spyOnIndexedDb(page);
+  await fakeCase(page, { name: 'WKDBook-Tricentis', tree: similarWork() });
+  const watch = await watchPage(page, 'casedesk.html');
+  await page.goto(pageUrl('casedesk.html'));
+  await expect(page.locator('body')).toHaveAttribute('data-state', 'ready', { timeout: 30_000 });
+  await page.locator('#pick-work').click();
+  await expect(page.locator('#recent-cases > li')).toHaveCount(4);
+  await page.locator('#cases-SAP').click();
+  await page.locator('.caselist').getByRole('button', { name: '1268054', exact: true }).click();
+  await expect(page.locator('#overview')).toHaveAttribute('aria-busy', 'false');
+  await page.locator('#overview-similar').click();
+
+  // the other Fiori case first, with the terms it shares and its solution; the printer case shares nothing
+  await expect(page.locator('#sim-status')).toHaveText(/^4 Fälle gelesen/);
+  const similar = page.locator('#sim-cases > li');
+  await expect(similar).toHaveCount(1);
+  await expect(similar.first().locator('.link').first()).toHaveText('1268055');
+  await expect(similar.first().locator('.sim-terms')).toContainText('unmapped');
+  await expect(similar.first().locator('.sim-solution')).toHaveText('Solution/Solution.md');
+
+  // the solutions for the title of the case: the Fiori one; a synonym finds the DEX case; an unconfirmed is marked
+  const solutions = page.locator('#sim-solutions > li');
+  await expect(page.locator('#sim-query')).toHaveValue('Unmapped Control nach Fiori Update');
+  await expect(solutions.first().locator('.sim-solution')).toHaveText('Solution/Solution.md');
+  await expect(solutions.first()).toContainText('1268055');
+  await page.locator('#sim-query').fill('dex agent');
+  await page.locator('#sim-solutions-run').click();
+  await expect(solutions).toHaveCount(1);
+  await expect(solutions.first()).toContainText('1100000');
+  await expect(solutions.first().locator('.sim-solution')).toHaveText('Solution.md');
+  await page.locator('#sim-query').fill('Drucker Treiber');
+  await page.locator('#sim-solutions-run').click();
+  await expect(solutions.first().locator('.sim-unconfirmed')).toHaveText(' · unbestätigt');
+  await expect(solutions.first().locator('.sim-solution')).toHaveText('Solution/UNCONFIRMED-Solution.md');
+  await page.locator('#sim-query').fill('nichts davon');
+  await page.locator('#sim-solutions-run').click();
+  await expect(page.locator('#sim-solutions-none')).toHaveText('Keine Lösung passt.');
+
+  // the solution of the similar case opens in its case
+  await similar.first().locator('.sim-solution').click();
+  await expect(page.locator('#dialog')).not.toBeVisible();
+  await expect(page.locator('#where')).toHaveText('1268055');
+  await expect(page.locator('#asset-preview h2')).toHaveText('Solution/Solution.md');
+
+  // kept: no title, no term
+  const writes = await clean(page, watch);
+  for (const w of writes) for (const s of ['Unmapped', 'unmapped', 'Fiori', 'Drucker']) expect(w.json).not.toContain(s);
+});
+
 /** The text on the clipboard, its line ends as LF: the clipboard of Windows gives back CRLF for what was written. */
 async function clipText(page: Page): Promise<string> {
   return (await page.evaluate(() => navigator.clipboard.readText())).replaceAll('\r\n', '\n');

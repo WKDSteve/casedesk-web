@@ -2318,6 +2318,98 @@ local function fingerprints_of(p, blobs)
   return out
 end
 
+--- The lexical searches over the cases (`casedesk.web.similar`, the rules of `:Case similar` and `:Cases
+--- solutions`, with the shipped synonyms): `op` is `case` (what the searches need of one case, from its sidecar
+--- `meta` and its files, each `{ path, text = blob }`: the term counts `tf`, the title, and its solution file parsed),
+--- `rank` (the cases most like case `id` among `cases`, each `{ id, tf }`; `n` hits, default 5) or `solutions` (the
+--- solutions for `query` among `cases`, each `{ id, short, title, keywords, text, unconfirmed }`). Scores go out as
+--- whole per mille: the order is the core's, the number only for showing.
+---@param p table
+---@param blobs string[]
+---@return table
+local function similar_of(p, blobs)
+  if type(p) ~= "table" or type(p.op) ~= "string" then
+    bad("params.op is needed")
+  end
+  local core = require("casedesk.web.similar")
+  local out = { kind = "casedesk-web.similar", schema = M.SCHEMA, op = p.op }
+  if p.op == "case" then
+    if type(p.files) ~= "table" then
+      bad("params.files (a list) is needed")
+    end
+    local files = {}
+    for i, f in ipairs(p.files) do
+      if type(f) ~= "table" or type(f.path) ~= "string" then
+        bad(("files[%d] must be { path, text }"):format(i))
+      end
+      files[i] = { path = f.path, text = (blob(blobs, f.text, "files[" .. i .. "].text", true)) }
+    end
+    local title = ""
+    if p.meta ~= nil then
+      local search = require("casedesk.web.search")
+      title = search.comparable(search.decode((blob(blobs, p.meta, "meta", true))), "title") or ""
+    end
+    local parts = core.case_parts(title, files)
+    out.title = title
+    out.tf = parts.tf
+    out.solution = parts.solution or vim.NIL
+  elseif p.op == "rank" then
+    if type(p.cases) ~= "table" or type(p.id) ~= "string" then
+      bad("params.cases (a list) and params.id are needed")
+    end
+    local docs = {}
+    for _, c in ipairs(p.cases) do
+      if type(c) == "table" and type(c.id) == "string" then
+        docs[#docs + 1] = { id = c.id, tf = type(c.tf) == "table" and c.tf or {} }
+      end
+    end
+    local hits, err, terms = core.rank(docs, p.id, type(p.n) == "number" and math.floor(p.n) or 5)
+    local list = {}
+    for i, h in ipairs(hits) do
+      list[i] = { id = h.id, permille = math.floor(h.score * 1000 + 0.5), terms = h.terms }
+    end
+    out.hits = list
+    out.error = err or vim.NIL
+    out.terms = terms or vim.NIL
+    out.min_terms = core.MIN_DOC_TERMS
+  elseif p.op == "solutions" then
+    if type(p.cases) ~= "table" then
+      bad("params.cases (a list) is needed")
+    end
+    local docs = {}
+    for _, c in ipairs(p.cases) do
+      if type(c) == "table" and type(c.id) == "string" and type(c.text) == "string" then
+        docs[#docs + 1] = {
+          id = c.id,
+          short = type(c.short) == "string" and c.short or nil,
+          title = type(c.title) == "string" and c.title or "",
+          keywords = type(c.keywords) == "table" and c.keywords or {},
+          text = c.text,
+          unconfirmed = c.unconfirmed == true,
+        }
+      end
+    end
+    local hits, err =
+      core.search_solutions(docs, opt(p.query), core.synonym_rules(core.DEFAULT_SYNONYMS))
+    local list = {}
+    for i, h in ipairs(hits) do
+      list[i] = {
+        id = h.id,
+        terms = h.terms,
+        matched = h.matched,
+        wanted = h.wanted,
+        phrase = h.phrase,
+        unconfirmed = h.unconfirmed,
+      }
+    end
+    out.hits = list
+    out.error = err or vim.NIL
+  else
+    bad("unknown op " .. p.op)
+  end
+  return out
+end
+
 --- The methods of the door. `params` is the decoded `params` of the request, `blobs` the texts handed in beside it.
 local METHODS = {
   hello = function()
@@ -2364,6 +2456,7 @@ local METHODS = {
   knowledge = knowledge_of,
   overview = overview_of,
   fingerprints = fingerprints_of,
+  similar = similar_of,
   goal = goal_of,
   time_blocks = time_blocks,
   sla = sla_call,

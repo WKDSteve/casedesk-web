@@ -1,4 +1,4 @@
 # The Lua sources the pages carry: casedesk.nvim and lib.nvim at these commits (both on origin/main of their
 # repositories). build/bundle.mjs reads them from the git objects of these commits, never from a working tree.
-casedesk_commit = 6a820c7348f9a3026df21871a6224b4908b15e8f
+casedesk_commit = 1b7de004c0e2f3cc9d7fff6788693b4ffa85aaff
 lib_commit = bce6284e2af08931109af80a397402b7761a5eed

@@ -80,5 +80,8 @@ return {
     -- e2e/app.spec.ts covers the fingerprints on invented cases; which real cases share an error is only known there
     "Log in anderen Fällen … on a real log with an exception: the cases and fingerprints are those :Case fingerprint "
       .. "lists for that case, a place opens its file with the fingerprint marked",
+    -- e2e/app.spec.ts covers the similar cases on invented cases; the real ranking is only known on the work repo
+    "Ähnliche Fälle und Lösungen … on three real cases: the cases, their order and the shared terms are those "
+      .. ":Case similar shows, a search finds the same solutions as :Cases solutions <query>",
   },
 }

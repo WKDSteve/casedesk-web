@@ -130,6 +130,20 @@ their logs. A fingerprint in more than a fifth of the cases (at least five) is t
 apart. The cases are read once per work repo; *Fälle neu lesen* reads them again. The rule and the cut-off come from
 casedesk.nvim's core (`casedesk.web.fingerprints`).
 
+### Similar cases and their solutions
+
+On a case of the work repo, *Ähnliche Fälle und Lösungen …* (in the footer of its overview) lists, as `:Case similar`
+does in Neovim, the five other cases whose title, `Summary.md` and `Notes.md` share the most distinctive words with
+this one (TF-IDF, so a word nearly every case uses counts for almost nothing), each with its similarity and the terms
+it shares, and its solution file when it has one. Below, *Lösungen* searches the solutions of all cases as
+`:Cases solutions` does, starting with the title of the case: words of `## Schlagworte` and of the title count more, an
+unconfirmed solution (`UNCONFIRMED-…`) less, and it is marked. A click on a case opens it, a click on a solution opens
+that file in its case. The matching is by words, not by meaning; names for the same thing (`DEX agent`, `Team agent`)
+are folded as Neovim's `synonyms` default does. The cases are read once per work repo (*Fälle neu lesen* reads them
+again) and kept in the page's memory only. The tokens, the weighting, which file is a case's solution and the order
+come from casedesk.nvim's core (`casedesk.web.similar`). The shared collection under `Cases/Solutions` is not searched,
+as `:Cases solutions` does not search it either.
+
 ### The knowledge of the work repo
 
 *Wissen …* (on the start page and in the *Datei* menu, once the work repo is chosen) shows what lies beside the cases:

@@ -36,6 +36,40 @@ const FP = (() => {
   };
 })();
 
+/** Invented cases for the lexical searches: the files of one case, the term counts of four, and three solutions. */
+const SIM = (() => {
+  const eight = Object.fromEntries(['alpha', 'bravo', 'charlie', 'delta', 'echo', 'foxtrot', 'golf', 'hotel'].map((t) => [t, 1]));
+  return {
+    case: {
+      op: 'case',
+      meta: 1,
+      files: [
+        { path: 'Summary.md', text: 2 },
+        { path: 'Solution/Solution.md', text: 3 },
+        { path: 'Solution/DRAFT-Solution.md', text: 4 },
+        { path: 'assets/a.log', text: 5 },
+      ],
+    },
+    caseBlobs: [
+      JSON.stringify({ case: '100001', title: 'Unmapped Control' }),
+      'Unmapped Control seit Update, der DEX agent',
+      '# 100001 Solution\n\n## Status\nGelöst\n\n## Lösung\nXScan neu installiert\n\n## Schlagworte\nUnmapped Control, Fiori',
+      '## Lösung\nein Entwurf',
+      'LogOnlyException',
+    ],
+    rank: { op: 'rank', id: 'c', n: 5, cases: [{ id: 'c', tf: eight }, { id: 'b', tf: eight }, { id: 'a', tf: eight }, { id: 'z', tf: { other: 1 } }] },
+    solutions: (query) => ({
+      op: 'solutions',
+      query,
+      cases: [
+        { id: 'S/1', short: '1', title: 'Fiori', keywords: ['Unmapped Control'], text: 'XScan neu installiert', unconfirmed: false },
+        { id: 'S/2', short: '2', title: 'GPO', keywords: [], text: 'GPO Ausnahme gesetzt', unconfirmed: true },
+        { id: 'S/3', short: '3', title: 'Agent', keywords: [], text: 'Team agent neu gestartet', unconfirmed: false },
+      ],
+    }),
+  };
+})();
+
 /** An invented case for the overview: its file times, sidecar, State.md, Task.md and ToscaSupportInfo. */
 const OVERVIEW = (() => {
   const t0 = 1764572400;
@@ -495,6 +529,45 @@ describe('the door in wasmoon', () => {
     assert.deepEqual([none.matches, none.common], [[], []]);
     for (const bad of [{}, { op: 'nope' }, { op: 'text' }, { op: 'case' }, { op: 'case', files: [{ path: 1 }] }, { op: 'lookup', cases: [] }, { op: 'entry' }]) {
       assert.equal(call('fingerprints', bad).code, 'bad_request', JSON.stringify(bad));
+    }
+  });
+
+  test('similar: a case from its files, the cases most like one as :Case similar, the solutions as :Cases solutions', () => {
+    // the title from the sidecar, once in the text and boosted; the synonyms folded; a log does not count
+    const c = ok('similar', SIM.case, SIM.caseBlobs);
+    assert.equal(c.title, 'Unmapped Control');
+    assert.deepEqual(c.tf, { unmapped: 4, control: 4, seit: 1, update: 1, distributed: 1, execution: 1, agent: 1 });
+    // the canonical solution file wins over a draft beside it
+    assert.deepEqual(c.solution, {
+      path: 'Solution/Solution.md',
+      canonical: true,
+      status: 'Gelöst',
+      keywords: ['Unmapped Control', 'Fiori'],
+      text: 'Status\nGelöst\n\nLösung\nXScan neu installiert\n\nSchlagworte\nUnmapped Control, Fiori',
+      unconfirmed: false,
+    });
+    assert.equal(ok('similar', { op: 'case', files: [{ path: 'Summary.md', text: 1 }] }, ['x']).solution, null);
+    // a tie goes by id; the score as whole per mille, the reasons the first five shared terms
+    const r = ok('similar', SIM.rank);
+    assert.deepEqual(r.hits, [
+      { id: 'a', permille: 1000, terms: ['alpha', 'bravo', 'charlie', 'delta', 'echo'] },
+      { id: 'b', permille: 1000, terms: ['alpha', 'bravo', 'charlie', 'delta', 'echo'] },
+    ]);
+    assert.equal(r.error, null);
+    const thin = ok('similar', { ...SIM.rank, id: 'z' });
+    assert.deepEqual([thin.hits, thin.error, thin.terms, thin.min_terms], [[], 'thin', 1, 8]);
+    assert.equal(ok('similar', { ...SIM.rank, id: 'nope' }).error, 'unknown');
+    // the solutions: the keywords count, an unconfirmed one is marked, a synonym of the query finds its variant
+    const s = ok('similar', SIM.solutions('unmapped control'));
+    // both terms weigh the same: a tie goes by the term
+    assert.deepEqual(s.hits, [{ id: 'S/1', terms: ['control', 'unmapped'], matched: 2, wanted: 2, phrase: false, unconfirmed: false }]);
+    assert.deepEqual(ok('similar', SIM.solutions('GPO')).hits.map((x) => [x.id, x.unconfirmed]), [['S/2', true]]);
+    const dex = ok('similar', SIM.solutions('DEX agent')).hits;
+    assert.deepEqual([dex[0].id, dex[0].matched, dex[0].wanted], ['S/3', 3, 3]);
+    assert.deepEqual(ok('similar', SIM.solutions('')).hits.map((x) => x.id), ['S/1', 'S/2', 'S/3']);
+    assert.equal(ok('similar', { op: 'solutions', cases: [], query: 'x' }).error, 'none');
+    for (const bad of [{}, { op: 'nope' }, { op: 'case' }, { op: 'case', files: [{ path: 1 }] }, { op: 'rank', cases: [] }, { op: 'solutions' }]) {
+      assert.equal(call('similar', bad).code, 'bad_request', JSON.stringify(bad));
     }
   });
 
@@ -1208,6 +1281,10 @@ function scenario() {
   calls.push({ method: 'fingerprints', params: { op: 'text', text: FP.log } });
   calls.push({ method: 'fingerprints', params: FP.case, blobs: FP.caseBlobs });
   calls.push({ method: 'fingerprints', params: FP.lookup });
+  calls.push({ method: 'similar', params: SIM.case, blobs: SIM.caseBlobs });
+  calls.push({ method: 'similar', params: SIM.rank });
+  calls.push({ method: 'similar', params: SIM.solutions('unmapped control') });
+  calls.push({ method: 'similar', params: SIM.solutions('DEX agent') });
   calls.push({ method: 'stream_files', params: { names: ['01_ActivityStream.md', '01_ActivityStream.mapping.md'] } });
   calls.push({ method: 'stream_view', params: { stream: 1, mapping: 2 }, blobs: [STREAM, MAPPING] });
   calls.push({ method: 'file_rule', params: { op: 'new', name: 'Notiz', kind: 'markdown', taken: ['Notiz.md', 'notiz-2.md'] } });
