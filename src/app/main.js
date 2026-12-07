@@ -1265,6 +1265,12 @@ async function previewAsset(e, section, button, { replace = false, virtual = nul
   const known = !virtual && section === 'assets' && st.folder?.assets ? st.folder.logs.find((l) => l.path === e.path) : null;
   const log = known ?? (kind === 'text' && !/\.(md|markdown)$/i.test(e.name) ? { path: e.path, handle: e.handle } : null);
   if (log) actions.append(h('button', { type: 'button', id: 'as-log', onclick: () => openLogs([log]) }, 'Im Log-Viewer öffnen'));
+  // the file in a window over the view, or the file view in a tab of its own (a file out of a zip is no file of the case)
+  if (!virtual && (kind === 'text' || kind === 'image')) actions.append(h('button', { type: 'button', id: 'as-window', onclick: () => openFileWindow(e, section) }, 'Im Fenster öffnen'));
+  if (!virtual && section !== 'trash' && st.folder) {
+    const state = readNavState({ cd: NAV_VERSION, view: 'assets', section, file: e.path, folder: st.folder.id ?? null, token: st.folder.token ?? null, ident: st.folder.case ?? null });
+    if (state) actions.append(h('button', { type: 'button', id: 'as-own-tab', title: 'Die Dateiansicht mit dieser Datei in einem neuen Tab', onclick: () => openInOwnTab(state) }, 'In eigenem Tab öffnen'));
+  }
   if (kind === 'pdf') {
     actions.append(
       h(
@@ -1753,6 +1759,8 @@ async function followRef(ref, ctx, from) {
   if (inCase !== null && f && !ctx.workPath) {
     const hit = list(f.all).find((x) => x.kind === 'file' && x.path === inCase);
     if (!hit) return say(`Link: ${inCase} gibt es im Fall nicht`);
+    // from a window over the view: the window goes, the file view under it shows the target
+    if (from?.closest('dialog')?.open) $('dialog').close();
     showAssets('all');
     const button = [...document.querySelectorAll('#tree li.file')].find((li) => li.dataset.path === inCase)?.querySelector('button') ?? null;
     await previewAsset(hit, 'all', button);
@@ -1812,6 +1820,36 @@ async function openWorkDoc(path, anchor = '') {
   dialog(h('span', { translate: 'no' }, path), body);
   if (anchor) jumpToAnchor(body, anchor);
   else body.focus?.();
+}
+
+/** A file of the case in a window over the view: Markdown drawn (its links lead on), a text, a picture. */
+async function openFileWindow(e, section) {
+  let file;
+  try {
+    file = await e.handle.getFile();
+  } catch (err) {
+    return say(`${e.path}: nicht lesbar (${errText(err)})`);
+  }
+  const { kind, mime } = fileKind(e.name);
+  const body = h('div', { class: 'doc-body doc-window', id: 'file-window' });
+  let url = null;
+  if (kind === 'text' && /\.(md|markdown)$/i.test(e.name) && file.size <= MAX_PREVIEW_TEXT) {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const view = await busy(() => door('doc_view', { name: e.name, blob: 1 }, [bytes]), () => {});
+    if (view) body.append(...docNodes(view, { entry: e, section, seq: previewSeq }));
+    else body.append(h('pre', { class: 'asset-text', translate: 'no' }, new TextDecoder().decode(bytes)));
+  } else if (kind === 'text') {
+    body.append(h('pre', { class: 'asset-text', translate: 'no' }, await file.slice(0, MAX_PREVIEW_TEXT).text()));
+    if (file.size > MAX_PREVIEW_TEXT) body.append(h('p', { class: 'hint' }, `Die ersten ${size(MAX_PREVIEW_TEXT)} von ${size(file.size)}.`));
+  } else if (kind === 'image' && file.size <= MAX_IMAGE_BYTES) {
+    // an <img> only, as in the preview; its address goes when the window closes
+    url = URL.createObjectURL(new Blob([file], { type: mime }));
+    body.append(h('img', { class: 'asset-image', src: url, alt: e.name, draggable: 'false' }));
+  } else {
+    return say(`${e.name}: im Fenster nur Markdown, Text und Bilder`);
+  }
+  dialog(h('span', { translate: 'no' }, e.path), body);
+  if (url) $('dialog').addEventListener('close', () => URL.revokeObjectURL(url), { once: true });
 }
 
 /** A picture: shown once its bytes are there, else a note with its name. */
@@ -7453,6 +7491,80 @@ function listenForCases() {
   reply({ type: 'here', id: null });
 }
 
+// ── a view in a tab of its own ───────────────────────────────────────────────────────────────────────────────────
+//
+// "In eigenem Tab öffnen" opens this page again with only a random id in its address (`#view=assets&tab=<id>`). The new
+// tab asks over a channel of the browser (`casedesk-web.tab`, the origin file:// of both) for the view behind the id;
+// the tab that offered it answers once with the entry of its history (`history.state`: the folder used, the file), which
+// the new tab draws as after a reload. Nothing of the case goes into the address or the storage; an offer lives in the
+// page's memory for two minutes.
+
+const TAB_CHANNEL = 'casedesk-web.tab';
+/** The views offered to a new tab: id -> { state, until }. */
+const tabOffers = new Map();
+let tabChannel = null;
+
+function listenForTabs() {
+  if (typeof BroadcastChannel !== 'function' || tabChannel) return;
+  tabChannel = new BroadcastChannel(TAB_CHANNEL);
+  tabChannel.addEventListener('message', (ev) => {
+    const d = ev.data;
+    if (!d || typeof d !== 'object' || d.type !== 'want' || typeof d.id !== 'string') return;
+    const offer = tabOffers.get(d.id);
+    if (!offer) return;
+    tabOffers.delete(d.id);
+    if (offer.until < Date.now()) return;
+    tabChannel.postMessage({ type: 'give', id: d.id, state: offer.state });
+  });
+}
+
+/** Open the view `state` in a new tab of this page. */
+function openInOwnTab(state) {
+  if (typeof BroadcastChannel !== 'function') return say('Dieser Browser kann keine Ansicht an einen neuen Tab geben.');
+  listenForTabs();
+  const id = crypto.randomUUID();
+  tabOffers.set(id, { state, until: Date.now() + 120_000 });
+  const url = new URL(window.location.href);
+  url.hash = `view=${state.view}&tab=${id}`;
+  if (!window.open(url.href, '_blank')) {
+    tabOffers.delete(id);
+    say('Der Browser hat keinen neuen Tab geöffnet (Pop-ups für diese Seite erlauben).');
+  }
+}
+
+/** The id of a view handed over in the address of a new tab, or null. */
+function tabAskOf(hash) {
+  const m = /[#&]tab=([0-9a-f-]{36})(?:&|$)/.exec(String(hash ?? ''));
+  return m ? m[1] : null;
+}
+
+/** Ask the tab that opened this one for the view behind `id` and draw it; the start page stays without an answer. */
+async function takeTab(id) {
+  const state = await new Promise((resolve) => {
+    const c = new BroadcastChannel(TAB_CHANNEL);
+    const done = (s) => {
+      clearTimeout(timer);
+      c.close();
+      resolve(s);
+    };
+    const timer = setTimeout(() => done(null), 5000);
+    c.addEventListener('message', (ev) => {
+      const d = ev.data;
+      if (d && typeof d === 'object' && d.type === 'give' && d.id === id) done(readNavState(d.state));
+    });
+    c.postMessage({ type: 'want', id });
+  });
+  if (!state || state.view === 'start') return say('Die Ansicht des anderen Tabs kam nicht an (Tab geschlossen oder zu spät): die Startseite bleibt.');
+  try {
+    history.replaceState(state, '', viewHash(state));
+  } catch (e) {
+    console.warn(e);
+  }
+  navShown = state;
+  document.title = viewTitle(state);
+  await restoreView(state);
+}
+
 /** Draw the view of a reload, unless the person went elsewhere while the core started. */
 async function navResume(first) {
   if (first && navShown === first) await restoreView(first);
@@ -7488,6 +7600,9 @@ async function main() {
   handoffChannel();
   if (pickerSupport(window) === 'ok') await loadWorkHandle();
   if (pickerSupport(window) === 'ok') await loadWorklogHandle();
+  // a tab opened by "In eigenem Tab öffnen": its address names the view to ask for (read before navStart rewrites it)
+  const tabAsk = tabAskOf(window.location.hash);
+  listenForTabs();
   const first = navStart();
   renderStart();
   say('Lua-Kern startet …');
@@ -7504,7 +7619,8 @@ async function main() {
   }
   // the cases of the work repo, when the browser still allows reading it (a reload; after a restart it asks: a click)
   if (st.work?.permission === 'granted') await loadCases();
-  await navResume(first);
+  if (tabAsk && !first) await takeTab(tabAsk);
+  else await navResume(first);
   listenForCases();
 }
 

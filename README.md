@@ -247,7 +247,10 @@ file of the case (replies, notes, research, `assets/`; the trash has its own tab
 (SVG too, always through an `<img>`, so a drawing runs no script of the page) and the first 512 kB of a text. A log, and any
 other text that is no Markdown, has *Im Log-Viewer öffnen*: the reading copy of *Datei → Logs*, without the way through the
 menu. A PDF opens in a new tab in Chrome's viewer (a `blob:` document; checked in Chrome from disk, 2026-12-05), and
-*Kopie speichern* stays. Word, Excel
+*Kopie speichern* stays. *Im Fenster öffnen* shows a Markdown file, a text or a picture in a window over the view (a link
+in it leads on; one to a file of the case closes the window and shows that file). *In eigenem Tab öffnen* opens the file
+view with the file in a new tab of the page: its address carries only a random id, and the new tab gets the view from
+this one over a channel of the browser (`casedesk-web.tab`), once, within two minutes; a reload of the new tab keeps it. Word, Excel
 and PowerPoint files and Markdown are shown as described below, a zip as described under *Zips*. Old binary Office files
 (`.doc`, `.xls`, `.ppt`), mails and other archives (`.7z`, `.rar`, `.gz`, ...) are not: *Kopie speichern* hands a copy to the browser's download folder, from where the system app opens it (a page
 from `file://` cannot start a program). A file is read only when it is clicked; nothing of it goes into the browser's
