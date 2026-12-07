@@ -672,3 +672,33 @@ test('the tab SLA-Zeiten: the tables of the SLA file, a cell checked by the core
     expect(w.json, 'no text of the SLA file in IndexedDB').not.toContain('Very High');
   }
 });
+
+test('the tab SLA-Zeiten: an SLA file with a byte order mark takes one change after another and keeps its mark', async ({ page }) => {
+  const BOM = String.fromCharCode(0xfeff);
+  const SLA_TIMES = BOM + ['## SAP', '', '| Stufe | Name | Erstreaktion | Update |', '| --- | --- | --- | --- |', '| 1 | Very High | 1 h | 1 h |', ''].join('\n');
+  await fakeCase(page, { name: 'Cases', tree: slaTree(SUMMER), writable: true, catalog: { name: 'SLA_Times.md', text: SLA_TIMES } });
+  await page.goto(pageUrl('sla.html'));
+  await expect(page.locator('body')).toHaveAttribute('data-state', 'ready', { timeout: 30_000 });
+  await page.locator('#sla-pick').click();
+  await page.getByRole('tab', { name: 'SLA-Zeiten' }).click();
+  await page.locator('#sla-file-pick').click();
+  const bytes = () => page.evaluate(async () => {
+    const [h] = await (window as unknown as { showOpenFilePicker: () => Promise<FileSystemFileHandle[]> }).showOpenFilePicker();
+    return Array.from(new Uint8Array(await (await h.getFile()).arrayBuffer()));
+  });
+  const text = async () => new TextDecoder('utf-8', { ignoreBOM: true }).decode(new Uint8Array(await bytes()));
+
+  const first = page.getByLabel('SAP, Stufe 1: Erstreaktion');
+  await first.fill('45 min');
+  await first.press('Tab');
+  await expect(page.locator('#sla-status')).toContainText('SLA_Times.md: Zeile 5 geschrieben');
+  expect(await text()).toBe(SLA_TIMES.replace('| 1 h | 1 h |', '| 45 min | 1 h |'));
+
+  // the second change is written too: the page does not take its own last writing for a change from outside
+  const second = page.getByLabel('SAP, Stufe 1: Update');
+  await second.fill('2 h');
+  await second.press('Tab');
+  await expect.poll(text).toBe(SLA_TIMES.replace('| 1 h | 1 h |', '| 45 min | 2 h |'));
+  await expect(page.locator('#sla-status')).not.toContainText('inzwischen geändert');
+  expect((await bytes()).slice(0, 3), 'the mark kept').toEqual([0xef, 0xbb, 0xbf]);
+});

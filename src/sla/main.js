@@ -740,6 +740,12 @@ async function chooseSlaFile() {
   await readTimes();
 }
 
+/** A byte order mark, kept as the file has it (an editor of Windows may write one). */
+const BOM = String.fromCharCode(0xfeff);
+
+/** The text of the SLA file as it is, a byte order mark included: what a change is compared with and written over. */
+const slaText = (bytes) => new TextDecoder('utf-8', { ignoreBOM: true }).decode(bytes);
+
 /** Read the SLA file and let the core list its tables. */
 async function readTimes() {
   const got = await slaFileBytes();
@@ -747,7 +753,7 @@ async function readTimes() {
     sla.times = { error: got.why };
   } else {
     // the text before the call: the door hands the bytes over to the worker, which leaves them empty here
-    const text = new TextDecoder().decode(got.bytes);
+    const text = slaText(got.bytes);
     try {
       const r = await door('sla_file', { op: 'tables', blob: 1 }, [got.bytes]);
       sla.times = { text, tables: slaList(r.tables), problems: slaList(r.problems) };
@@ -765,7 +771,8 @@ async function setTimeCell(line, col, input) {
   if ((await fileAccess(f.handle, 'readwrite')) !== 'granted') return fieldError(input, `${f.name}: Schreiben nicht erlaubt`);
   const got = await slaFileBytes();
   if (!got.bytes) return fieldError(input, got.why);
-  if (new TextDecoder().decode(got.bytes) !== sla.times?.text) {
+  const before = slaText(got.bytes);
+  if (before !== sla.times?.text) {
     await readTimes();
     return say(`${f.name} wurde inzwischen geändert: neu gelesen, nichts geschrieben`);
   }
@@ -775,14 +782,16 @@ async function setTimeCell(line, col, input) {
   } catch (e) {
     return fieldError(input, reason(e));
   }
+  // the answer of the core comes as text without the mark; the file keeps the one it had
+  const text = before.startsWith(BOM) && !r.text.startsWith(BOM) ? BOM + r.text : r.text;
   try {
     const w = await f.handle.createWritable();
-    await w.write(r.text);
+    await w.write(text);
     await w.close();
   } catch (e) {
     return fieldError(input, `nicht geschrieben: ${errText(e)}`);
   }
-  sla.times = { text: r.text, tables: slaList(r.tables), problems: slaList(r.problems) };
+  sla.times = { text, tables: slaList(r.tables), problems: slaList(r.problems) };
   const id = input.id;
   draw();
   $(id)?.focus();
