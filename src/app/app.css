@@ -1936,6 +1936,28 @@ kbd {
   margin-block-start: 0.75rem;
 }
 
+.time-filter {
+  display: block;
+  margin-block: 0.5rem;
+}
+
+.time-actions {
+  white-space: nowrap;
+}
+
+.time-edited {
+  color: var(--dim);
+}
+
+/* the dialog that changes an entry: each label above its field */
+.time-edit .field {
+  display: flex;
+  flex-direction: column;
+  align-items: start;
+  gap: 0.15rem;
+  margin-block-end: 0.6rem;
+}
+
 /* ── the timeline of a log: lanes of bars, errors and warnings, events, the axis ── */
 .timeline {
   margin: 0.25rem 0.75rem 0.5rem;

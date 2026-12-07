@@ -1,8 +1,10 @@
 // casedesk.html and the work time: the worklog of casedesk.nvim as calendar entries of a day (door `time_blocks`),
 // merged or exact, pauses, time away and notes only when asked for, a case opened from its entry, and the entries chosen
 // handed to tasks-web (`time_import` into the area `Zeit`). tasks-web is played by a second tab of a page from disk, as
-// in tasks.spec.ts. Every case, number and text is invented.
+// in tasks.spec.ts. The list filtered, an entry changed or removed in the page only, the chosen exported as CSV and
+// Markdown. Every case, number and text is invented.
 
+import { readFileSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
 import { fakeCase, idbWrites, OWN_DB, pageUrl, spyOnIndexedDb, violations, watchPage } from './page';
 
@@ -69,8 +71,8 @@ test('the work time of a day: merged or exact, pauses and notes on request, a ca
   const rows = page.locator('#time-body tbody tr');
   await expect(rows).toHaveCount(3);
   await expect(page.locator('#time-sum')).toHaveText('Summe: Arbeitszeit 3:15');
-  await expect(rows.nth(0).locator('td')).toHaveText(['', '09:00–10:45', 'Arbeitszeit', 'SAP 2000001', 'wahrscheinlich', '']);
-  await expect(rows.nth(2).locator('td')).toHaveText(['', '15:00–15:30', 'Arbeitszeit', 'SAP 2000001', 'nachgetragen', '']);
+  await expect(rows.nth(0).locator('td')).toHaveText(['', '09:00–10:45', 'Arbeitszeit', 'SAP 2000001', 'wahrscheinlich', '', 'Ändern Entfernen']);
+  await expect(rows.nth(2).locator('td')).toHaveText(['', '15:00–15:30', 'Arbeitszeit', 'SAP 2000001', 'nachgetragen', '', 'Ändern Entfernen']);
   await expect(page.locator('#time-body .time-block')).toHaveCount(3);
   await expect(page.locator('#time-body')).not.toContainText('Anruf erfunden');
 
@@ -87,7 +89,7 @@ test('the work time of a day: merged or exact, pauses and notes on request, a ca
   await expect(page.locator('#time-body')).toContainText('Anruf erfunden');
 
   // without the cases of the work repo a case is not a link; with them its entry opens it, and Back comes back
-  await expect(rows.nth(0).getByRole('button')).toHaveCount(0);
+  await expect(rows.nth(0).getByRole('button', { name: 'SAP 2000001' })).toHaveCount(0);
   await page.locator('#menubutton-file').click();
   await page.getByRole('menuitem', { name: 'Startseite' }).click();
   await page.locator('#pick-work').click();
@@ -201,4 +203,84 @@ test('a vault without the area Zeit: the words of tasks-web shown as they are', 
   await page.bringToFront();
   await page.locator('#time-send').click();
   await expect(page.locator('#message')).toHaveText(`Arbeitszeit 3.12.2026: nicht geschrieben. tasks-web: ${words}`);
+});
+
+test('the list filtered, an entry changed and one removed in the page only, the chosen exported and handed over', async ({ page, context }) => {
+  await page.clock.setFixedTime(new Date('2026-12-03T18:00:00+01:00'));
+  await spyOnIndexedDb(page);
+  await fakeCase(page, { name: 'WKDBook-Tricentis', tree: WORK });
+  const watch = await watchPage(page, 'casedesk.html');
+  await page.goto(pageUrl('casedesk.html'));
+  await expect(page.locator('body')).toHaveAttribute('data-state', 'ready', { timeout: 30_000 });
+  await page.locator('#menubutton-file').click();
+  await page.getByRole('menuitem', { name: 'Arbeitszeit …' }).click();
+  await page.locator('#time-pick').click();
+  const rows = page.locator('#time-body tbody tr');
+  await expect(rows).toHaveCount(3);
+
+  // the filter: every word in case, title, note or kind; the button counts what is shown and ticked
+  await page.getByLabel('Einträge filtern (Fall, Titel, Notiz, Art)').fill('2000001');
+  await expect(rows).toHaveCount(2);
+  await expect(page.locator('#time-send')).toHaveText('In den Kalender von tasks übernehmen (2)');
+  await page.getByLabel('Einträge filtern (Fall, Titel, Notiz, Art)').fill('nichts dergleichen');
+  await expect(page.locator('#time-none-shown')).toHaveText('Kein Eintrag passt zum Filter.');
+  await page.getByLabel('Einträge filtern (Fall, Titel, Notiz, Art)').fill('');
+  await expect(rows).toHaveCount(3);
+
+  // CS/42 removed; the first changed: a later start, a note; an end before the start is refused
+  await rows.nth(1).getByRole('button', { name: /entfernen$/ }).click();
+  await expect(rows).toHaveCount(2);
+  await expect(page.locator('#time-changed')).toContainText('1 entfernt');
+  await rows.nth(0).getByRole('button', { name: 'Eintrag 3.12.2026 09:00–10:45 ändern' }).click();
+  const dlg = page.locator('#dialog');
+  await dlg.getByLabel('Bis').fill('08:00');
+  await dlg.getByRole('button', { name: 'Übernehmen' }).click();
+  await expect(dlg.locator('#time-edit-end-error')).toHaveText('Das Ende liegt nach dem Beginn.');
+  await dlg.getByLabel('Von').fill('09:30');
+  await dlg.getByLabel('Bis').fill('10:45');
+  await dlg.getByLabel('Notiz').fill('Nachgearbeitet erfunden');
+  await dlg.getByRole('button', { name: 'Übernehmen' }).click();
+  await expect(dlg).toBeHidden();
+  await expect(rows.nth(0).locator('td')).toHaveText(['', '09:30–10:45', 'Arbeitszeit', 'SAP 2000001', 'nachgetragen · hier geändert', 'Nachgearbeitet erfunden', 'Ändern Entfernen']);
+  await expect(page.locator('#time-body caption')).toHaveText('3.12.2026 · Arbeitszeit 1:45');
+  await expect(page.locator('#time-changed')).toContainText('1 geändert, 1 entfernt');
+
+  // CSV and Markdown of what is shown and ticked, with the change, without the removed
+  const csvWait = page.waitForEvent('download');
+  await page.locator('#time-csv').click();
+  const csvFile = await csvWait;
+  expect(csvFile.suggestedFilename()).toBe('arbeitszeit_2026-12-03.csv');
+  const csv = readFileSync(await csvFile.path(), 'utf8');
+  expect(csv.startsWith('\uFEFFDatum;Von;Bis;Minuten;Art;Fall;Titel;Sicherheit;Notiz\r\n')).toBe(true);
+  expect(csv).toContain('2026-12-03;09:30;10:45;75;Arbeitszeit;SAP/2000001;');
+  expect(csv).toContain(';nachgetragen;Nachgearbeitet erfunden\r\n');
+  expect(csv).not.toContain('CS/42');
+  const mdWait = page.waitForEvent('download');
+  await page.locator('#time-md').click();
+  const mdFile = await mdWait;
+  expect(mdFile.suggestedFilename()).toBe('arbeitszeit_2026-12-03.md');
+  const md = readFileSync(await mdFile.path(), 'utf8');
+  expect(md).toContain('# Arbeitszeit 3.12.2026');
+  expect(md).toContain('Summe: 1:45 (2 Einträge)');
+
+  // handed over: the changed entry as it is now, the removed one not
+  const other = await context.newPage();
+  const got = await fakeTasksWeb(other);
+  await page.bringToFront();
+  await page.locator('#time-send').click();
+  await expect(page.locator('#message')).toContainText('Arbeitszeit 3.12.2026: geschrieben');
+  const op = (await got()).filter((d) => d['type'] === 'ops')[0]['op'] as { doc: { entries: { start: string; end: string; certainty: string; note?: string }[] } };
+  expect(op.doc.entries.map((e) => `${e.start}-${e.end} ${e.certainty}`)).toEqual(['09:30-10:45 manual', '15:00-15:30 manual']);
+  expect(op.doc.entries[0].note).toBe('Nachgearbeitet erfunden');
+
+  // the removed one back; the worklog itself is never written, nothing of it stored
+  await page.locator('#time-restore').click();
+  await expect(rows).toHaveCount(3);
+  expect(watch.requests, 'requests that left the page').toEqual([]);
+  expect(watch.errors, 'errors of the page').toEqual([]);
+  expect(await violations(page), 'violations of the policy').toEqual([]);
+  for (const w of await idbWrites(page)) {
+    expect(w.db, 'only the own database').toBe(OWN_DB);
+    for (const s of [...SECRETS, 'Nachgearbeitet']) expect(w.json, `no "${s}" in IndexedDB`).not.toContain(s);
+  }
 });

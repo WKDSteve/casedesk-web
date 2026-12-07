@@ -3305,6 +3305,23 @@ async function showTime({ kind, anchor, until } = {}) {
     return;
   }
   view.append(timeControls(kind, range));
+  const filter = h('input', {
+    id: 'time-filter',
+    type: 'search',
+    value: timeShown?.filter ?? '',
+    size: '30',
+    autocomplete: 'off',
+    autocorrect: 'off',
+    autocapitalize: 'none',
+    spellcheck: 'false',
+    translate: 'no',
+    oninput: (ev) => {
+      if (!timeShown) return;
+      timeShown.filter = ev.target.value;
+      $('time-body')?.replaceChildren(...timeBody());
+    },
+  });
+  view.append(h('search', { class: 'time-filter' }, h('label', { for: 'time-filter' }, 'Einträge filtern (Fall, Titel, Notiz, Art) '), filter));
   const out = h('div', { class: 'time-body', id: 'time-body', 'aria-live': 'polite' }, h('p', { class: 'hint' }, 'Wird gelesen …'));
   view.append(out);
   let r;
@@ -3335,9 +3352,22 @@ async function showTime({ kind, anchor, until } = {}) {
     return;
   }
   if (!$('worktime')?.contains(out)) return;
-  timeShown = { range, result: r, chosen: new Set(list(r.doc.entries).map((_, i) => i)) };
+  // changed and removed entries live in this page only, until the next reading; the worklog stays as it is
+  timeShown = { range, result: r, chosen: new Set(list(r.doc.entries).map((_, i) => i)), filter: filter.value, removed: new Set(), edited: new Set() };
   out.replaceChildren(...timeBody());
 }
+
+/** The indices of the entries shown: not removed here, matching the filter. */
+function timeVisible() {
+  const { result: r, removed, filter } = timeShown;
+  return list(r.doc.entries)
+    .map((e, i) => [e, i])
+    .filter(([e, i]) => !removed.has(i) && timeMatches(e, r.cases?.[i] ?? null, filter, TIME_WORDS))
+    .map(([, i]) => i);
+}
+
+/** The entries shown and ticked, in their order. */
+const timeChosen = () => timeVisible().filter((i) => timeShown.chosen.has(i));
 
 /** The range, the cut of the day and what comes with it: one row above the entries. */
 function timeControls(kind, range) {
@@ -3414,8 +3444,27 @@ function timeBody() {
   out.push(h('p', { class: 'nr-summary', id: 'time-sum' }, sums.length ? `Summe: ${sums.join(' · ')}` : 'Keine Einträge in diesem Zeitraum.'));
   if (typeof r.worklog_since === 'string' && r.worklog_since > range.since) out.push(h('p', { class: 'hint small' }, `Das Worklog beginnt am ${formatDay(r.worklog_since)}: davor ist nichts bekannt.`));
   else if (r.worklog_since === null) out.push(h('p', { class: 'hint small' }, 'Im Worklog-Ordner liegt kein Worklog (Dateien JJJJ-MM_<rechner>.jsonl).'));
+  const visible = timeVisible();
+  const shown = new Set(visible);
+  const { removed, edited, filter } = timeShown;
+  if (edited.size || removed.size) {
+    out.push(
+      h(
+        'p',
+        { class: 'hint small', id: 'time-changed' },
+        `Hier ${[edited.size ? `${num(edited.size)} geändert` : '', removed.size ? `${num(removed.size)} entfernt` : ''].filter(Boolean).join(', ')}: nur in dieser Seite, das Worklog bleibt, wie es ist; die Summe oben ist die des Worklogs, die eines Tages zählt die Änderungen. `,
+        removed.size
+          ? h('button', { type: 'button', class: 'link', id: 'time-restore', onclick: () => {
+            removed.clear();
+            $('time-body').replaceChildren(...timeBody());
+          } }, 'Entfernte zurückholen')
+          : null,
+      ),
+    );
+  }
+  if (entries.length && !visible.length) out.push(h('p', { class: 'hint', id: 'time-none-shown' }, filter.trim() ? 'Kein Eintrag passt zum Filter.' : 'Alle Einträge sind entfernt.'));
   for (const day of list(r.doc.days)) {
-    const rows = entries.map((e, i) => [e, i]).filter(([e]) => e.date === day);
+    const rows = entries.map((e, i) => [e, i]).filter(([e, i]) => e.date === day && shown.has(i));
     if (!rows.length) continue;
     const dayWork = rows.reduce((s, [e]) => s + (e.type === 'work' ? (clockMinutes(e.end) ?? 0) - (clockMinutes(e.start) ?? 0) : 0), 0);
     const line = h(
@@ -3440,15 +3489,16 @@ function timeBody() {
       'table',
       { class: 'time-table' },
       caption,
-      h('thead', {}, h('tr', {}, h('th', { scope: 'col' }, h('span', { class: 'sr' }, 'Übernehmen')), h('th', { scope: 'col' }, 'Zeit'), h('th', { scope: 'col' }, 'Art'), h('th', { scope: 'col' }, 'Fall'), h('th', { scope: 'col' }, 'Sicherheit'), h('th', { scope: 'col' }, 'Notiz'))),
+      h('thead', {}, h('tr', {}, h('th', { scope: 'col' }, h('span', { class: 'sr' }, 'Übernehmen')), h('th', { scope: 'col' }, 'Zeit'), h('th', { scope: 'col' }, 'Art'), h('th', { scope: 'col' }, 'Fall'), h('th', { scope: 'col' }, 'Sicherheit'), h('th', { scope: 'col' }, 'Notiz'), h('th', { scope: 'col' }, h('span', { class: 'sr' }, 'Aktionen')))),
       h('tbody', {}, rows.map(([e, i]) => timeRow(e, i, r.cases?.[i] ?? null, chosen))),
     );
     out.push(h('section', { class: 'time-day', 'aria-label': formatDay(day) }, h('h2', {}, `${formatDay(day)}`), line, h('div', { class: 'table-wrap', role: 'region', tabindex: '0', 'aria-label': `Einträge ${formatDay(day)}` }, table)));
   }
-  if (entries.length) {
-    const send = h('button', { type: 'button', class: 'primary', id: 'time-send', onclick: () => sendTime() }, `In den Kalender von tasks übernehmen (${num(chosen.size)})`);
+  if (visible.length) {
+    const send = h('button', { type: 'button', class: 'primary', id: 'time-send', onclick: () => sendTime() }, sendLabel());
+    // Alle / Keine: the entries shown; one hidden by the filter keeps its tick
     const all = (on) => () => {
-      timeShown.chosen = new Set(on ? entries.map((_, i) => i) : []);
+      for (const i of visible) on ? chosen.add(i) : chosen.delete(i);
       $('time-body').replaceChildren(...timeBody());
     };
     out.push(
@@ -3458,11 +3508,101 @@ function timeBody() {
         h('button', { type: 'button', id: 'time-all', onclick: all(true) }, 'Alle'),
         h('button', { type: 'button', id: 'time-none', onclick: all(false) }, 'Keine'),
         send,
+        h('button', { type: 'button', id: 'time-csv', onclick: () => exportTime('csv') }, 'Als CSV'),
+        h('button', { type: 'button', id: 'time-md', onclick: () => exportTime('md') }, 'Als Markdown'),
       ),
-      h('p', { class: 'hint small' }, `Übernommen wird, was angezeigt und angehakt ist, in den Bereich ${TIME_AREA} des Vaults, den tasks-web offen hat; tasks-web zeigt die Änderung und fragt. Ein zweiter Import derselben Tage ersetzt die Einträge von hier, von Hand Geändertes bleibt.`),
+      h('p', { class: 'hint small' }, `Übernommen und exportiert wird, was angezeigt und angehakt ist, mit den Änderungen von hier. Übernommen wird in den Bereich ${TIME_AREA} des Vaults, den tasks-web offen hat; tasks-web zeigt die Änderung und fragt. Ein zweiter Import derselben Tage ersetzt die Einträge von hier, von Hand Geändertes bleibt. Exportiert wird als Datei in den Download-Ordner (CSV mit ; für Excel, Markdown als Tabelle).`),
     );
   }
   return out;
+}
+
+/** The label of the button to tasks: how many entries it hands over. */
+const sendLabel = () => `In den Kalender von tasks übernehmen (${num(timeChosen().length)})`;
+
+/** The title of the range shown, `Arbeitszeit 3.12.2026` or `Arbeitszeit 1.12.2026 – 7.12.2026`. */
+function timeTitle(range) {
+  return `Arbeitszeit ${range.since === range.until ? formatDay(range.since) : `${formatDay(range.since)} – ${formatDay(range.until)}`}`;
+}
+
+/** The entries shown and ticked as a file in the download folder: CSV (`csv`) or a Markdown table (`md`). */
+function exportTime(kind) {
+  const t = timeShown;
+  const picked = t ? timeChosen() : [];
+  if (!picked.length) return say('Kein Eintrag angehakt.');
+  const rows = timeExportRows(list(t.result.doc.entries), t.result.cases ?? [], picked, TIME_WORDS, CERTAINTY_WORDS);
+  const stem = t.range.since === t.range.until ? `arbeitszeit_${t.range.since}` : `arbeitszeit_${t.range.since}_${t.range.until}`;
+  const file =
+    kind === 'csv'
+      ? new File([timeCsv(rows)], `${stem}.csv`, { type: 'text/csv;charset=utf-8' })
+      : new File([timeMarkdown(rows, timeTitle(t.range))], `${stem}.md`, { type: 'text/markdown;charset=utf-8' });
+  saveCopy(file, file.name);
+}
+
+/** Change an entry in this page: its start and end (not one for the whole day) and its note. */
+function editTimeEntry(i) {
+  const t = timeShown;
+  const e = list(t.result.doc.entries)[i];
+  if (!e) return;
+  // the label holds its field (fieldError puts the message after the label), the text above it
+  const field = (id, label, input) => h('label', { class: 'field', for: id }, label, input);
+  const start = h('input', { id: 'time-edit-start', type: 'time', step: '60', value: e.start, required: true });
+  // a time field knows no 24:00: the end of the day shows as 23:59 and stays 24:00 when it is not changed
+  const endShown = e.end === '24:00' ? '23:59' : e.end;
+  const endOf = (v) => (v === endShown ? e.end : v);
+  const end = h('input', { id: 'time-edit-end', type: 'time', step: '60', value: endShown, required: true });
+  const note = h('input', { id: 'time-edit-note', type: 'text', size: '50', value: e.note ?? '', autocomplete: 'off' });
+  const timed = !e.all_day;
+  const submit = h('button', { type: 'submit', class: 'primary' }, 'Übernehmen');
+  const form = h(
+    'form',
+    {
+      method: 'dialog',
+      novalidate: true,
+      class: 'settings-form time-edit',
+      onsubmit: (ev) => {
+        ev.preventDefault();
+        for (const x of [start, end]) clearFieldError(x);
+        const next = { ...e, note: note.value.trim() || undefined };
+        if (timed) {
+          const a = clockMinutes(start.value);
+          const b = clockMinutes(endOf(end.value));
+          const problems = [];
+          if (a === null) problems.push([start, 'Eine Uhrzeit eintragen, etwa 09:00.']);
+          if (b === null) problems.push([end, 'Eine Uhrzeit eintragen, etwa 10:30.']);
+          else if (a !== null && b <= a) problems.push([end, 'Das Ende liegt nach dem Beginn.']);
+          if (problems.length) return fieldErrors(problems);
+          next.start = start.value;
+          next.end = endOf(end.value);
+        }
+        if (next.note === undefined) delete next.note;
+        const same = next.start === e.start && next.end === e.end && (next.note ?? '') === (e.note ?? '');
+        dialogDirty = null;
+        $('dialog').close();
+        if (same) return;
+        // a time set by hand is no longer measured
+        if (next.start !== e.start || next.end !== e.end) next.certainty = 'manual';
+        t.result.doc.entries[i] = next;
+        t.edited.add(i);
+        $('time-body')?.replaceChildren(...timeBody());
+        say(`Eintrag ${formatDay(e.date)} geändert (nur hier)`);
+      },
+    },
+    h('p', { class: 'hint' }, 'Die Änderung gilt in dieser Seite, für die Übernahme nach tasks und den Export; das Worklog von casedesk.nvim bleibt, wie es ist.'),
+    timed ? [field('time-edit-start', 'Von', start), field('time-edit-end', 'Bis', end)] : h('p', { class: 'hint small' }, 'Ein Eintrag für den ganzen Tag: nur die Notiz lässt sich ändern.'),
+    field('time-edit-note', 'Notiz', note),
+    h('div', { class: 'buttons' }, submit, h('button', { type: 'button', onclick: requestClose }, 'Abbrechen')),
+  );
+  dialog(`Eintrag ${formatDay(e.date)} ändern`, form, () => start.value !== e.start || endOf(end.value) !== e.end || note.value.trim() !== (e.note ?? ''));
+  (timed ? start : note).focus();
+}
+
+/** Take an entry out of this page's list (the worklog keeps it). */
+function removeTimeEntry(i) {
+  timeShown.removed.add(i);
+  timeShown.chosen.delete(i);
+  $('time-body')?.replaceChildren(...timeBody());
+  say('Eintrag entfernt (nur hier)');
 }
 
 /** One entry: its box, its time, kind, case (a click opens it), certainty and note. */
@@ -3471,8 +3611,9 @@ function timeRow(e, i, caseRef, chosen) {
     if (ev.target.checked) chosen.add(i);
     else chosen.delete(i);
     const send = $('time-send');
-    if (send) send.textContent = `In den Kalender von tasks übernehmen (${num(chosen.size)})`;
+    if (send) send.textContent = sendLabel();
   } });
+  const label = `${formatDay(e.date)} ${e.all_day ? 'ganztägig' : `${e.start}–${e.end}`}`;
   let caseCell = '';
   if (typeof caseRef === 'string') {
     const [area, short] = caseRef.split('/');
@@ -3488,17 +3629,25 @@ function timeRow(e, i, caseRef, chosen) {
     h('td', { class: 'num' }, e.all_day ? 'ganztägig' : `${e.start}–${e.end}`),
     h('td', {}, TIME_WORDS[e.type] ?? e.type),
     h('td', {}, caseCell),
-    h('td', {}, CERTAINTY_WORDS[e.certainty] ?? ''),
+    h('td', {}, CERTAINTY_WORDS[e.certainty] ?? '', timeShown.edited.has(i) ? h('span', { class: 'time-edited' }, ' · hier geändert') : null),
     h('td', { class: 'time-note' }, e.note ?? ''),
+    h(
+      'td',
+      { class: 'time-actions' },
+      h('button', { type: 'button', class: 'link', 'aria-label': `Eintrag ${label} ändern`, onclick: () => editTimeEntry(i) }, 'Ändern'),
+      ' ',
+      h('button', { type: 'button', class: 'link', 'aria-label': `Eintrag ${label} entfernen`, onclick: () => removeTimeEntry(i) }, 'Entfernen'),
+    ),
   );
 }
 
 /** The entries chosen to tasks-web: `time_import` into the area `Zeit`, written after the yes there. */
 async function sendTime() {
   const t = timeShown;
-  if (!t || !t.chosen.size) return say('Kein Eintrag angehakt.');
-  const doc = chosenDoc(t.result.doc, t.chosen);
-  const what = `Arbeitszeit ${t.range.since === t.range.until ? formatDay(t.range.since) : `${formatDay(t.range.since)} – ${formatDay(t.range.until)}`}`;
+  const picked = t ? timeChosen() : [];
+  if (!picked.length) return say('Kein Eintrag angehakt.');
+  const doc = chosenDoc(t.result.doc, new Set(picked));
+  const what = timeTitle(t.range);
   await withTasksWeb(async () => {
     const answer = await sendToTasks({ type: 'ops', op: { op: 'time_import', area: TIME_AREA, doc } }, what);
     // a refusal of tasks-web about the entries (a field it does not take, a vault without the area Zeit): its words as

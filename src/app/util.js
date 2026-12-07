@@ -817,6 +817,78 @@ export function chosenDoc(doc, chosen) {
 }
 
 /**
+ * Whether an entry of the work time matches the filter `query`: every word of it (case ignored) is in its title, its
+ * case (`caseRef`, `SAP/2000001`), its note or the word of its kind (`words`: `{ work: 'Arbeitszeit', … }`).
+ */
+export function timeMatches(e, caseRef, query, words = {}) {
+  const q = String(query ?? '').toLowerCase().split(/\s+/).filter(Boolean);
+  if (!q.length) return true;
+  const hay = [e.title, caseRef, e.note, words[e.type], e.type].filter((x) => typeof x === 'string').join(' ').toLowerCase();
+  return q.every((w) => hay.includes(w));
+}
+
+/**
+ * The rows of an export of the work time: the entries at `indices` (in that order) as plain fields, the minutes of an
+ * entry with a start and an end, none of one for the whole day. `cases[i]` is the case of entry `i` (or null).
+ */
+export function timeExportRows(entries, cases, indices, words = {}, certainty = {}) {
+  return indices.map((i) => {
+    const e = entries[i];
+    const a = clockMinutes(e.start);
+    const b = clockMinutes(e.end);
+    const timed = !e.all_day && a !== null && b !== null;
+    return {
+      date: e.date ?? '',
+      start: timed ? e.start : '',
+      end: timed ? e.end : '',
+      minutes: timed ? Math.max(0, b - a) : null,
+      kind: words[e.type] ?? e.type ?? '',
+      case: typeof cases?.[i] === 'string' ? cases[i] : '',
+      title: e.title ?? '',
+      certainty: certainty[e.certainty] ?? '',
+      note: e.note ?? '',
+    };
+  });
+}
+
+const TIME_COLUMNS = [
+  ['date', 'Datum'],
+  ['start', 'Von'],
+  ['end', 'Bis'],
+  ['minutes', 'Minuten'],
+  ['kind', 'Art'],
+  ['case', 'Fall'],
+  ['title', 'Titel'],
+  ['certainty', 'Sicherheit'],
+  ['note', 'Notiz'],
+];
+
+/**
+ * The rows as CSV for a spreadsheet: `;` between the fields (Excel in German reads it so), CRLF, a BOM in front (Excel
+ * takes the file as UTF-8 then). A field that would start a formula (`=`, `+`, `-`, `@`, a tab) gets a `'` in front.
+ */
+export function timeCsv(rows) {
+  const cell = (v) => {
+    let s = v === null || v === undefined ? '' : String(v);
+    if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
+    return /[;"\r\n]/.test(s) ? `"${s.replaceAll('"', '""')}"` : s;
+  };
+  const lines = [TIME_COLUMNS.map(([, title]) => title).join(';')];
+  for (const r of rows) lines.push(TIME_COLUMNS.map(([k]) => cell(r[k])).join(';'));
+  return '﻿' + lines.join('\r\n') + '\r\n';
+}
+
+/** The rows as a Markdown table under the heading `title`, the sum of the minutes below it. */
+export function timeMarkdown(rows, title) {
+  const cell = (v) => (v === null || v === undefined ? '' : String(v)).replace(/[\r\n]+/g, ' ').replaceAll('\\', '\\\\').replaceAll('|', '\\|');
+  const out = [`# ${cell(title)}`, '', `| ${TIME_COLUMNS.map(([, t]) => t).join(' | ')} |`, `|${TIME_COLUMNS.map(([k]) => (k === 'minutes' ? ' ---: ' : ' --- ')).join('|')}|`];
+  for (const r of rows) out.push(`| ${TIME_COLUMNS.map(([k]) => cell(r[k])).join(' | ')} |`);
+  const sum = rows.reduce((s, r) => s + (r.minutes ?? 0), 0);
+  out.push('', `Summe: ${hoursText(sum)} (${rows.length} Einträge)`, '');
+  return out.join('\n');
+}
+
+/**
  * The rows of a zip's listing: its members (paths as the core lists them, sorted) with the folders they lie in, each
  * folder once before its first member, `depth` the steps below the root. `{ kind: 'directory', name, path, depth }`
  * or `{ kind: 'file', name, path, depth, entry }`.

@@ -3,7 +3,7 @@
 
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
-import { absolutePath, baseOf, SHAPES, shapeStrokes, columnName, fileKind, fitScale, joinPath, parentOf, zoomStep, fileTimes, findCaseFolders, formatNumber, formatSize, formatWhen, inPool, relativePath, listTree, pageLocale, KeyReader, keyName, knownRefs, linkKind, listFiles, pieces, readNavState, viewHash, viewTitle, sameNavView, NAV_VERSION, rangeOf, shiftAnchor, dayOffsets, hoursText, dayDate, zipRows, timeRangeOf, clockMinutes, chosenDoc, MAX_TIME_DAYS, shiftFree, timeRequest, timelineLayout, timelineClock } from '../src/app/util.js';
+import { absolutePath, baseOf, SHAPES, shapeStrokes, columnName, fileKind, fitScale, joinPath, parentOf, zoomStep, fileTimes, findCaseFolders, formatNumber, formatSize, formatWhen, inPool, relativePath, listTree, pageLocale, KeyReader, keyName, knownRefs, linkKind, listFiles, pieces, readNavState, viewHash, viewTitle, sameNavView, NAV_VERSION, rangeOf, shiftAnchor, dayOffsets, hoursText, dayDate, zipRows, timeRangeOf, clockMinutes, chosenDoc, timeMatches, timeExportRows, timeCsv, timeMarkdown, MAX_TIME_DAYS, shiftFree, timeRequest, timelineLayout, timelineClock } from '../src/app/util.js';
 
 
 describe('the files of a folder', () => {
@@ -421,6 +421,42 @@ describe('the work time', () => {
     assert.deepEqual(out.days, doc.days);
     assert.equal(doc.entries.length, 3, 'the document shown stays as it is');
     assert.deepEqual(chosenDoc(doc, new Set()).entries, []);
+  });
+
+  test('the filter: every word in title, case, note or kind, case ignored', () => {
+    const e = { type: 'work', title: 'Erfundener Fall', note: 'Anruf Kunde' };
+    const words = { work: 'Arbeitszeit' };
+    assert.equal(timeMatches(e, 'SAP/2000001', '', words), true);
+    assert.equal(timeMatches(e, 'SAP/2000001', '  2000001 anruf ', words), true);
+    assert.equal(timeMatches(e, 'SAP/2000001', 'arbeitszeit erfunden', words), true);
+    assert.equal(timeMatches(e, 'SAP/2000001', 'anruf cs/42', words), false);
+    assert.equal(timeMatches({ type: 'break' }, null, 'pause', { break: 'Pause' }), true);
+  });
+
+  test('the export: CSV for a spreadsheet, a formula disarmed; Markdown with its sum', () => {
+    const entries = [
+      { date: '2026-12-03', start: '09:00', end: '10:30', type: 'work', title: 'Fall eins', certainty: 'measured', note: '=HYPERLINK("x")' },
+      { date: '2026-12-03', start: '00:00', end: '24:00', all_day: true, type: 'absence', note: 'Urlaub; ganz | lang' },
+      { date: '2026-12-04', start: '13:00', end: '13:45', type: 'work', title: 'Fall zwei', certainty: 'manual', note: 'Zeile\neins' },
+    ];
+    const rows = timeExportRows(entries, ['SAP/1', null, 'CS/42'], [2, 0, 1], { work: 'Arbeitszeit', absence: 'Abwesenheit' }, { measured: 'gemessen', manual: 'nachgetragen' });
+    assert.deepEqual(rows.map((r) => [r.date, r.start, r.minutes, r.case, r.kind, r.certainty]), [
+      ['2026-12-04', '13:00', 45, 'CS/42', 'Arbeitszeit', 'nachgetragen'],
+      ['2026-12-03', '09:00', 90, 'SAP/1', 'Arbeitszeit', 'gemessen'],
+      ['2026-12-03', '', null, '', 'Abwesenheit', ''],
+    ]);
+    const csv = timeCsv(rows);
+    assert.ok(csv.startsWith('﻿Datum;Von;Bis;Minuten;Art;Fall;Titel;Sicherheit;Notiz\r\n'));
+    const lines = csv.slice(1).split('\r\n');
+    assert.equal(lines.length, 5, 'header, three rows, the empty end');
+    assert.equal(lines[1], '2026-12-04;13:00;13:45;45;Arbeitszeit;CS/42;Fall zwei;nachgetragen;"Zeile\neins"');
+    assert.equal(lines[2], '2026-12-03;09:00;10:30;90;Arbeitszeit;SAP/1;Fall eins;gemessen;"\'=HYPERLINK(""x"")"');
+    assert.equal(lines[3], '2026-12-03;;;;Abwesenheit;;;;"Urlaub; ganz | lang"');
+    const md = timeMarkdown(rows, 'Arbeitszeit 3.12.2026 – 4.12.2026');
+    assert.match(md, /^# Arbeitszeit 3\.12\.2026 – 4\.12\.2026\n\n\| Datum \| Von \|/);
+    assert.match(md, /\| Zeile eins \|/);
+    assert.match(md, /\| Urlaub; ganz \\\| lang \|/);
+    assert.match(md, /\nSumme: 2:15 \(3 Einträge\)\n$/);
   });
 
   test('the entry of the view: a range of days, no case', () => {

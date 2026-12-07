@@ -205,9 +205,17 @@ line is unknown (–), never zero. The counting is casedesk.nvim's (`casedesk.we
 - *Weg-Zeiten* (away from Neovim), *Pausen* and *Notizen* only when ticked (off on every visit: notes are written by
   hand and may hold anything);
 - per day a line of the 24 hours and a table: time, kind, case, how sure (*gemessen*, *wahrscheinlich*,
-  *nachgetragen*), note; a case opens from its entry once the cases of the work repo are read; the sum per kind above.
+  *nachgetragen*), note; a case opens from its entry once the cases of the work repo are read; the sum per kind above;
+- a filter above the list: every word of it in the case, the title, the note or the kind;
+- *Ändern* on an entry sets its start, end and note, *Entfernen* takes it out of the list (*Entfernte zurückholen*
+  brings them back). Both hold in this page only, until the next reading: the worklog of casedesk.nvim is never
+  written (it is append-only, a file per machine). A time changed is *nachgetragen* from then on;
+- *Als CSV* and *Als Markdown* save the entries shown and ticked, with the changes, to the download folder:
+  `arbeitszeit_<since>[_<until>].csv` (columns Datum, Von, Bis, Minuten, Art, Fall, Titel, Sicherheit, Notiz; `;`
+  between them and a BOM, as Excel in German reads it; a field that would start a formula gets a `'` in front) or `.md`
+  (the same columns as a table, the sum below).
 
-*In den Kalender von tasks übernehmen* hands the entries ticked to tasks-web (as the tasks of a case, below): one
+*In den Kalender von tasks übernehmen* hands the entries shown and ticked, with the changes, to tasks-web (as the tasks of a case, below): one
 `time_import` of a `time-blocks/1` document into the area `Zeit` of the vault tasks-web has open. tasks-web shows the
 change and asks; a second import of the same days replaces the entries from here and keeps what was changed by hand
 there. Every day of the range is named in the document, so an entry not ticked now goes from the calendar if an earlier
