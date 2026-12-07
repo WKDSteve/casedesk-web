@@ -637,6 +637,91 @@ test('searching across the cases: fields as :Cases find, quiet ones as :Cases st
   for (const w of writes) for (const s of ['needle', 'Needle', 'Invented AG', 'invented']) expect(w.json).not.toContain(s);
 });
 
+/**
+ * Invented cases for the fingerprints: the open case with a log, two others with an exception of that log in their
+ * Markdown, six more with an error every case has, and texts that do not count (a log, Markdown below Research/sub).
+ */
+function fingerprintWork() {
+  const tree: Record<string, string> = {
+    [`${SAP}/Open/1268054/.case.json`]: JSON.stringify({ title: 'Anmeldung schlägt fehl' }),
+    [`${SAP}/Open/1268054/Summary.md`]: 'SharedError again',
+    [`${SAP}/Open/1268054/assets/agent.log`]: [
+      '10:00:01 INFO start',
+      '10:00:02 ERROR RdpConnectionException: lost the session',
+      '10:00:03 ERROR SharedError: as everywhere',
+      '10:00:04 ERROR NeverSeenException',
+    ].join('\n'),
+    [`${SAP}/Closed/1100000/.case.json`]: JSON.stringify({ title: 'A closed invented case' }),
+    [`${SAP}/Closed/1100000/Research/01_Notes.md`]: 'first line\nRdpConnectionException at 0x80070524, RdpConnectionException again',
+    [`${SAP}/Open/1268061/.case.json`]: JSON.stringify({ title: 'Another invented case' }),
+    [`${SAP}/Open/1268061/Notes.md`]: 'saw RdpConnectionException',
+    [`${SAP}/Open/1268062/.case.json`]: JSON.stringify({ title: 'Only in a log' }),
+    [`${SAP}/Open/1268062/assets/x.log`]: 'NeverSeenException',
+    [`${SAP}/Open/1268062/Research/sub/deep.md`]: 'NeverSeenException',
+  };
+  for (let i = 0; i < 6; i++) {
+    tree[`${SAP}/Open/126807${i}/.case.json`] = JSON.stringify({ title: `Common ${i}` });
+    tree[`${SAP}/Open/126807${i}/Summary.md`] = 'SharedError';
+  }
+  return tree;
+}
+
+test('the same error messages in other cases: of an entry and of the log, the too common named, a place opens its file', async ({ page }) => {
+  await spyOnIndexedDb(page);
+  await fakeCase(page, { name: 'WKDBook-Tricentis', tree: fingerprintWork() });
+  const watch = await watchPage(page, 'casedesk.html');
+  await page.goto(pageUrl('casedesk.html'));
+  await expect(page.locator('body')).toHaveAttribute('data-state', 'ready', { timeout: 30_000 });
+  await page.locator('#pick-work').click();
+  await expect(page.locator('#recent-cases > li')).toHaveCount(10);
+
+  // without a log open the items are off
+  await page.locator('#cases-SAP').click();
+  await page.locator('.caselist').getByRole('button', { name: '1268054', exact: true }).click();
+  await page.locator('#menubutton-catalog').click();
+  await expect(page.getByRole('menuitem', { name: 'Eintrag in anderen Fällen …' })).toBeDisabled();
+  await page.keyboard.press('Escape');
+  await openLog(page, 'agent.log');
+
+  // an entry without a fingerprint
+  await page.locator('#rows .row', { hasText: 'INFO start' }).click();
+  await page.locator('#menubutton-catalog').click();
+  await page.getByRole('menuitem', { name: 'Eintrag in anderen Fällen …' }).click();
+  await expect(page.locator('#fp-none')).toContainText('Keine Fehler-Fingerprints in diesem Eintrag');
+  await page.keyboard.press('Escape');
+
+  // the entry with the exception: the two other cases whose Markdown has it, where and how often; a log does not count
+  await page.locator('#rows .row', { hasText: 'RdpConnectionException' }).click();
+  await page.locator('#menubutton-catalog').click();
+  await page.getByRole('menuitem', { name: 'Eintrag in anderen Fällen …' }).click();
+  await expect(page.locator('#fp-status')).toHaveText(/^10 Fälle gelesen/);
+  const match = page.locator('.fp-matches > li[data-fingerprint="RdpConnectionException"]');
+  await expect(match.locator('h3')).toHaveText('RdpConnectionException · 2 Fälle');
+  await expect(match.locator('.fp-places .link')).toHaveText(['Notes.md (1)', 'Research/01_Notes.md (2)']);
+  await expect(page.locator('#fp-common')).toHaveCount(0);
+  await page.keyboard.press('Escape');
+
+  // the whole log: the error of every case is too common to say anything, the exception only here is no match
+  await page.locator('#menubutton-catalog').click();
+  await page.getByRole('menuitem', { name: 'Log in anderen Fällen …' }).click();
+  await expect(page.locator('#fp-common')).toHaveText('Zu häufig, um etwas zu sagen (in mehr als 5 Fällen): SharedError (7)');
+  await expect(page.locator('.fp-matches > li')).toHaveCount(1);
+  await expect(page.locator('.fp-matches')).not.toContainText('NeverSeenException');
+
+  // a place opens that file of its case, the fingerprint marked
+  await page.locator('.fp-places .link', { hasText: 'Research/01_Notes.md (2)' }).click();
+  await expect(page.locator('#dialog')).not.toBeVisible();
+  await expect(page.locator('#where')).toHaveText('1100000');
+  await expect(page.locator('#asset-preview h2')).toHaveText('Research/01_Notes.md');
+  await expect
+    .poll(() => page.evaluate(() => [...(CSS.highlights.get('casedesk-search-hit') ?? [])].map((r) => (r as Range).toString())))
+    .toEqual(['RdpConnectionException']);
+
+  // kept: no fingerprint, no title
+  const writes = await clean(page, watch);
+  for (const w of writes) for (const s of ['RdpConnectionException', 'SharedError', 'Anmeldung']) expect(w.json).not.toContain(s);
+});
+
 /** The text on the clipboard, its line ends as LF: the clipboard of Windows gives back CRLF for what was written. */
 async function clipText(page: Page): Promise<string> {
   return (await page.evaluate(() => navigator.clipboard.readText())).replaceAll('\r\n', '\n');

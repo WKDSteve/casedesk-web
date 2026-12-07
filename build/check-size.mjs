@@ -27,11 +27,13 @@ import { root } from './bundle.mjs';
  * style); plus 10 %.
  * engine-check.html measured again 2026-12-06 at 396,362 B, after the search across the cases (casedesk.web.search);
  * plus 10 %.
+ * sla.html measured again 2026-12-07 at 441,686 B: it carries the engine of the reading copy, which gained the search
+ * across the cases, the overview of a case and the fingerprints across the cases; plus 10 %.
  * @type {Record<string, number>}
  */
 export const BUDGET = {
   'casedesk.html': 712_000,
-  'sla.html': 441_000,
+  'sla.html': 486_000,
   'engine-check.html': 436_000,
   'probe.html': 599_000,
 };

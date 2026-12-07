@@ -431,8 +431,35 @@ mark.plain {
   white-space: pre-wrap;
 }
 
-#search-progress {
+#search-progress,
+#fp-progress {
   inline-size: 100%;
+}
+
+/* the same error messages in other cases: a fingerprint, then the cases that carry it and where */
+.fingerprints {
+  max-inline-size: 70ch;
+  overflow-wrap: anywhere;
+}
+
+.fp-matches {
+  margin: 8px 0;
+  padding: 0;
+  list-style: none;
+}
+
+.fp-matches > li + li {
+  margin-block-start: 12px;
+}
+
+.fp-matches h3 {
+  margin: 0 0 4px;
+  font-family: var(--mono);
+  font-size: inherit;
+}
+
+.fp-matches h3 .dim {
+  font-family: var(--sans);
 }
 
 /* the match a search hit opened, in the preview of its file: underlined too, not by colour alone */

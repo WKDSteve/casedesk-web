@@ -2256,6 +2256,68 @@ local function overview_of(p, blobs)
   return out
 end
 
+--- The error fingerprints (`casedesk.web.api.fingerprints`, `casedesk.web.fingerprints`): `op` is `entry` (those of
+--- the lines `from` .. `to` of file `file` of the open log: an entry), `log` (those of the whole open log), `text`
+--- (those of `text`), `case` (those of the files of one case, each `{ path, text = blob }`, and where each occurs; the
+--- files `:Case fingerprint` does not read are left out) or `lookup` (the other cases of `prints` over `cases`, each
+--- `{ id, prints }`: the index with its cut-off is built from them; `exclude` is the case asked from).
+---@param p table
+---@param blobs string[]
+---@return table
+local function fingerprints_of(p, blobs)
+  if type(p) ~= "table" or type(p.op) ~= "string" then
+    bad("params.op is needed")
+  end
+  local api = require("casedesk.web.api")
+  local fps = require("casedesk.web.fingerprints")
+  local out = { kind = "casedesk-web.fingerprints", schema = M.SCHEMA, op = p.op }
+  if p.op == "entry" then
+    out.prints = api.fingerprints(table.concat(original(p).lines, "\n"))
+  elseif p.op == "log" then
+    out.prints = api.fingerprints(table.concat(need_open().texts, "\n"))
+  elseif p.op == "text" then
+    out.prints = api.fingerprints(opt(p.text) or bad("params.text is needed"))
+  elseif p.op == "case" then
+    if type(p.files) ~= "table" then
+      bad("params.files (a list) is needed")
+    end
+    local files = {}
+    for i, f in ipairs(p.files) do
+      if type(f) ~= "table" or type(f.path) ~= "string" then
+        bad(("files[%d] must be { path, text }"):format(i))
+      end
+      files[i] = { path = f.path, text = (blob(blobs, f.text, "files[" .. i .. "].text", true)) }
+    end
+    local r = fps.of_files(files)
+    out.prints = r.prints
+    -- the places as a list: a JSON object of fingerprints would lose their order
+    local where = {}
+    for i, fp in ipairs(r.prints) do
+      where[i] = { fingerprint = fp, places = r.where[fp] }
+    end
+    out.where = where
+  elseif p.op == "lookup" then
+    if type(p.cases) ~= "table" or type(p.prints) ~= "table" then
+      bad("params.cases and params.prints (lists) are needed")
+    end
+    local index = fps.index(p.cases)
+    out.matches = fps.lookup(index, p.prints, opt(p.exclude))
+    -- of the prints asked for, those too common to count, with their number of cases
+    local common = {}
+    for _, fp in ipairs(p.prints) do
+      if type(fp) == "string" and index.common[fp] then
+        common[#common + 1] = { fingerprint = fp, cases = index.common[fp] }
+      end
+    end
+    out.common = common
+    out.cases = index.cases
+    out.ceiling = index.ceiling
+  else
+    bad("unknown op " .. p.op)
+  end
+  return out
+end
+
 --- The methods of the door. `params` is the decoded `params` of the request, `blobs` the texts handed in beside it.
 local METHODS = {
   hello = function()
@@ -2301,6 +2363,7 @@ local METHODS = {
   search = search_of,
   knowledge = knowledge_of,
   overview = overview_of,
+  fingerprints = fingerprints_of,
   goal = goal_of,
   time_blocks = time_blocks,
   sla = sla_call,

@@ -119,6 +119,17 @@ The rule, the thresholds and which files are read come from casedesk.nvim's core
 `casedesk.query` uses in Neovim. What was searched for stays in the page's memory: the address and the history of the
 browser name the view only.
 
+### The same error messages in other cases
+
+With a log open, *Katalog → Eintrag in anderen Fällen …* (the entry under the cursor) and *Log in anderen Fällen …*
+(the whole log) take its error fingerprints (exception and error names, `0x` codes, error constants) and list the
+other cases of the work repo that carry them, as `:Case fingerprint` does in Neovim: per fingerprint the cases, and
+per case the file and how often it occurs there; a click opens that file of the case with the fingerprint marked. As
+in Neovim the cases are known by their `Summary.md`, `Notes.md` and the Markdown directly under `Research/`, not by
+their logs. A fingerprint in more than a fifth of the cases (at least five) is too common to say anything and is named
+apart. The cases are read once per work repo; *Fälle neu lesen* reads them again. The rule and the cut-off come from
+casedesk.nvim's core (`casedesk.web.fingerprints`).
+
 ### The knowledge of the work repo
 
 *Wissen …* (on the start page and in the *Datei* menu, once the work repo is chosen) shows what lies beside the cases:

@@ -77,5 +77,8 @@ return {
     "Überblick on three real cases (one with a ToscaSupportInfo): the card and the versions read as :Case info and "
       .. ":Case versions, the SLA line as the case's row in sla.html, the sessions as :Case timeline; SNOW öffnen and "
       .. "Resolve öffnen open the ticket in a new tab",
+    -- e2e/app.spec.ts covers the fingerprints on invented cases; which real cases share an error is only known there
+    "Log in anderen Fällen … on a real log with an exception: the cases and fingerprints are those :Case fingerprint "
+      .. "lists for that case, a place opens its file with the fingerprint marked",
   },
 }

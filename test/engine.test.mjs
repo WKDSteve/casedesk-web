@@ -16,6 +16,26 @@ import { WebEngine } from '../src/engine.js';
 
 const CATALOG = readFileSync(join(root, 'e2e', 'fixtures', 'log-patterns.conf'), 'utf8');
 
+/** Invented texts for the fingerprints: a log, the files of a case, and the prints of twelve cases. */
+const FP = (() => {
+  const log = ['10:00:01 INFO start', '10:00:02 ERROR RdpConnectionException: lost', '   at 0x80070524', '10:00:03 ERROR TRICENTIS_ERROR_CALL_X'].join('\n');
+  const cases = [];
+  for (let i = 1; i <= 12; i++) cases.push({ id: `SAP/${i}`, prints: i <= 3 ? ['CommonException', 'RareException'] : ['CommonException'] });
+  return {
+    log,
+    case: {
+      op: 'case',
+      files: [
+        { path: 'Summary.md', text: 1 },
+        { path: 'assets/a.log', text: 2 },
+        { path: 'Research/01_ActivityStream.md', text: 3 },
+      ],
+    },
+    caseBlobs: ['RdpConnectionException twice: RdpConnectionException', 'LogOnlyException', 'Failed: 0x80070524 and RdpConnectionException'],
+    lookup: { op: 'lookup', cases, prints: ['CommonException', 'RareException', 'Nope'], exclude: 'SAP/1' },
+  };
+})();
+
 /** An invented case for the overview: its file times, sidecar, State.md, Task.md and ToscaSupportInfo. */
 const OVERVIEW = (() => {
   const t0 = 1764572400;
@@ -451,6 +471,30 @@ describe('the door in wasmoon', () => {
     assert.equal(ok('overview', { op: 'card', short: '7', meta: 1 }, ['[1]']).problem, 'the sidecar is no JSON object');
     for (const bad of [{}, { op: 'nope' }, { op: 'files' }, { op: 'card' }, { op: 'card', short: '' }]) {
       assert.equal(call('overview', bad).code, 'bad_request', JSON.stringify(bad));
+    }
+  });
+
+  test('fingerprints: of an entry and of the log, of the files of a case, and the other cases as :Case fingerprint finds them', () => {
+    ok('open', { logs: [{ name: 'x.log', blob: 1 }] }, [FP.log]);
+    assert.deepEqual(ok('fingerprints', { op: 'entry', from: 2, to: 3 }).prints, ['RdpConnectionException', '0x80070524']);
+    assert.deepEqual(ok('fingerprints', { op: 'log' }).prints, ['RdpConnectionException', '0x80070524', 'TRICENTIS_ERROR_CALL_X']);
+    assert.deepEqual(ok('fingerprints', { op: 'text', text: 'no SettingsError here' }).prints, ['SettingsError']);
+    // only Summary.md, Notes.md and Research/*.md count; where each occurs and how often
+    const c = ok('fingerprints', FP.case, FP.caseBlobs);
+    assert.deepEqual(c.prints, ['RdpConnectionException', '0x80070524']);
+    assert.deepEqual(c.where, [
+      { fingerprint: 'RdpConnectionException', places: [{ path: 'Summary.md', count: 2 }, { path: 'Research/01_ActivityStream.md', count: 1 }] },
+      { fingerprint: '0x80070524', places: [{ path: 'Research/01_ActivityStream.md', count: 1 }] },
+    ]);
+    const r = ok('fingerprints', FP.lookup);
+    assert.deepEqual(r.matches, [{ fingerprint: 'RareException', cases: ['SAP/2', 'SAP/3'] }]);
+    assert.deepEqual(r.common, [{ fingerprint: 'CommonException', cases: 12 }]);
+    assert.deepEqual([r.cases, r.ceiling], [12, 5]);
+    // nothing found: lists, not objects
+    const none = ok('fingerprints', { op: 'lookup', cases: [], prints: [] });
+    assert.deepEqual([none.matches, none.common], [[], []]);
+    for (const bad of [{}, { op: 'nope' }, { op: 'text' }, { op: 'case' }, { op: 'case', files: [{ path: 1 }] }, { op: 'lookup', cases: [] }, { op: 'entry' }]) {
+      assert.equal(call('fingerprints', bad).code, 'bad_request', JSON.stringify(bad));
     }
   });
 
@@ -1161,6 +1205,9 @@ function scenario() {
   calls.push({ method: 'overview', params: { op: 'files', files: OVERVIEW.files } });
   calls.push({ method: 'overview', params: OVERVIEW.card, blobs: OVERVIEW.blobs });
   calls.push({ method: 'overview', params: { op: 'card', short: '7', area: 'CS' } });
+  calls.push({ method: 'fingerprints', params: { op: 'text', text: FP.log } });
+  calls.push({ method: 'fingerprints', params: FP.case, blobs: FP.caseBlobs });
+  calls.push({ method: 'fingerprints', params: FP.lookup });
   calls.push({ method: 'stream_files', params: { names: ['01_ActivityStream.md', '01_ActivityStream.mapping.md'] } });
   calls.push({ method: 'stream_view', params: { stream: 1, mapping: 2 }, blobs: [STREAM, MAPPING] });
   calls.push({ method: 'file_rule', params: { op: 'new', name: 'Notiz', kind: 'markdown', taken: ['Notiz.md', 'notiz-2.md'] } });
