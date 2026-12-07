@@ -36,10 +36,24 @@ test('a file in a window over the view and in a tab of its own; the address of t
 
   // a tab of its own: the file view with the file, the address only names the view
   await tree.getByRole('button', { name: 'Notes.md', exact: true }).click();
+  // the address the new tab is opened with, as this page hands it over: the tab itself rewrites its address at once
+  // (to the start page until the view arrives), so what it shows right after opening depends on the machine's speed
+  await page.evaluate(() => {
+    const open = window.open.bind(window);
+    const w = window as unknown as { openedWith: string[] };
+    w.openedWith = [];
+    window.open = (url?: string | URL, ...rest: string[]) => {
+      w.openedWith.push(String(url));
+      return open(url, ...rest);
+    };
+  });
   const [tab] = await Promise.all([context.waitForEvent('page'), page.locator('#as-own-tab').click()]);
   const tabErrors: string[] = [];
   tab.on('pageerror', (e) => tabErrors.push(String(e)));
-  expect(tab.url()).toMatch(/#view=assets&tab=[0-9a-f-]{36}$/);
+  const opened = await page.evaluate(() => (window as unknown as { openedWith: string[] }).openedWith);
+  expect(opened).toHaveLength(1);
+  expect(opened[0]).toMatch(/#view=assets&tab=[0-9a-f-]{36}$/);
+  expect(opened[0]).not.toContain('300001');
   await expect(tab.locator('body')).toHaveAttribute('data-state', 'ready', { timeout: 30_000 });
   await expect(tab.locator('#tree').getByRole('button', { name: 'Notes.md', exact: true })).toHaveAttribute('aria-current', 'true');
   await expect(tab.locator('#doc-body')).toContainText('Erster Absatz.');
