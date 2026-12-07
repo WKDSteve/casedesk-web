@@ -1574,6 +1574,41 @@ local function sla_levels_call(p, blobs)
   return out
 end
 
+--- The SLA file of casedesk.nvim (`sla_file`, `SLA_Times.md` of the work repo) in the tab SLA-Zeiten of sla.html,
+--- read and changed by the core (`casedesk.sla.file`):
+--- - `op = "tables"`, `blob`: its tables as written, every section's (`tables`), and the rows the clocks cannot read
+---   (`problems` of `parse`, `Zeile N: why`);
+--- - `op = "set"`, `blob`, `line`, `col`, `value`: the text with that one cell set (`set_cell`: checked as its column
+---   is read, only that line written anew), and its tables and problems again; `bad_request` with the reason of the
+---   core when the value is not taken. The page writes the text back itself.
+---@param p table
+---@param blobs string[]
+---@return table
+local function sla_file_call(p, blobs)
+  if type(p) ~= "table" then
+    bad("params are needed")
+  end
+  local file = require("casedesk.sla.file")
+  local text = blob(blobs, p.blob, "sla_file")
+  local _, hours = sla_levels(nil)
+  local from, to = tonumber(hours and hours.from) or 8, tonumber(hours and hours.to) or 18
+  local business_day = math.max(1, to - from) * 3600
+  local out = { kind = "casedesk-web.sla_file", schema = M.SCHEMA }
+  if p.op == "set" then
+    local changed, why = file.set_cell(text, p.line, p.col, p.value, business_day)
+    if not changed then
+      bad(tostring(why))
+    end
+    text = changed
+    out.text = text
+  elseif p.op ~= "tables" then
+    bad("params.op must be tables or set")
+  end
+  out.tables = file.tables(text)
+  out.problems = file.parse(text, business_day).problems
+  return out
+end
+
 --- The request of the core (`casedesk.web.sla`) from the params of door `sla` or `sla_report`: the cases with
 --- their blobs decoded, the levels with the own values laid over.
 ---@param p table
@@ -2608,6 +2643,7 @@ local METHODS = {
   sla = sla_call,
   sla_report = sla_report_call,
   sla_levels = sla_levels_call,
+  sla_file = sla_file_call,
   timeline = timeline_call,
   range = range_call,
   stream_files = stream_files,

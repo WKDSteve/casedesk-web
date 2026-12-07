@@ -474,6 +474,16 @@ whose `.case.json` names that `year` (`--year`), the years to choose being the o
 clocks with a reply after their anchor (`last_reply_sent`); one without is counted apart (*Ohne Antwort*), not as a
 miss, and written as Neovim writes it (`66.7%`, `–` with none). The SLA numbers of the settings count here too.
 
+**SLA-Zeiten.** The tab *SLA-Zeiten* shows the SLA file of casedesk.nvim (`sla_file`, the `SLA_Times.md` of the work
+repo, chosen once with *SLA-Datei wählen …*; the page keeps its handle like the folder's): every table under a `##`
+heading, a field per cell. A cell changed is checked by the core as Neovim reads it (door `sla_file`,
+`casedesk.sla.file.set_cell`: a time `30 min`, `1 h`, `3 BT`, `3 d`, `6 w`; a window `24x7` or `Bürozeit`; a level a
+number) and its words stand at the field when it is not taken; a good one is written back at once, only that line
+anew, the rest of the file byte for byte (line ends too). Before writing, the page reads the file again: when it
+changed meanwhile (an editor, a pull), it shows the file as it is now and writes nothing. The rows Neovim cannot read
+are listed above the tables. Neovim reads the file at its next start; the clocks of this page keep counting with
+their own numbers (*Einstellungen*).
+
 The reckoning is casedesk.nvim's (op `sla`, `casedesk.web.sla`: the same core as `:Cases sla`; op `sla_report`,
 `casedesk.sla.report`, for the report), with the clock and the zone of the browser (its transitions from `Intl`, so
 business hours and summer time count as in Neovim); the numbers are the shipped ones of casedesk.nvim unless changed

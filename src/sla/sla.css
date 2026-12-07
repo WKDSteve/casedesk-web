@@ -316,3 +316,18 @@ body[data-busy] #sla-main {
   display: flex;
   gap: 0.25rem;
 }
+
+/* the tab SLA-Zeiten: the tables of the SLA file, a field per cell */
+.sla-times-table {
+  border-collapse: collapse;
+}
+
+.sla-times-table th,
+.sla-times-table td {
+  padding: 0.1rem 0.3rem 0.1rem 0;
+  text-align: start;
+}
+
+.sla-times-table input {
+  font: inherit;
+}

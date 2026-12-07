@@ -25,6 +25,10 @@ const sla = {
   engine: null,
   kv: null,
   folder: null, // { handle, name, permission }
+  // the SLA file of casedesk.nvim (tab SLA-Zeiten): its handle, and what the core read from it (`{ text, tables,
+  // problems }` or `{ error }`); the text in memory only
+  slaFile: null, // { handle, name }
+  times: null,
   read: null, // { at, cases: [{ id, sidecar?: Uint8Array, stream?: Uint8Array }], missing?: string }
   answer: null,
   // the newest reading and reckoning: an older one that finishes later is not drawn (two `r`, the minute, a key)
@@ -49,7 +53,10 @@ const sla = {
 };
 
 /** The tabs of the page, in their order. */
-const SLA_TABS = { clocks: 'Uhren', report: 'Report' };
+const SLA_TABS = { clocks: 'Uhren', report: 'Report', times: 'SLA-Zeiten' };
+/** IndexedDB key of the SLA file's handle; the largest SLA file the page reads. */
+const SLA_FILE_KEY = 'sla-file';
+const MAX_SLA_FILE_BYTES = 1024 * 1024;
 
 function h(tag, attrs = {}, ...children) {
   const node = document.createElement(tag);
@@ -451,7 +458,7 @@ function draw() {
       h('p', { class: 'where' }, 'Ordner ', h('strong', { translate: 'no', id: 'sla-folder' }, sla.folder.name), ' ', h('button', { type: 'button', id: 'sla-repick', onclick: () => chooseFolder() }, 'Anderen wählen …'), ' ', h('button', { type: 'button', id: 'sla-refresh', onclick: () => refreshShown() }, 'Neu lesen (r)')),
       handoverNote(),
       tabList(),
-      h('div', { role: 'tabpanel', id: 'sla-panel', 'aria-labelledby': `sla-tab-${sla.tab}` }, sla.tab === 'report' ? reportPanel() : clocks),
+      h('div', { role: 'tabpanel', id: 'sla-panel', 'aria-labelledby': `sla-tab-${sla.tab}` }, sla.tab === 'report' ? reportPanel() : sla.tab === 'times' ? timesPanel() : clocks),
     );
   }
   main.replaceChildren(...out);
@@ -493,10 +500,12 @@ function showTab(id, focus = false) {
   draw();
   if (focus) $(`sla-tab-${id}`)?.focus();
   if (id === 'report' && !sla.report) refreshReport();
+  if (id === 'times' && !sla.times && sla.slaFile) readTimes();
 }
 
 /** `r` and the button: read again what the tab shown is made of. */
 function refreshShown() {
+  if (sla.tab === 'times') return sla.slaFile ? readTimes() : undefined;
   return sla.tab === 'report' ? refreshReport() : refresh();
 }
 
@@ -683,6 +692,174 @@ function levelsBlock() {
     ),
     h('div', { class: 'level-row' }, file, h('button', { type: 'button', id: 'sla-import', onclick: () => file.click() }, 'sla-dashboard.json laden …')),
   );
+}
+
+// ── the tab SLA-Zeiten: the SLA file of casedesk.nvim, shown and changed cell by cell ──────────────────────────────
+//
+// `sla_file` of casedesk.nvim (`SLA_Times.md` of the work repo): its tables, every section's, as written. A cell
+// changed is checked by the core as Neovim reads it (door `sla_file`, `casedesk.sla.file.set_cell`); the core gives the
+// text with only that line written anew, the page writes it back. Before a change the file is read again: when it
+// changed meanwhile, the page shows it as it is now and writes nothing.
+
+/** Whether the page may `mode` the file; asked within a click or a change, as Chrome wants. */
+async function fileAccess(handle, mode) {
+  if (typeof handle.queryPermission !== 'function') return 'granted';
+  if ((await permissionOf(handle, mode)) === 'granted') return 'granted';
+  return grantAccess(handle, mode);
+}
+
+/** The bytes of the SLA file, or a reason why not. */
+async function slaFileBytes() {
+  const f = sla.slaFile;
+  if ((await fileAccess(f.handle, 'read')) !== 'granted') return { why: `${f.name}: kein Zugriff erlaubt` };
+  try {
+    const file = await f.handle.getFile();
+    if (file.size > MAX_SLA_FILE_BYTES) return { why: `${f.name}: zu groß für eine SLA-Datei` };
+    return { bytes: new Uint8Array(await file.arrayBuffer()) };
+  } catch (e) {
+    return { why: `${f.name}: ${errText(e)}` };
+  }
+}
+
+async function chooseSlaFile() {
+  if (typeof window.showOpenFilePicker !== 'function') return say('Dieser Browser kann keine Datei zum Schreiben wählen: die Seite braucht Chrome oder Edge.');
+  let handle;
+  try {
+    [handle] = await window.showOpenFilePicker({ id: 'casedesk-web-sla-file', multiple: false, types: [{ description: 'Markdown', accept: { 'text/markdown': ['.md'] } }] });
+  } catch (e) {
+    if (e?.name !== 'AbortError') say(`Datei nicht gewählt: ${errText(e)}`);
+    return;
+  }
+  sla.slaFile = { handle, name: handle.name };
+  sla.times = null;
+  try {
+    await sla.kv.put(SLA_FILE_KEY, { handle });
+  } catch (e) {
+    console.warn(e);
+  }
+  await readTimes();
+}
+
+/** Read the SLA file and let the core list its tables. */
+async function readTimes() {
+  const got = await slaFileBytes();
+  if (!got.bytes) {
+    sla.times = { error: got.why };
+  } else {
+    // the text before the call: the door hands the bytes over to the worker, which leaves them empty here
+    const text = new TextDecoder().decode(got.bytes);
+    try {
+      const r = await door('sla_file', { op: 'tables', blob: 1 }, [got.bytes]);
+      sla.times = { text, tables: slaList(r.tables), problems: slaList(r.problems) };
+    } catch (e) {
+      sla.times = { error: reason(e) };
+    }
+  }
+  if (sla.tab === 'times') draw();
+}
+
+/** One cell changed: checked by the core, written back; the file as it is now when it changed meanwhile. */
+async function setTimeCell(line, col, input) {
+  clearFieldError(input);
+  const f = sla.slaFile;
+  if ((await fileAccess(f.handle, 'readwrite')) !== 'granted') return fieldError(input, `${f.name}: Schreiben nicht erlaubt`);
+  const got = await slaFileBytes();
+  if (!got.bytes) return fieldError(input, got.why);
+  if (new TextDecoder().decode(got.bytes) !== sla.times?.text) {
+    await readTimes();
+    return say(`${f.name} wurde inzwischen geändert: neu gelesen, nichts geschrieben`);
+  }
+  let r;
+  try {
+    r = await door('sla_file', { op: 'set', blob: 1, line, col, value: input.value }, [got.bytes]);
+  } catch (e) {
+    return fieldError(input, reason(e));
+  }
+  try {
+    const w = await f.handle.createWritable();
+    await w.write(r.text);
+    await w.close();
+  } catch (e) {
+    return fieldError(input, `nicht geschrieben: ${errText(e)}`);
+  }
+  sla.times = { text: r.text, tables: slaList(r.tables), problems: slaList(r.problems) };
+  const id = input.id;
+  draw();
+  $(id)?.focus();
+  say(`${f.name}: Zeile ${line} geschrieben`);
+}
+
+/** A list of the core's answer; an empty one may come as an object. */
+const slaList = (x) => (Array.isArray(x) ? x : []);
+
+function timesPanel() {
+  const out = [];
+  const f = sla.slaFile;
+  out.push(
+    h(
+      'p',
+      { class: 'hint' },
+      'Die SLA-Datei von casedesk.nvim (',
+      h('span', { translate: 'no' }, 'sla_file'),
+      ', etwa ',
+      h('span', { translate: 'no' }, 'Workflow/SLA_Times.md'),
+      ' im Arbeits-Repo): jede Tabelle, Zelle für Zelle zu ändern. Geprüft wird wie in Neovim (30 min, 1 h, 3 BT, 3 d, 6 w; 24x7 oder Bürozeit); geschrieben wird nur die geänderte Zeile. Neovim liest die Datei beim nächsten Start, die Uhren dieser Seite rechnen mit ihren eigenen Werten.',
+    ),
+    h(
+      'p',
+      { class: 'where' },
+      f ? ['Datei ', h('strong', { translate: 'no', id: 'sla-file-name' }, f.name), ' '] : null,
+      h('button', { type: 'button', id: 'sla-file-pick', class: f ? '' : 'primary', onclick: () => chooseSlaFile() }, f ? 'Andere wählen …' : 'SLA-Datei wählen …'),
+      f ? [' ', h('button', { type: 'button', id: 'sla-file-read', onclick: () => readTimes() }, 'Neu lesen (r)')] : null,
+    ),
+  );
+  const t = sla.times;
+  if (!f) return out;
+  if (!t) return [...out, h('p', { class: 'hint' }, 'Wird gelesen …')];
+  if (t.error) return [...out, h('p', { class: 'hint warn', id: 'sla-file-error' }, t.error)];
+  if (!t.tables.length) out.push(h('p', { class: 'hint', id: 'sla-file-empty' }, 'Keine Tabelle unter einer Überschrift ## in der Datei.'));
+  if (t.problems.length) out.push(h('ul', { class: 'hint warn', id: 'sla-file-problems', 'aria-label': 'Zeilen, die Neovim nicht liest' }, t.problems.map((p) => h('li', {}, p))));
+  t.tables.forEach((tbl, ti) => {
+    const header = slaList(tbl.header);
+    const rows = slaList(tbl.rows).map((row) => {
+      const cells = slaList(row.cells);
+      return h(
+        'tr',
+        {},
+        header.map((word, ci) => {
+          const value = cells[ci] ?? '';
+          return h(
+            'td',
+            {},
+            h('input', {
+              type: 'text',
+              id: `sla-cell-${row.line}-${ci + 1}`,
+              value,
+              size: String(Math.max(4, value.length + 1)),
+              autocomplete: 'off',
+              spellcheck: 'false',
+              translate: 'no',
+              'aria-label': `${tbl.section}, Stufe ${cells[0] ?? row.line}: ${word}`,
+              onchange: (ev) => setTimeCell(row.line, ci + 1, ev.target),
+            }),
+          );
+        }),
+      );
+    });
+    out.push(
+      h(
+        'section',
+        { class: 'sla-times', 'aria-labelledby': `sla-times-h-${ti}` },
+        h('h2', { id: `sla-times-h-${ti}`, translate: 'no' }, tbl.section),
+        h(
+          'div',
+          { class: 'table-wrap', role: 'region', tabindex: '0', 'aria-labelledby': `sla-times-h-${ti}` },
+          h('table', { class: 'sla-times-table' }, h('thead', {}, h('tr', {}, header.map((w) => h('th', { scope: 'col', translate: 'no' }, w)))), h('tbody', {}, rows)),
+        ),
+      ),
+    );
+  });
+  return out;
 }
 
 // ── a case opened in casedesk.html ───────────────────────────────────────────────────────────────────────────────
@@ -889,6 +1066,12 @@ async function main() {
     }
   } catch {
     // no folder kept
+  }
+  try {
+    const kept = (await sla.kv.get(SLA_FILE_KEY))?.handle;
+    if (kept && kept.kind === 'file' && typeof kept.getFile === 'function') sla.slaFile = { handle: kept, name: kept.name };
+  } catch {
+    // no SLA file kept
   }
   draw();
   say('Lua-Kern startet …');

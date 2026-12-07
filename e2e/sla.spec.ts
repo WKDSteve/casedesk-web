@@ -530,7 +530,7 @@ test('the tab Report: the cases of every state counted as :Cases sla report coun
   await expect(page.locator('#sla-tab-clocks')).toHaveAttribute('aria-selected', 'true');
 
   // a tablist holds its tabs and nothing else
-  await expect(page.locator('[role=tablist] > *')).toHaveCount(2);
+  await expect(page.locator('[role=tablist] > *')).toHaveCount(3);
   await expect(page.locator('[role=tablist] > :not([role=tab])')).toHaveCount(0);
   await page.keyboard.press('v');
   await expect(page.locator('#sla-tab-report')).toHaveAttribute('aria-selected', 'true');
@@ -562,8 +562,14 @@ test('the tab Report: the cases of every state counted as :Cases sla report coun
   await expect(page.locator('#sla-tab-clocks')).toHaveAttribute('aria-selected', 'true');
   await expect(page.locator('#sla-tab-clocks')).toBeFocused();
   await expect(page.locator('#sla-table tbody tr')).toHaveCount((SUMMER.cases as unknown[]).length);
-  await page.keyboard.press('End');
+  await page.keyboard.press('ArrowRight');
   await expect(page.locator('#sla-tab-report')).toBeFocused();
+  await expect(page.locator('#sla-year')).toHaveValue('2025');
+  // End: the last tab, the SLA file; back to the report, its year still chosen
+  await page.keyboard.press('End');
+  await expect(page.locator('#sla-tab-times')).toBeFocused();
+  await expect(page.locator('#sla-file-pick')).toBeVisible();
+  await page.keyboard.press('ArrowLeft');
   await expect(page.locator('#sla-year')).toHaveValue('2025');
 
   expect(watch.requests, 'requests that left the page').toEqual([]);
@@ -591,4 +597,78 @@ test('a report over more cases than one reckoning takes keeps the newest, whatev
   await expect(page.locator('#sla-report-counts')).toContainText('1 weitere nicht gelesen (höchstens 2000)', { timeout: 60_000 });
   await expect(page.locator('#sla-report-counts')).toContainText('2000 Cases mit Priorität');
   await expect(page.locator('#sla-year option')).toHaveText(['Alle Jahre', '2026']);
+});
+
+test('the tab SLA-Zeiten: the tables of the SLA file, a cell checked by the core and written back, a change from outside wins', async ({ page }) => {
+  const SLA_TIMES = [
+    '# SLA-Zeiten (erfunden)',
+    '',
+    '## SAP',
+    '',
+    '| Stufe | Name | Fenster | Erstreaktion | Update | Lösung |',
+    '| --- | --- | --- | --- | --- | --- |',
+    '| 1 | Very High | 24x7 | 1 h | 1 h | 4 h |',
+    '| 2 | High | 24x7 | 2 h | 6 h | 3 BT |',
+    '',
+    '## ESC-OLA',
+    '',
+    '| Stufe | Name | Erstreaktion |',
+    '| --- | --- | --- |',
+    '| 0 | Sev 0 | 30 min |',
+    '',
+  ].join('\r\n');
+  await spyOnIndexedDb(page);
+  await fakeCase(page, { name: 'Cases', tree: slaTree(SUMMER), writable: true, catalog: { name: 'SLA_Times.md', text: SLA_TIMES } });
+  const watch = await watchPage(page, 'sla.html');
+  await page.goto(pageUrl('sla.html'));
+  await expect(page.locator('body')).toHaveAttribute('data-state', 'ready', { timeout: 30_000 });
+  await page.locator('#sla-pick').click();
+  await page.getByRole('tab', { name: 'SLA-Zeiten' }).click();
+  await page.locator('#sla-file-pick').click();
+  await expect(page.locator('#sla-file-name')).toHaveText('SLA_Times.md');
+  await expect(page.locator('section.sla-times h2')).toHaveText(['SAP', 'ESC-OLA']);
+  const first = page.getByLabel('SAP, Stufe 1: Erstreaktion');
+  await expect(first).toHaveValue('1 h');
+
+  // a time the core cannot read: its words at the field, nothing written
+  const read = () => page.evaluate(async () => {
+    const [h] = await (window as unknown as { showOpenFilePicker: () => Promise<FileSystemFileHandle[]> }).showOpenFilePicker();
+    return (await h.getFile()).text();
+  });
+  await first.fill('bald');
+  await first.press('Tab');
+  await expect(page.locator('#sla-cell-7-4-error')).toContainText('keine Zeit');
+  expect(await read()).toBe(SLA_TIMES);
+
+  // a good one: only that line written anew, CRLF and everything else as it was
+  await first.fill('45 min');
+  await first.press('Tab');
+  await expect(page.locator('#sla-status')).toContainText('SLA_Times.md: Zeile 7 geschrieben');
+  const after = await read();
+  expect(after).toBe(SLA_TIMES.replace('| 1 | Very High | 24x7 | 1 h | 1 h | 4 h |', '| 1 | Very High | 24x7 | 45 min | 1 h | 4 h |'));
+  await expect(page.getByLabel('SAP, Stufe 1: Erstreaktion')).toHaveValue('45 min');
+
+  // the file changed from outside: read again, nothing written over it
+  const outside = after.replace('| 0 | Sev 0 | 30 min |', '| 0 | Sev 0 | 20 min |');
+  await page.evaluate(async (text) => {
+    const [h] = await (window as unknown as { showOpenFilePicker: () => Promise<FileSystemFileHandle[]> }).showOpenFilePicker();
+    const w = await h.createWritable();
+    await w.write(text);
+    await w.close();
+  }, outside);
+  const second = page.getByLabel('SAP, Stufe 2: Lösung');
+  await second.fill('5 BT');
+  await second.press('Tab');
+  await expect(page.locator('#sla-status')).toContainText('wurde inzwischen geändert: neu gelesen, nichts geschrieben');
+  await expect(page.getByLabel('ESC-OLA, Stufe 0: Erstreaktion')).toHaveValue('20 min');
+  await expect(page.getByLabel('SAP, Stufe 2: Lösung')).toHaveValue('3 BT');
+  expect(await read()).toBe(outside);
+
+  expect(watch.requests, 'requests that left the page').toEqual([]);
+  expect(watch.errors, 'errors of the page').toEqual([]);
+  expect(await violations(page), 'violations of the policy').toEqual([]);
+  for (const w of await idbWrites(page)) {
+    expect(w.db, 'only the own database').toBe(OWN_DB);
+    expect(w.json, 'no text of the SLA file in IndexedDB').not.toContain('Very High');
+  }
 });
