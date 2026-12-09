@@ -70,8 +70,11 @@ return {
     -- e2e/app.spec.ts covers the knowledge on an invented work repo; the real folders and the clipboard of Windows
     -- are only there
     "Wissen … on the real work repo: the four tabs list Workflow, Terminologie, MyDomains and Notes, Notes shows no "
-      .. "Credentials; Text kopieren on a wording with <<customer>> and a case open pastes the contact into Outlook as "
-      .. "plain text, the same as :Case clipboard <wording>",
+      .. "Credentials; Text kopieren als Normal on a wording with <<customer>> and a case open pastes the contact into "
+      .. "Outlook as plain text, the same as :Case clipboard <wording>",
+    -- e2e/copy-format.spec.ts reads the clipboard of Chrome; what a real ticket field makes of it is only seen there
+    "Text kopieren als Rich Text on a Summary.md with links pastes into a ServiceNow field and an Outlook mail with "
+      .. "the links as links; als Links ausgeschrieben pastes into a plain text field as text (url)",
     -- e2e/app.spec.ts covers the overview on an invented case; the real sidecars, support infos and file times are
     -- only in the work repo
     "Überblick on three real cases (one with a ToscaSupportInfo): the card and the versions read as :Case info and "
