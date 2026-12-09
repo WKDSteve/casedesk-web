@@ -2608,6 +2608,51 @@ local function trim(s)
   return (s:gsub("^%s+", ""):gsub("%s+$", ""))
 end
 
+--- The target of a link as written in its parentheses: without the brackets of `<target>` and without a title
+--- (`(url "Title")`, `(url 'Title')`, `(url (Title))`).
+---@param inner string  what stands between the parentheses
+---@return string
+local function link_target(inner)
+  local t = trim(inner)
+  local angled = t:match("^(%b<>)")
+  if angled then
+    return angled:sub(2, -2)
+  end
+  return t:match("^(%S+)%s+[\"'(]") or t
+end
+
+--- One line outside a fence with its links written out. The text of a link holds no bracket (`[a] and [b](u)` is
+--- the link `b`), the target may hold balanced parentheses (`wiki/Foo_(bar)`), and a code span stays as it is.
+---@param line string
+---@return string
+local function plain_line(line)
+  local parts = {}
+  local pos = 1
+  while pos <= #line do
+    local s, e = line:find("(`+).-%1", pos)
+    local before = s and line:sub(pos, s - 1) or line:sub(pos)
+    before = before:gsub("(!?)%[([^%[%]]*)%](%b())", function(_, text, paren)
+      local t = link_target(paren:sub(2, -2))
+      if t == "" then
+        return nil
+      end
+      text = trim(text)
+      if text == "" or strip_angle(text) == t then
+        return t
+      end
+      return ("%s (%s)"):format(text, t)
+    end)
+    before = before:gsub("<(https?://[^%s>]+)>", "%1")
+    parts[#parts + 1] = before
+    if not s then
+      break
+    end
+    parts[#parts + 1] = line:sub(s, e)
+    pos = e + 1
+  end
+  return table.concat(parts)
+end
+
 --- The lines with every inline Markdown link written out: `[text](target)` becomes `text (target)`, or the target
 --- alone when the text is empty or the target itself (`<target>` too); an image `![alt](src)` the same. An autolink
 --- `<https://…>` loses its brackets. Fenced code blocks (``` or ~~~) stay as they are. The rules of `plain_lines` in
@@ -2621,18 +2666,7 @@ function M.plain_lines(lines)
     if line:match("^%s*[`~][`~][`~]") then
       in_fence = not in_fence
     elseif not in_fence then
-      line = line:gsub("!?%[(.-)%]%((.-)%)", function(text, target)
-        local t = strip_angle(trim(target))
-        if t == "" then
-          return nil
-        end
-        text = trim(text)
-        if text == "" or strip_angle(text) == t then
-          return t
-        end
-        return ("%s (%s)"):format(text, t)
-      end)
-      line = line:gsub("<(https?://[^%s>]+)>", "%1")
+      line = plain_line(line)
     end
     out[i] = line
   end

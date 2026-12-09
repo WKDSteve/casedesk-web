@@ -494,6 +494,13 @@ describe('the door in wasmoon', () => {
         'after y (https://i.org) and [no target]() stays',
       ].join('\n'),
     );
+    // a bracket before a link is no part of it, a target keeps its parentheses and loses its title, code stays
+    assert.equal(
+      ok('clip', { format: 'plain', text: 1 }, [
+        'See [Ticket 123] and [docs](https://x.org/a), [Foo](https://w.org/wiki/Foo_(bar)), [t](https://y.org "Title") `[c](https://z.org)`',
+      ]).text,
+      'See [Ticket 123] and docs (https://x.org/a), Foo (https://w.org/wiki/Foo_(bar)), t (https://y.org) `[c](https://z.org)`',
+    );
     // CRLF of a file written on Windows: the lines come out joined with LF
     assert.equal(ok('clip', { format: 'plain', text: 1 }, ['[a](https://a.org)\r\nb']).text, 'a (https://a.org)\nb');
 
