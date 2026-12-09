@@ -37,7 +37,15 @@ const DEFAULT_SETTINGS = {
   goalKind: 'month',
   // where the work repo lies on this computer (`E:\repos\Work`): the browser does not tell, the user writes it once
   repoDir: '',
+  // how a text goes to the clipboard (door `clip`): rich text, the links written out, or as it is
+  copyFormat: 'html',
 };
+/** The formats of a copy, as `:Markdown copy html|plain|raw` of markdown.nvim. */
+const COPY_FORMATS = [
+  ['html', 'Rich Text', 'als Rich Text', 'HTML mit dem Markdown als Text daneben: Links, Listen und Tabellen bleiben beim Einfügen in Ticket, Mail oder Chat'],
+  ['plain', 'Links ausgeschrieben', 'mit ausgeschriebenen Links', 'Markdown, jeder Link als „Text (Adresse)“: für Felder, die nur Text nehmen'],
+  ['raw', 'Normal', 'wie er ist', 'Der Text, wie er ist'],
+];
 const GOAL_METRICS = [
   ['assigned', 'angenommen'],
   ['closed', 'geschlossen'],
@@ -108,6 +116,7 @@ function loadSettings() {
     if (!PS_MODES.includes(s.mode)) s.mode = DEFAULT_SETTINGS.mode;
     if (!GOAL_METRICS.some(([m]) => m === s.goalMetric)) s.goalMetric = DEFAULT_SETTINGS.goalMetric;
     if (!RANGE_KINDS.includes(s.goalKind)) s.goalKind = DEFAULT_SETTINGS.goalKind;
+    if (!COPY_FORMATS.some(([f]) => f === s.copyFormat)) s.copyFormat = DEFAULT_SETTINGS.copyFormat;
     const whole = (n) => Number.isInteger(n) && n >= 1 && n <= 1000;
     if (!whole(s.goalLow) || !whole(s.goalHigh) || s.goalHigh < s.goalLow) [s.goalLow, s.goalHigh] = [DEFAULT_SETTINGS.goalLow, DEFAULT_SETTINGS.goalHigh];
     return s;
@@ -1266,6 +1275,8 @@ async function previewAsset(e, section, button, { replace = false, virtual = nul
   const log = known ?? (kind === 'text' && !/\.(md|markdown)$/i.test(e.name) ? { path: e.path, handle: e.handle } : null);
   if (log) actions.append(h('button', { type: 'button', id: 'as-log', onclick: () => openLogs([log]) }, 'Im Log-Viewer öffnen'));
   // the file in a window over the view, or the file view in a tab of its own (a file out of a zip is no file of the case)
+  // the text of a Markdown or text file to the clipboard, in the format chosen
+  if (kind === 'text' && file.size <= MAX_PREVIEW_TEXT) actions.append(copyControls('as-copy-text', (format) => copyFileText(e.name, async () => new Uint8Array(await file.arrayBuffer()), format)));
   if (!virtual && (kind === 'text' || kind === 'image')) actions.append(h('button', { type: 'button', id: 'as-window', onclick: () => openFileWindow(e, section) }, 'Im Fenster öffnen'));
   if (!virtual && section !== 'trash' && st.folder) {
     const state = readNavState({ cd: NAV_VERSION, view: 'assets', section, file: e.path, folder: st.folder.id ?? null, token: st.folder.token ?? null, ident: st.folder.case ?? null });
@@ -1815,6 +1826,7 @@ async function openWorkDoc(path, anchor = '') {
   const bytes = new Uint8Array(await file.arrayBuffer());
   const view = isMd ? await busy(() => door('doc_view', { name, blob: 1 }, [bytes]), () => {}) : null;
   const body = h('div', { class: 'doc-body doc-window', id: 'work-doc' });
+  body.append(h('div', { class: 'asset-actions' }, copyControls('work-copy', (format) => copyFileText(name, async () => new Uint8Array(await file.arrayBuffer()), format))));
   if (view) body.append(...docNodes(view, { entry: { path, name }, workPath: path, seq: previewSeq }));
   else body.append(h('pre', { class: 'asset-text', translate: 'no' }, new TextDecoder().decode(bytes)));
   dialog(h('span', { translate: 'no' }, path), body);
@@ -1833,6 +1845,7 @@ async function openFileWindow(e, section) {
   const { kind, mime } = fileKind(e.name);
   const body = h('div', { class: 'doc-body doc-window', id: 'file-window' });
   let url = null;
+  if (kind === 'text' && file.size <= MAX_PREVIEW_TEXT) body.append(h('div', { class: 'asset-actions' }, copyControls('win-copy', (format) => copyFileText(e.name, async () => new Uint8Array(await file.arrayBuffer()), format))));
   if (kind === 'text' && /\.(md|markdown)$/i.test(e.name) && file.size <= MAX_PREVIEW_TEXT) {
     const bytes = new Uint8Array(await file.arrayBuffer());
     const view = await busy(() => door('doc_view', { name: e.name, blob: 1 }, [bytes]), () => {});
@@ -2662,7 +2675,7 @@ function markInPreview(pattern, whole, nth) {
 // and Notes/, as `:Cases wordings`, `:Cases terminology` and `:Tricentis links` know them in Neovim. The core (door
 // `knowledge`, casedesk.web.knowledge) names the areas and says which entries of a folder the page may list; a folder
 // it leaves out is never opened, so `Notes/Credentials` is neither listed nor read. The view only reads; a copy of a
-// template or a wording goes to the clipboard as plain text, `<<customer>>` the contact of the case open.
+// template or a wording goes to the clipboard in the format chosen, `<<customer>>` the contact of the case open.
 
 /** The folders a walk of an area goes down at most. */
 const KNOW_DEPTH = 10;
@@ -2910,7 +2923,7 @@ async function knowPreview(e, button = null, mark = null) {
   const { kind, mime } = fileKind(e.name);
   const actions = h('div', { class: 'asset-actions' });
   const copyable = /\.(md|txt)$/i.test(e.name);
-  if (copyable) actions.append(h('button', { type: 'button', id: 'know-copy', class: 'primary', onclick: () => copyKnowledge(e) }, 'Text kopieren'));
+  if (copyable) actions.append(copyControls('know-copy', (format) => copyKnowledge(e, format)));
   if (kind === 'pdf') {
     actions.append(
       h(
@@ -2935,7 +2948,7 @@ async function knowPreview(e, button = null, mark = null) {
       h(
         'p',
         { class: 'hint small' },
-        'Kopiert als Klartext; ',
+        'Kopiert im gewählten Format; ',
         nt('<<customer>>'),
         st.folder ? [' wird zum Kontakt von Fall ', nt(st.folder.caseName), '.'] : ' bleibt stehen, solange kein Fall offen ist.',
       ),
@@ -2985,20 +2998,20 @@ async function knowPreview(e, button = null, mark = null) {
 }
 
 /**
- * Copy a template or a wording as plain text: the core cleans it as `:Case clipboard` does and puts the contact of the
- * case open (its `.case.json`, read now) in place of `<<customer>>`.
+ * Copy a template or a wording in `format` (`copyText`): the core cleans it as `:Case clipboard` does and puts the
+ * contact of the case open (its `.case.json`, read now) in place of `<<customer>>`.
  */
-async function copyKnowledge(e) {
+async function copyKnowledge(e, format) {
   try {
     const blobs = [new Uint8Array(await (await e.handle.getFile()).arrayBuffer())];
     const f = st.folder;
     const side = f ? await childFile(f.handle, '.case.json').catch(() => null) : null;
     const meta = side ? blobs.push(new Uint8Array(await (await side.getFile()).arrayBuffer())) : null;
     const r = await door('knowledge', { op: 'copy', path: e.path, text: 1, meta }, blobs);
-    await navigator.clipboard.writeText(r.text);
-    if (r.left) say(`${e.name}: kopiert, <<customer>> steht noch drin (${f ? 'kein Kontakt in .case.json' : 'kein Fall offen'})`);
-    else if (r.filled) say(`${e.name}: kopiert, mit dem Kontakt von Fall ${f.caseName}`);
-    else say(`${e.name}: kopiert`);
+    const how = await copyText(r.text, format);
+    if (r.left) say(`${e.name}: kopiert ${how}, <<customer>> steht noch drin (${f ? 'kein Kontakt in .case.json' : 'kein Fall offen'})`);
+    else if (r.filled) say(`${e.name}: kopiert ${how}, mit dem Kontakt von Fall ${f.caseName}`);
+    else say(`${e.name}: kopiert ${how}`);
   } catch (err) {
     say(`${e.name}: nicht kopiert (${errText(err)})`);
   }
@@ -5619,6 +5632,62 @@ async function copyAbsolutePath(target) {
     say(`Pfad kopiert: ${path}`);
   } catch {
     showCopyByHand('Absoluter Pfad', path);
+  }
+}
+
+/**
+ * Put a text (a string, or the bytes of a file) on the clipboard in `format` (door `clip`, `COPY_FORMATS`): rich text as HTML with the Markdown as plain
+ * text beside it, the way a browser copies out of a rendered page. Answers how it was copied, for the status line.
+ */
+async function copyText(text, format = st.settings.copyFormat) {
+  // a file goes in as its bytes: the core reads its encoding (UTF-16, a byte order mark) as for a preview
+  const r = await door('clip', { format, text: 1 }, [typeof text === 'string' ? new TextEncoder().encode(text) : text]);
+  const said = COPY_FORMATS.find(([f]) => f === format)[2];
+  if (typeof r.html !== 'string') {
+    await navigator.clipboard.writeText(r.text);
+    return said;
+  }
+  if (typeof ClipboardItem !== 'function' || typeof navigator.clipboard?.write !== 'function') {
+    // a browser without ClipboardItem: the Markdown, so nothing is lost
+    await navigator.clipboard.writeText(r.text);
+    return 'als Text (dieser Browser kopiert kein HTML)';
+  }
+  const blob = (part, type) => new Blob([part], { type });
+  await navigator.clipboard.write([new ClipboardItem({ 'text/html': blob(r.html, 'text/html'), 'text/plain': blob(r.text, 'text/plain') })]);
+  return said;
+}
+
+/**
+ * The button that copies a text, and beside it the format of the copy (kept in the settings, the same for every copy).
+ * `id` names the button (the choice is `<id>-format`); `copy(format)` copies.
+ */
+function copyControls(id, copy, label = 'Text kopieren') {
+  const select = h(
+    'select',
+    {
+      id: `${id}-format`,
+      onchange: (ev) => {
+        st.settings.copyFormat = ev.target.value;
+        saveSettings();
+      },
+    },
+    COPY_FORMATS.map(([f, name, , title]) => h('option', { value: f, title, selected: f === st.settings.copyFormat }, name)),
+  );
+  return h(
+    'span',
+    { class: 'copy-group' },
+    h('button', { type: 'button', id, class: 'primary', onclick: () => copy(select.value) }, label),
+    h('label', { for: select.id }, 'als'),
+    select,
+  );
+}
+
+/** Copy the text of a file of the case, or of the work repo, in `format`; `read()` gives its bytes. */
+async function copyFileText(name, read, format) {
+  try {
+    say(`${name}: kopiert ${await copyText(await read(), format)}`);
+  } catch (err) {
+    say(`${name}: nicht kopiert (${errText(err)})`);
   }
 }
 

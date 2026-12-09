@@ -1285,6 +1285,13 @@ kbd {
   margin: 8px 0;
 }
 
+/* a copy button and the format of the copy beside it */
+.copy-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
 .asset-image {
   max-width: 100%;
   height: auto;

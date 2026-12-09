@@ -164,8 +164,8 @@ as `:Cases solutions` does not search it either.
 
 - A click shows the file as the assets do: Markdown drawn (or its source), text, pictures, a PDF in a tab of its own,
   anything else as a copy.
-- **Text kopieren** puts a Markdown or text file on the clipboard as plain text, cleaned as `:Case clipboard` cleans a
-  wording (no byte order mark, LF, no trailing blanks). With a case open, `<<customer>>` becomes the contact of its
+- **Text kopieren** puts a Markdown or text file on the clipboard in the format chosen beside it (see *Copy formats*),
+  cleaned as `:Case clipboard` cleans a wording (no byte order mark, LF, no trailing blanks). With a case open, `<<customer>>` becomes the contact of its
   `.case.json`; without one, or without a contact, the placeholder stays and the page says so.
 - **Dateiname** and **Volltext** search the tab on show, with the same *Vergleich* as the search across the cases; a
   hit shows the file and marks the match.
@@ -246,6 +246,24 @@ channel and schema (`tasks-web.handoff`, `tasks-handoff/1`):
 | Filter | add a filter (text, level, source, correlation id, direction: a substring, `/…/` a Lua pattern, `!` in front excludes), *only errors*, *errors and warnings*, drop the last, drop all; *Zeitraum …* (`gz`) and *Zeitraum aufheben* |
 | Katalog | pick the catalog of known messages (`WKDBook-Tricentis/Workflow/log-patterns.conf`, format: casedesk.nvim `docs/log-patterns.md`), stop using it, next/previous known message, its problems; *Als bekannt markieren …* writes the message under the cursor as a new entry (title, literal text or Lua pattern, explanation, severity, links), *Eintrag ändern …* changes the entry of the known message under the cursor |
 | Einstellungen | from when a distance between rows shows (`250 ms`) and a gap gets its own row (`5 min`), forget the folders used, pick or forget the work repo, where the work repo lies on this computer (for absolute paths), the start line |
+
+### Copy formats
+
+Wherever the page copies a text -- a Markdown or text file of the case (*Text kopieren* in the file view and in its
+window), a file of the work repo in its window, a template of the knowledge -- a choice beside the button says how it
+goes to the clipboard. The choice is kept in the settings of the view and is the same for every copy:
+
+- **Rich Text** (the default): HTML, with the Markdown as plain text beside it, the way a browser copies out of a
+  rendered page. A paste into a ticket, a mail or a chat keeps links, lists and tables.
+- **Links ausgeschrieben**: the Markdown, with every link written out: `[text](url)` becomes `text (url)`, or `url`
+  alone when the text is empty or the address itself; a picture the same; `<https://…>` loses its brackets. Fenced code
+  blocks stay as they are. For fields that take plain text only.
+- **Normal**: the text as it is.
+
+The rules are those of `:Markdown copy html|plain|raw` in markdown.nvim; the HTML comes from the same reader
+(`lib.lua.markdown_html` of lib.nvim, through casedesk.nvim's core), the door's `clip` writes the links out. A browser
+without `ClipboardItem` copies the Markdown as text and says so. A path, the start line for Chrome and the result of
+`engine-check.html` are single values or a report, not Markdown: they go to the clipboard as they are.
 
 ### Assets and diagrams
 

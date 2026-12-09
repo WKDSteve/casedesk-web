@@ -463,6 +463,54 @@ describe('the door in wasmoon', () => {
     }
   });
 
+  test('clip: rich text, links written out, as it is -- the rules of :Markdown copy of markdown.nvim', () => {
+    const md = [
+      'See [the docs](https://example.com/a.htm#X) and [x](https://b.org).',
+      'Same: [https://c.org](https://c.org), empty: [](https://d.org), auto: <https://e.org>.',
+      'Image: ![shot](./img/a.png), path: [notes](./notes.md), angled: [<https://h.org>](https://h.org)',
+      '```',
+      '[kept](https://f.org) <https://g.org>',
+      '```',
+      '~~~',
+      '![kept too](a.png)',
+      '~~~',
+      'after [y](<https://i.org>) and [no target]() stays',
+    ].join('\n');
+    const plain = ok('clip', { format: 'plain', text: 1 }, [md]);
+    assert.equal(plain.kind, 'casedesk-web.clip');
+    assert.equal(plain.html, null);
+    assert.equal(
+      plain.text,
+      [
+        'See the docs (https://example.com/a.htm#X) and x (https://b.org).',
+        'Same: https://c.org, empty: https://d.org, auto: https://e.org.',
+        'Image: shot (./img/a.png), path: notes (./notes.md), angled: https://h.org',
+        '```',
+        '[kept](https://f.org) <https://g.org>',
+        '```',
+        '~~~',
+        '![kept too](a.png)',
+        '~~~',
+        'after y (https://i.org) and [no target]() stays',
+      ].join('\n'),
+    );
+    // CRLF of a file written on Windows: the lines come out joined with LF
+    assert.equal(ok('clip', { format: 'plain', text: 1 }, ['[a](https://a.org)\r\nb']).text, 'a (https://a.org)\nb');
+
+    const raw = ok('clip', { format: 'raw', text: 1 }, ['[a](https://a.org)\r\n']);
+    assert.deepEqual([raw.text, raw.html], ['[a](https://a.org)\r\n', null]);
+
+    const rich = ok('clip', { format: 'html', text: 1 }, ['# T\n\nSee [the docs](https://example.com).\n\n- one']);
+    assert.equal(rich.text, '# T\n\nSee [the docs](https://example.com).\n\n- one', 'the Markdown as the plain text beside');
+    assert.match(rich.html, /<h1>T<\/h1>/);
+    assert.match(rich.html, /<a href="https:\/\/example\.com">the docs<\/a>/);
+    assert.match(rich.html, /<li>one<\/li>/);
+
+    for (const bad of [{}, { format: 'rtf', text: 1 }, { format: 'raw' }]) {
+      assert.equal(call('clip', bad, ['x']).code, 'bad_request', JSON.stringify(bad));
+    }
+  });
+
   test('overview: the card as :Case info, the versions as :Case versions, the sessions as :Case timeline', () => {
     const files = ok('overview', { op: 'files', files: OVERVIEW.files });
     assert.equal(files.supportinfo, 'assets/ToscaSupportInfo (2).txt');

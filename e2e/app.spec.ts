@@ -887,7 +887,7 @@ test('the knowledge of the work repo: areas, a template copied with the contact 
   await page.locator('#know-tree .link', { hasText: 'CloseCase.md' }).click();
   await expect(page.locator('#asset-preview h2')).toHaveText('Workflow/Templates/CloseCase.md');
   await page.locator('#know-copy').click();
-  await expect(page.locator('#message')).toHaveText('CloseCase.md: kopiert, <<customer>> steht noch drin (kein Fall offen)');
+  await expect(page.locator('#message')).toHaveText('CloseCase.md: kopiert als Rich Text, <<customer>> steht noch drin (kein Fall offen)');
   expect(await clipText(page)).toBe('Hello <<customer>>,\n\nthe case is closed.');
 
   // with a case open, its contact takes the place of the placeholder
@@ -899,8 +899,9 @@ test('the knowledge of the work repo: areas, a template copied with the contact 
   await page.getByRole('menuitem', { name: 'Wissen …' }).click();
   await page.locator('#know-tree .link', { hasText: 'CloseCase.md' }).click();
   await expect(page.locator('#asset-preview')).toContainText('wird zum Kontakt von Fall 1268054');
+  await page.locator('#know-copy-format').selectOption('raw');
   await page.locator('#know-copy').click();
-  await expect(page.locator('#message')).toHaveText('CloseCase.md: kopiert, mit dem Kontakt von Fall 1268054');
+  await expect(page.locator('#message')).toHaveText('CloseCase.md: kopiert wie er ist, mit dem Kontakt von Fall 1268054');
   expect(await clipText(page)).toBe('Hello Ann Example,\n\nthe case is closed.');
 
   // the full text of an area: a hit opens the file, marked where it stands

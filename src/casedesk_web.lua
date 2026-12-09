@@ -2591,6 +2591,79 @@ local function similar_of(p, blobs)
   return out
 end
 
+--- The formats a text goes to the clipboard in: `html` (rich text: HTML with the Markdown as plain text beside it, the
+--- way a browser copies out of a rendered page), `plain` (the Markdown with every link written out) and `raw` (as it
+--- is). The same three as `:Markdown copy html|plain|raw` of markdown.nvim.
+M.CLIP_FORMATS = { html = true, plain = true, raw = true }
+
+---@param s string
+---@return string
+local function strip_angle(s)
+  return s:match("^<(.+)>$") or s
+end
+
+---@param s string
+---@return string
+local function trim(s)
+  return (s:gsub("^%s+", ""):gsub("%s+$", ""))
+end
+
+--- The lines with every inline Markdown link written out: `[text](target)` becomes `text (target)`, or the target
+--- alone when the text is empty or the target itself (`<target>` too); an image `![alt](src)` the same. An autolink
+--- `<https://…>` loses its brackets. Fenced code blocks (``` or ~~~) stay as they are. The rules of `plain_lines` in
+--- markdown.nvim (`:Markdown copy plain`), so Neovim and the page copy alike.
+---@param lines string[]
+---@return string[]
+function M.plain_lines(lines)
+  local out = {}
+  local in_fence = false
+  for i, line in ipairs(lines) do
+    if line:match("^%s*[`~][`~][`~]") then
+      in_fence = not in_fence
+    elseif not in_fence then
+      line = line:gsub("!?%[(.-)%]%((.-)%)", function(text, target)
+        local t = strip_angle(trim(target))
+        if t == "" then
+          return nil
+        end
+        text = trim(text)
+        if text == "" or strip_angle(text) == t then
+          return t
+        end
+        return ("%s (%s)"):format(text, t)
+      end)
+      line = line:gsub("<(https?://[^%s>]+)>", "%1")
+    end
+    out[i] = line
+  end
+  return out
+end
+
+--- A text as it goes to the clipboard in `format` (`M.CLIP_FORMATS`): `text` is the plain text, `html` the rich text
+--- beside it (`html` only; `casedesk.markdown.to_html`, the reader of lib.nvim's `lib.lua.markdown_html`).
+---@param p table  `{ format, text = blob }`
+---@param blobs string[]
+---@return table
+local function clip_call(p, blobs)
+  if type(p) ~= "table" or not M.CLIP_FORMATS[p.format] then
+    bad("params.format must be html, plain or raw")
+  end
+  local text = blob(blobs, p.text, "text")
+  local out = { kind = "casedesk-web.clip", schema = M.SCHEMA, format = p.format, html = vim.NIL }
+  if p.format == "raw" then
+    out.text = text
+    return out
+  end
+  local lines = vim.split((text:gsub("\r\n", "\n")), "\n", { plain = true })
+  if p.format == "plain" then
+    out.text = table.concat(M.plain_lines(lines), "\n")
+  else
+    out.text = text
+    out.html = require("casedesk.markdown").to_html(lines)
+  end
+  return out
+end
+
 --- The methods of the door. `params` is the decoded `params` of the request, `blobs` the texts handed in beside it.
 local METHODS = {
   hello = function()
@@ -2649,6 +2722,7 @@ local METHODS = {
   stream_files = stream_files,
   stream_view = stream_view,
   doc_view = doc_view,
+  clip = clip_call,
   zip = zip_call,
   file_rule = file_rule,
   ink = ink_call,
