@@ -2,3 +2,6 @@ node_modules/
 test-results/
 playwright-report/
 TESTS/sheets/out/
+
+# Agent worktrees (marksman reads only .gitignore)
+.claude/worktrees/
