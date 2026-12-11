@@ -372,6 +372,51 @@ mark.plain {
   padding: 0 2px;
 }
 
+/* the ticket's AI summary above a CS stream: a block of its own, marked */
+.ai-summary {
+  border: 1px solid var(--line);
+  border-left: 4px solid var(--accent);
+  border-radius: 6px;
+  padding: 8px 12px;
+  margin: 0 0 12px;
+  background: var(--panel);
+}
+
+.ai-summary h2 {
+  font-size: 1em;
+  margin: 0 0 4px;
+}
+
+.ai-summary h3 {
+  font-size: 0.9em;
+  margin: 10px 0 2px;
+}
+
+.ai-summary p,
+.ai-summary ul {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.ai-summary ul {
+  padding-inline-start: 1.4em;
+}
+
+.ai-badge {
+  display: inline-block;
+  border: 1px solid var(--accent);
+  border-radius: 4px;
+  padding: 0 5px;
+  color: var(--accent);
+  font-size: 0.8em;
+  vertical-align: 0.1em;
+}
+
+.ai-summary .ai-note {
+  margin-top: 8px;
+  font-size: 0.85em;
+}
+
 .plain-warning {
   border-left: 3px solid var(--warn);
   padding: 4px 8px;

@@ -409,7 +409,10 @@ from its release with `ui/src/web/handoff.ts` on.
 *Fall → Activity Stream …* (or *Activity Stream ansehen* on the case's page) shows `Research/NN_ActivityStream.md` as
 tiles, one per entry: actor, kind (`Comment`, `Work notes`, a memo) and time on top, the text below; the newest first
 as in the ticket, *Älteste zuerst* turns it round; a case with several streams has a choice. A stream without the
-dividing lines between its entries stands as one tile.
+dividing lines between its entries stands as one tile, unless it is a Tricentis CS stream, whose entries the core finds by
+their heads. The summary a CS case carries above its entries (*Case summarized by AI*, since 2026-12) is no tile but a
+block of its own above them, marked *AI*: its sections (`Issue`, `Key Actions Taken`, `Service Level Agreement`) with
+their lines, several lines as a list, and the ticket's caveat below; its *Show more* and *Share* are left out.
 
 A stream filed anonymized by `:Case anonymize` has its mapping next to it (`NN_ActivityStream.mapping.md`). Then a
 switch *Klartext (Mapping)* puts the plain text in for the placeholders (`[Person 1]` → the name, `[Host]` → the host,
@@ -541,7 +544,7 @@ The Lua sources come from casedesk.nvim and lib.nvim at the commits of `engine.l
   extensions and the words of the levels, `case_layout` says where cases lie below the work repo and `cases` turns the
   folders, sidecars and file times the page found into the lists of the start page (`casedesk.web.cases`),
   `stream_files` names the Activity Streams of `Research/` and their mappings and `stream_view` gives a stream's tiles
-  cut at the placeholders of its mapping (`casedesk.web.stream`), `doc_view` reads a Word, Excel, PowerPoint or Markdown
+  and its AI summary, cut at the placeholders of its mapping (`casedesk.web.stream`), `doc_view` reads a Word, Excel, PowerPoint or Markdown
   file into the document model or tables (`casedesk.office`, `casedesk.markdown`), `file_rule` names what the page
   writes (a safe and free name, the marked copy, the path in the trash and back, a new file's name and its JSON check:
   `casedesk.web.files`), `export` gives the reading copy as the Markdown file of `:Case log export` (name, heading and text:

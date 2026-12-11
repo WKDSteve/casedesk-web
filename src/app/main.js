@@ -3882,6 +3882,27 @@ function segmentNodes(segs, plain) {
   });
 }
 
+/**
+ * The summary the ticket writes above a CS stream ("Case summarized by AI"), read into its sections by the core: a
+ * block of its own above the entries, marked as written by AI. A section of one line is a paragraph, of several a list.
+ */
+function aiSummary(summary, plain) {
+  const line = (segs) => segmentNodes(segs, plain);
+  return h(
+    'section',
+    { class: 'ai-summary' },
+    h('h2', {}, h('span', { class: 'ai-badge', translate: 'no' }, 'AI'), ' Zusammenfassung des Tickets'),
+    list(summary.sections).flatMap((sec) => {
+      const items = list(sec.items);
+      return [
+        sec.heading ? h('h3', { translate: 'no' }, sec.heading) : null,
+        ...(items.length > 1 ? [h('ul', {}, items.map((it) => h('li', {}, line(it))))] : items.map((it) => h('p', {}, line(it)))),
+      ];
+    }),
+    summary.note ? h('p', { class: 'dim ai-note', translate: 'no' }, summary.note) : null,
+  );
+}
+
 function renderStream() {
   const s = st.stream;
   const f = st.folder;
@@ -3944,6 +3965,7 @@ function renderStream() {
       ),
       v.mapped && s.plain ? h('p', { class: 'plain-warning', role: 'status' }, 'Klartext aus ', nt(stream.mapping?.name ?? ''), ': nur hier ansehen, nicht kopieren oder weitergeben.') : null,
       v.format === 'whole' ? h('p', { class: 'hint' }, 'Dieser Stream hat keine Trennlinien zwischen den Einträgen: er steht als Ganzes da.') : null,
+      v.summary ? aiSummary(v.summary, s.plain) : null,
       tiles.length ? h('div', { class: 'tiles', id: 'tiles' }, tiles) : h('p', { class: 'hint' }, 'Der Stream ist leer.'),
     ),
   );

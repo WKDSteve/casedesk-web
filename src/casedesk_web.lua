@@ -1816,8 +1816,9 @@ local function segments_out(segs)
   return out
 end
 
---- A stream as tiles, cut at the placeholders of its mapping when one is handed in. Both files come
---- as blobs, read as a log is read.
+--- A stream as tiles, cut at the placeholders of its mapping when one is handed in, and the AI
+--- summary the ticket writes above a CS stream (`summary`, null without one). Both files come as
+--- blobs, read as a log is read.
 ---@param p table  `{ stream = blob, mapping? = blob }`
 ---@param blobs string[]
 ---@return table
@@ -1840,6 +1841,19 @@ local function stream_view(p, blobs)
       body = segments_out(t.body),
     }
   end
+  -- the ticket's AI summary above a CS stream: its sections, each line cut like a tile's text
+  local summary = vim.NIL
+  if v.summary then
+    local sections = {}
+    for i, sec in ipairs(v.summary.sections) do
+      local items = {}
+      for j, item in ipairs(sec.items) do
+        items[j] = segments_out(item)
+      end
+      sections[i] = { heading = sec.heading, items = items }
+    end
+    summary = { sections = sections, note = v.summary.note or vim.NIL }
+  end
   return {
     kind = "casedesk-web.stream_view",
     schema = M.SCHEMA,
@@ -1847,6 +1861,7 @@ local function stream_view(p, blobs)
     format = v.format,
     mapped = v.mapped,
     tiles = tiles,
+    summary = summary,
   }
 end
 
