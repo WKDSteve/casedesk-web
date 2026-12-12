@@ -16,7 +16,8 @@ const CASE = {
 async function fakeTasksWeb(other: Page) {
   await other.goto(pageUrl('probe.html'));
   await other.evaluate(() => {
-    const w = window as unknown as { __got: unknown[] };
+    // `__gone`: the tab is as good as closed, it answers nothing
+    const w = window as unknown as { __got: unknown[]; __gone?: boolean };
     w.__got = [];
     const c = new BroadcastChannel('tasks-web.handoff');
     const reply = (id: unknown, body: Record<string, unknown>) =>
@@ -25,6 +26,7 @@ async function fakeTasksWeb(other: Page) {
       const d = ev.data as Record<string, unknown>;
       if (d['to'] !== 'tasks-web') return;
       w.__got.push(d);
+      if (w.__gone) return;
       if (d['type'] === 'hello') reply(d['id'], { type: 'here', vault: 'tricentis-vault', writable: true });
       if (d['type'] === 'read' && d['what'] === 'case_tasks')
         reply(d['id'], { type: 'answer', ok: true, data: { tasks: [{ id: 'SAP-Support/log-pruefen', title: 'Log prüfen', status: 'open', etag: 'e1', tags: ['sap-300001'] }] } });
@@ -50,7 +52,9 @@ async function fakeTasksWeb(other: Page) {
       if (d['type'] === 'ops') reply(d['id'], { type: 'answer', ok: true, data: { id: 'SAP-Support/x' } });
     });
   });
-  return () => other.evaluate(() => (window as unknown as { __got: Record<string, unknown>[] }).__got);
+  const got = () => other.evaluate(() => (window as unknown as { __got: Record<string, unknown>[] }).__got);
+  const gone = (yes: boolean) => other.evaluate((y) => ((window as unknown as { __gone?: boolean }).__gone = y), yes);
+  return Object.assign(got, { gone });
 }
 
 async function openCase(page: Page) {
@@ -147,8 +151,14 @@ test('a follow-up task: the area asked once, the case title refused, private wor
   await expect(d.locator('#case-tasks')).toContainText('SAP-Support/log-pruefen');
   // its text, read when it is opened, drawn or as its source on the shared switch (plain still from the checklist)
   const asked = (await got()).filter((m) => m['what'] === 'task').length;
-  await d.locator('#case-tasks summary').first().click();
   const taskBox = d.locator('#case-tasks .task-text').first();
+  // tasks-web gone since the list: a note instead of waiting for good, and the next opening asks again
+  await got.gone(true);
+  await d.locator('#case-tasks summary').first().click();
+  await expect(taskBox).toContainText('tasks-web antwortet nicht');
+  await d.locator('#case-tasks summary').first().click();
+  await got.gone(false);
+  await d.locator('#case-tasks summary').first().click();
   await expect(taskBox.locator('#task-md-rendered-0')).toBeChecked();
   await expect(taskBox.getByRole('heading', { name: 'Kontext' })).toBeVisible();
   await expect(taskBox.locator('strong')).toHaveText('Log');

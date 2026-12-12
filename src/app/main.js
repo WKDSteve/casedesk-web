@@ -5607,10 +5607,16 @@ function taskText(t, i) {
     if (!details.open || read) return;
     read = true;
     box.replaceChildren(h('p', { class: 'hint' }, 'Wird gelesen …'));
+    // tasks-web may be gone since the list was shown: an ask would wait for good
+    if (!(await handoffHere(1500))) {
+      read = false;
+      return box.replaceChildren(h('p', { class: 'hint', role: 'status' }, 'tasks-web antwortet nicht: tasks-web öffnen, dann den Text noch einmal aufklappen.'));
+    }
     const r = await handoffAsk({ type: 'read', what: 'task', task: t.id });
     if (!r.ok) {
       read = false;
-      const old = r.error?.code === 'invalid_argument';
+      // a tasks-web before the read of one task takes no `what: 'task'`
+      const old = r.error?.code === 'invalid_argument' && r.error?.message === 'read not taken';
       return box.replaceChildren(
         h('p', { class: 'hint', role: 'status' }, old ? 'Dieses tasks-web liest den Text einer Task noch nicht: tasks-web aktualisieren.' : `tasks-web hat den Text nicht gegeben: ${r.error?.message ?? r.error?.code ?? ''}`),
       );
