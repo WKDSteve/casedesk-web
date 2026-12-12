@@ -28,6 +28,12 @@ async function fakeTasksWeb(other: Page) {
       if (d['type'] === 'hello') reply(d['id'], { type: 'here', vault: 'tricentis-vault', writable: true });
       if (d['type'] === 'read' && d['what'] === 'case_tasks')
         reply(d['id'], { type: 'answer', ok: true, data: { tasks: [{ id: 'SAP-Support/log-pruefen', title: 'Log prüfen', status: 'open', etag: 'e1', tags: ['sap-300001'] }] } });
+      if (d['type'] === 'read' && d['what'] === 'task')
+        reply(d['id'], {
+          type: 'answer',
+          ok: true,
+          data: { task: { id: d['task'], title: 'Log prüfen', status: 'open', etag: 'e1', tags: ['sap-300001'], body: '## Kontext\n\nDas **Log** des Agenten lesen.\n', body_truncated: false } },
+        });
       if (d['type'] === 'read' && d['what'] === 'checklists')
         reply(d['id'], { type: 'answer', ok: true, data: { lists: [{ id: '_list-support', title: 'Support', open: 1, total: 2 }] } });
       if (d['type'] === 'read' && d['what'] === 'checklist')
@@ -139,16 +145,27 @@ test('a follow-up task: the area asked once, the case title refused, private wor
   await page.locator('#menubutton-case').click();
   await page.getByRole('menuitem', { name: 'Tasks des Falls zeigen' }).click();
   await expect(d.locator('#case-tasks')).toContainText('SAP-Support/log-pruefen');
+  // its text, read when it is opened, drawn or as its source on the shared switch (plain still from the checklist)
+  const asked = (await got()).filter((m) => m['what'] === 'task').length;
+  await d.locator('#case-tasks summary').first().click();
+  const taskBox = d.locator('#case-tasks .task-text').first();
+  await expect(taskBox.locator('#task-md-rendered-0')).toBeChecked();
+  await expect(taskBox.getByRole('heading', { name: 'Kontext' })).toBeVisible();
+  await expect(taskBox.locator('strong')).toHaveText('Log');
+  await taskBox.locator('#task-md-rendered-0').uncheck();
+  await expect(taskBox.locator('pre.asset-text')).toContainText('Das **Log** des Agenten lesen.');
+  expect((await got()).filter((m) => m['what'] === 'task')).toHaveLength(asked + 1);
+  expect((await got()).filter((m) => m['what'] === 'task').at(-1)).toMatchObject({ type: 'read', what: 'task', task: 'SAP-Support/log-pruefen' });
 
   expect(watch.requests, 'requests that left the page').toEqual([]);
   expect(watch.errors, 'errors of the page').toEqual([]);
   expect(await violations(page), 'violations of the policy').toEqual([]);
   for (const w of await idbWrites(page)) {
     expect(w.db).toBe(OWN_DB);
-    for (const s of ['Rückfrage', 'Beispielwerk', 'erst lesen', 'TOSCA', 'Log holen', 'Vorgehen']) expect(w.json).not.toContain(s);
+    for (const s of ['Rückfrage', 'Beispielwerk', 'erst lesen', 'TOSCA', 'Log holen', 'Vorgehen', 'des Agenten']) expect(w.json).not.toContain(s);
   }
   const stored = await page.evaluate(() => JSON.stringify({ ...localStorage }));
-  for (const s of ['Log holen', 'Vorgehen']) expect(stored).not.toContain(s);
+  for (const s of ['Log holen', 'Vorgehen', 'des Agenten']) expect(stored).not.toContain(s);
 });
 
 test('text selected in a tile of the stream goes to a checklist as a new entry, a name of the mapping warned first', async ({ page, context }) => {

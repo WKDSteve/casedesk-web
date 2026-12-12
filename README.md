@@ -392,7 +392,9 @@ Activity Stream opens a menu with the section *Tasks*; the menu *Fall* has the s
   file's name or typed; the case's tag; the file named
   below it), or the file named in an open entry. The entry picked shows its text below the choice, drawn or as its
   source on the switch *Gerendert* the Markdown views share; the text stays in the page's memory.
-- *Tasks des Falls zeigen*: the open tasks with the case's tag, each a link into tasks-web.
+- *Tasks des Falls zeigen*: the open tasks with the case's tag, each a link into tasks-web; *Text* under a task reads
+  its text from tasks-web when opened (only a task of a case is handed out), drawn or as its source on *Gerendert*, held
+  in the page's memory only.
 
 Before anything goes out, the text is checked against the case's sidecar (company, contact), the names of its stream's
 mapping and mail addresses; a hit is shown, and only a second click sends it all the same. A folder picked by hand names no

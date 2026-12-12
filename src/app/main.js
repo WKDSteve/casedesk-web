@@ -5582,6 +5582,49 @@ async function attachTo(c, target) {
 }
 
 /**
+ * A Markdown text handed over by tasks-web (a checklist entry, a task) drawn into `box` by the core's reader, or as its
+ * source, on the switch every Markdown view shares (`switchId`). No file lies behind it: a relative link or a picture has
+ * no place to come from, a web address stays a link. `still()` false: another drawing took over, this one is dropped.
+ */
+async function markdownText(box, text, switchId, still = () => true) {
+  const view = await busy(() => door('doc_view', { name: 'text.md', blob: 1 }, [new TextEncoder().encode(text)]), () => {});
+  if (!still()) return;
+  const shown = h('div', {});
+  const draw = (rendered) => shown.replaceChildren(...(rendered && view ? docNodes(view, {}) : [h('pre', { class: 'asset-text', translate: 'no' }, text)]));
+  box.replaceChildren(...(view ? [mdSwitch(switchId, draw)] : []), shown);
+  draw(st.settings.mdRendered);
+}
+
+/**
+ * The text of a task of the case, below its line: read from tasks-web when it is opened the first time (`read task`),
+ * then drawn as `markdownText` does. In the page's memory only.
+ */
+function taskText(t, i) {
+  const box = h('div', { class: 'doc-body entry-text' });
+  const details = h('details', { class: 'task-text' }, h('summary', {}, 'Text'), box);
+  let read = false;
+  details.addEventListener('toggle', async () => {
+    if (!details.open || read) return;
+    read = true;
+    box.replaceChildren(h('p', { class: 'hint' }, 'Wird gelesen …'));
+    const r = await handoffAsk({ type: 'read', what: 'task', task: t.id });
+    if (!r.ok) {
+      read = false;
+      const old = r.error?.code === 'invalid_argument';
+      return box.replaceChildren(
+        h('p', { class: 'hint', role: 'status' }, old ? 'Dieses tasks-web liest den Text einer Task noch nicht: tasks-web aktualisieren.' : `tasks-web hat den Text nicht gegeben: ${r.error?.message ?? r.error?.code ?? ''}`),
+      );
+    }
+    const task = r.data?.task ?? {};
+    const text = typeof task.body === 'string' ? task.body : '';
+    if (!text.trim()) return box.replaceChildren(h('p', { class: 'hint' }, 'Die Task hat keinen Text.'));
+    await markdownText(box, text, `task-md-rendered-${i}`);
+    if (task.body_truncated) box.append(h('p', { class: 'hint' }, 'Gekürzt: den ganzen Text zeigt tasks-web.'));
+  });
+  return details;
+}
+
+/**
  * The text of the checklist entry picked in `pick` (one of `entries`), below the choice: drawn by the core's reader or as its
  * source, on the switch every Markdown view shares. Redrawn when another entry is picked; in the page's memory only.
  */
@@ -5594,13 +5637,7 @@ function entryText(entries, pick) {
     const mine = ++seq;
     const text = current()?.text ?? '';
     if (!text.trim()) return box.replaceChildren(h('p', { class: 'hint' }, 'Der Punkt hat keinen Text.'));
-    const view = await busy(() => door('doc_view', { name: 'entry.md', blob: 1 }, [new TextEncoder().encode(text)]), () => {});
-    if (mine !== seq) return;
-    const shown = h('div', {});
-    // no file behind it: a relative link or a picture has no place to come from, a web address stays a link
-    const draw = (rendered) => shown.replaceChildren(...(rendered && view ? docNodes(view, {}) : [h('pre', { class: 'asset-text', translate: 'no' }, text)]));
-    box.replaceChildren(...(view ? [mdSwitch('entry-md-rendered', draw)] : []), shown);
-    draw(st.settings.mdRendered);
+    await markdownText(box, text, 'entry-md-rendered', () => mine === seq);
   };
   pick.addEventListener('change', show);
   void show();
@@ -5702,7 +5739,9 @@ async function showTasksOf(c) {
           ? h(
               'ul',
               { class: 'case-tasks', id: 'case-tasks' },
-              tasks.map((t) => h('li', {}, h('a', { href: `${base}#task=${encodeURIComponent(t.id)}`, target: 'tasks-web', translate: 'no' }, t.id), ' ', t.title, t.status ? h('span', { class: 'dim' }, ` · ${t.status}`) : null)),
+              tasks.map((t, i) =>
+                h('li', {}, h('a', { href: `${base}#task=${encodeURIComponent(t.id)}`, target: 'tasks-web', translate: 'no' }, t.id), ' ', t.title, t.status ? h('span', { class: 'dim' }, ` · ${t.status}`) : null, taskText(t, i)),
+              ),
             )
           : h('p', {}, 'Keine offene Task trägt das Tag des Falls.'),
       ),
