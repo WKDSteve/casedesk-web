@@ -92,7 +92,12 @@ test('Markdown drawn or as its source: one choice for the preview and the window
   // drawn again in the window: its link leads on
   await win.locator('#win-md-rendered').check();
   await expect(win.getByRole('link', { name: 'Zusammenfassung' })).toBeVisible();
+  // the preview under the window follows
+  await expect(page.locator('#md-rendered')).toBeChecked();
+  await expect(page.locator('#doc-body h3')).toHaveText('Notizen');
   await win.locator('#win-md-rendered').uncheck();
+  await expect(page.locator('#md-rendered')).not.toBeChecked();
+  await expect(page.locator('#doc-body pre.asset-text')).toContainText('# Notizen');
   await page.keyboard.press('Escape');
   await expect(page.locator('#dialog')).not.toBeVisible();
 

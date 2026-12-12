@@ -1812,12 +1812,26 @@ async function workFile(path) {
  */
 function mdSwitch(id, draw) {
   const onchange = (ev) => {
-    st.settings.mdRendered = ev.target.checked;
+    const rendered = ev.target.checked;
+    st.settings.mdRendered = rendered;
     saveSettings();
-    draw(ev.target.checked);
+    // the other views still on show follow (the preview under a window); the rest are let go
+    for (const other of mdSwitches) {
+      if (!other.input.isConnected) mdSwitches.delete(other);
+      else if (other.input !== ev.target && other.input.checked !== rendered) {
+        other.input.checked = rendered;
+        other.draw(rendered);
+      }
+    }
+    draw(rendered);
   };
-  return h('label', { class: 'switch' }, h('input', { type: 'checkbox', switch: true, role: 'switch', id, checked: st.settings.mdRendered ? true : undefined, onchange }), ' Gerendert');
+  const input = h('input', { type: 'checkbox', switch: true, role: 'switch', id, checked: st.settings.mdRendered ? true : undefined, onchange });
+  for (const other of mdSwitches) if (!other.input.isConnected) mdSwitches.delete(other);
+  mdSwitches.add({ input, draw });
+  return h('label', { class: 'switch' }, input, ' Gerendert');
 }
+/** The switches `mdSwitch` made, with what redraws their view; one gone from the page is dropped. */
+const mdSwitches = new Set();
 
 /** A Markdown or text file of the work repo in a window over the view; its links lead on from there. */
 async function openWorkDoc(path, anchor = '') {
@@ -1848,7 +1862,8 @@ async function openWorkDoc(path, anchor = '') {
   body.append(target);
   draw(st.settings.mdRendered);
   dialog(h('span', { translate: 'no' }, path), body);
-  if (anchor && view && st.settings.mdRendered) jumpToAnchor(body, anchor);
+  // Markdown shown as its source has no headings to jump to; a text file says that it has none
+  if (anchor && !(view && !st.settings.mdRendered)) jumpToAnchor(body, anchor);
   else body.focus?.();
 }
 
@@ -5592,11 +5607,15 @@ async function sendTo(c, target) {
     const newPart = h('div', {}, field('Titel', title), field('Text', text, line ? 'Der Verweis auf die Datei kommt darunter.' : 'Vor dem Senden prüfen: keine Kundendaten.'));
     const out = h('div', { id: 'entry-out' });
     let confirmed = false;
+    let asked = 0;
     const showMode = async () => {
       newPart.hidden = mode.value !== 'new';
       entries.replaceChildren();
+      const mine = ++asked;
       if (mode.value !== 'ref') return;
       const r = await handoffAsk({ type: 'read', what: 'checklist', list: listPick.value });
+      // only the newest answer: a list or mode changed meanwhile asked again
+      if (mine !== asked) return;
       const open = list(r.data?.entries);
       st.entryChoices = open;
       if (!open.length) return entries.append(h('p', { class: 'hint' }, 'Die Liste hat keinen offenen Punkt.'));
