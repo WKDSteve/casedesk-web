@@ -356,7 +356,8 @@ A click on a `docx`, `xlsx` or `pptx` (and their macro and template kinds) shows
 - **PowerPoint**: one block per slide with its number and title, the text of its shapes with bullets by level, tables,
   pictures, and the slide's notes.
 - **Markdown** (`.md`, also `Research/Diagrams/Diagrams.md`): drawn, with pictures the note names from the same case; the
-  switch *Gerendert* shows the source. A relative link opens its target in the page: a file of the case in the tab *Ganzer
+  switch *Gerendert* shows the source, in the preview, under *Wissen …* and in the windows over the view alike: one
+  choice for all of them, kept with the settings of the view (`localStorage`, the choice only). A relative link opens its target in the page: a file of the case in the tab *Ganzer
   Fall*, any other Markdown or text file of the work repo (`../../../../../Terminologie/Terminologie.md`) in a window over
   the view, where its links lead on. An anchor (`#heap-corruption-exception-0xc0000374`) jumps to the heading, named as
   in Neovim. A target out of the work repo, a file that is not there and `Notes/Credentials` are named in the status

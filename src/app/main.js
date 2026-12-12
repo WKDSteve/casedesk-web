@@ -39,6 +39,8 @@ const DEFAULT_SETTINGS = {
   repoDir: '',
   // how a text goes to the clipboard (door `clip`): rich text, the links written out, or as it is
   copyFormat: 'html',
+  // Markdown drawn or as its source: one choice for every view that shows it (preview, knowledge, the windows)
+  mdRendered: true,
 };
 /** The formats of a copy, as `:Markdown copy html|plain|raw` of markdown.nvim. */
 const COPY_FORMATS = [
@@ -1336,13 +1338,9 @@ async function previewAsset(e, section, button, { replace = false, virtual = nul
       else target.replaceChildren(h('pre', { class: 'asset-text', translate: 'no' }, text));
       if (target.isConnected) showPaneLinks(pane, e.path);
     };
-    if (view) {
-      out.push(
-        h('label', { class: 'switch' }, h('input', { type: 'checkbox', switch: true, role: 'switch', id: 'md-rendered', checked: true, onchange: (ev) => draw(ev.target.checked) }), ' Gerendert'),
-      );
-    }
+    if (view) out.push(mdSwitch('md-rendered', draw));
     out.push(target);
-    draw(Boolean(view));
+    draw(Boolean(view) && st.settings.mdRendered);
   } else if (kind === 'text') {
     const text = await file.slice(0, MAX_PREVIEW_TEXT).text();
     if (seq !== previewSeq) return;
@@ -1808,6 +1806,19 @@ async function workFile(path) {
   }
 }
 
+/**
+ * The switch *Gerendert* of a view that shows Markdown: drawn by the core's reader or its source. One setting for every
+ * such view (`mdRendered`), kept with the other settings of the view; `draw(rendered)` redraws the view.
+ */
+function mdSwitch(id, draw) {
+  const onchange = (ev) => {
+    st.settings.mdRendered = ev.target.checked;
+    saveSettings();
+    draw(ev.target.checked);
+  };
+  return h('label', { class: 'switch' }, h('input', { type: 'checkbox', switch: true, role: 'switch', id, checked: st.settings.mdRendered ? true : undefined, onchange }), ' Gerendert');
+}
+
 /** A Markdown or text file of the work repo in a window over the view; its links lead on from there. */
 async function openWorkDoc(path, anchor = '') {
   if (isSecretPath(path)) return say(`Link: ${path} liest die Seite nie`);
@@ -1824,13 +1835,20 @@ async function openWorkDoc(path, anchor = '') {
   if (!(isMd || fileKind(name).kind === 'text')) return say(`Link: ${name} zeigt die Seite nur im Fall oder als Kopie`);
   if (file.size > MAX_PREVIEW_TEXT) return say(`Link: ${name} ist größer als ${size(MAX_PREVIEW_TEXT)}`);
   const bytes = new Uint8Array(await file.arrayBuffer());
+  // read before the door takes the bytes
+  const text = new TextDecoder().decode(bytes);
   const view = isMd ? await busy(() => door('doc_view', { name, blob: 1 }, [bytes]), () => {}) : null;
   const body = h('div', { class: 'doc-body doc-window', id: 'work-doc' });
   body.append(h('div', { class: 'asset-actions' }, copyControls('work-copy', (format) => copyFileText(name, async () => new Uint8Array(await file.arrayBuffer()), format))));
-  if (view) body.append(...docNodes(view, { entry: { path, name }, workPath: path, seq: previewSeq }));
-  else body.append(h('pre', { class: 'asset-text', translate: 'no' }, new TextDecoder().decode(bytes)));
+  const target = h('div', {});
+  // the window's pictures stay until the preview changes: a redraw here must not take the preview's away
+  const draw = (rendered) =>
+    target.replaceChildren(...(rendered && view ? docNodes(view, { entry: { path, name }, workPath: path, seq: previewSeq }) : [h('pre', { class: 'asset-text', translate: 'no' }, text)]));
+  if (view) body.append(mdSwitch('work-md-rendered', draw));
+  body.append(target);
+  draw(st.settings.mdRendered);
   dialog(h('span', { translate: 'no' }, path), body);
-  if (anchor) jumpToAnchor(body, anchor);
+  if (anchor && view && st.settings.mdRendered) jumpToAnchor(body, anchor);
   else body.focus?.();
 }
 
@@ -1848,9 +1866,15 @@ async function openFileWindow(e, section) {
   if (kind === 'text' && file.size <= MAX_PREVIEW_TEXT) body.append(h('div', { class: 'asset-actions' }, copyControls('win-copy', (format) => copyFileText(e.name, async () => new Uint8Array(await file.arrayBuffer()), format))));
   if (kind === 'text' && /\.(md|markdown)$/i.test(e.name) && file.size <= MAX_PREVIEW_TEXT) {
     const bytes = new Uint8Array(await file.arrayBuffer());
+    // read before the door takes the bytes
+    const text = new TextDecoder().decode(bytes);
     const view = await busy(() => door('doc_view', { name: e.name, blob: 1 }, [bytes]), () => {});
-    if (view) body.append(...docNodes(view, { entry: e, section, seq: previewSeq }));
-    else body.append(h('pre', { class: 'asset-text', translate: 'no' }, new TextDecoder().decode(bytes)));
+    const target = h('div', {});
+    const draw = (rendered) =>
+      target.replaceChildren(...(rendered && view ? docNodes(view, { entry: e, section, seq: previewSeq }) : [h('pre', { class: 'asset-text', translate: 'no' }, text)]));
+    if (view) body.append(mdSwitch('win-md-rendered', draw));
+    body.append(target);
+    draw(st.settings.mdRendered);
   } else if (kind === 'text') {
     body.append(h('pre', { class: 'asset-text', translate: 'no' }, await file.slice(0, MAX_PREVIEW_TEXT).text()));
     if (file.size > MAX_PREVIEW_TEXT) body.append(h('p', { class: 'hint' }, `Die ersten ${size(MAX_PREVIEW_TEXT)} von ${size(file.size)}.`));
@@ -2975,13 +2999,9 @@ async function knowPreview(e, button = null, mark = null) {
       else target.replaceChildren(h('pre', { class: 'asset-text', translate: 'no' }, text));
       if (target.isConnected) showPaneLinks(pane, e.path);
     };
-    if (view) {
-      out.push(
-        h('label', { class: 'switch' }, h('input', { type: 'checkbox', switch: true, role: 'switch', id: 'md-rendered', checked: true, onchange: (ev) => draw(ev.target.checked) }), ' Gerendert'),
-      );
-    }
+    if (view) out.push(mdSwitch('md-rendered', draw));
     out.push(target);
-    draw(Boolean(view));
+    draw(Boolean(view) && st.settings.mdRendered);
   } else if (kind === 'text') {
     const text = await file.slice(0, MAX_PREVIEW_TEXT).text();
     if (seq !== previewSeq) return;

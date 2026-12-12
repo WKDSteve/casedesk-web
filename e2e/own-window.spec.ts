@@ -69,6 +69,47 @@ test('a file in a window over the view and in a tab of its own; the address of t
   expect(await violations(page), 'violations of the policy').toEqual([]);
 });
 
+test('Markdown drawn or as its source: one choice for the preview and the window, kept with the settings', async ({ page }) => {
+  await fakeCase(page, { name: '300001-folder', tree: CASE });
+  const watch = await watchPage(page, 'casedesk.html');
+  await page.goto(pageUrl('casedesk.html'));
+  await expect(page.locator('body')).toHaveAttribute('data-state', 'ready', { timeout: 30_000 });
+  await page.locator('#pick').click();
+  await page.locator('#menubutton-case').click();
+  await page.getByRole('menuitem', { name: /Assets/ }).click();
+  await page.locator('#tab-all').click();
+  await page.locator('#tree').getByRole('button', { name: 'Notes.md', exact: true }).click();
+  await expect(page.locator('#md-rendered')).toBeChecked();
+  await expect(page.locator('#doc-body h3')).toHaveText('Notizen');
+
+  // the source in the preview: the window opens with it too
+  await page.locator('#md-rendered').uncheck();
+  await expect(page.locator('#doc-body pre.asset-text')).toContainText('# Notizen');
+  await page.locator('#as-window').click();
+  const win = page.locator('#dialog #file-window');
+  await expect(win.locator('#win-md-rendered')).not.toBeChecked();
+  await expect(win.locator('pre.asset-text')).toContainText('[Zusammenfassung](Summary.md)');
+  // drawn again in the window: its link leads on
+  await win.locator('#win-md-rendered').check();
+  await expect(win.getByRole('link', { name: 'Zusammenfassung' })).toBeVisible();
+  await win.locator('#win-md-rendered').uncheck();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#dialog')).not.toBeVisible();
+
+  // the next Markdown file shows its source too; the storage holds the setting, nothing of the files
+  await page.locator('#tree').getByRole('button', { name: 'Summary.md', exact: true }).click();
+  await expect(page.locator('#md-rendered')).not.toBeChecked();
+  await expect(page.locator('#doc-body pre.asset-text')).toContainText('# Summary');
+  const stored = await page.evaluate(() => JSON.stringify({ ...localStorage }));
+  const settings = await page.evaluate(() => Object.values({ ...localStorage }).map((v) => (v.startsWith('{') ? JSON.parse(v) : null)).find((v) => v && 'mdRendered' in v));
+  expect(settings?.mdRendered).toBe(false);
+  for (const s of ['Notizen', 'Erster Absatz', 'Zusammenfassung', 'kurz']) expect(stored).not.toContain(s);
+
+  expect(watch.requests, 'requests that left the page').toEqual([]);
+  expect(watch.errors, 'errors of the page').toEqual([]);
+  expect(await violations(page), 'violations of the policy').toEqual([]);
+});
+
 test('a tab whose id no page offers stays on the start page and says so', async ({ page }) => {
   const watch = await watchPage(page, 'casedesk.html');
   await page.goto(pageUrl('casedesk.html') + '#view=assets&tab=00000000-0000-4000-8000-000000000000');
