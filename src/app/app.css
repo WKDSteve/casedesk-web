@@ -2141,3 +2141,13 @@ kbd {
 .tl-lane {
   cursor: zoom-in;
 }
+
+/* the text of the checklist entry picked for a reference: below the choice, scrolled on its own */
+.entry-text {
+  max-height: 40vh;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 4px 8px;
+  margin: 6px 0;
+}

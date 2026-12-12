@@ -30,6 +30,17 @@ async function fakeTasksWeb(other: Page) {
         reply(d['id'], { type: 'answer', ok: true, data: { tasks: [{ id: 'SAP-Support/log-pruefen', title: 'Log prüfen', status: 'open', etag: 'e1', tags: ['sap-300001'] }] } });
       if (d['type'] === 'read' && d['what'] === 'checklists')
         reply(d['id'], { type: 'answer', ok: true, data: { lists: [{ id: '_list-support', title: 'Support', open: 1, total: 2 }] } });
+      if (d['type'] === 'read' && d['what'] === 'checklist')
+        reply(d['id'], {
+          type: 'answer',
+          ok: true,
+          data: {
+            entries: [
+              { id: '_list-support/schritte', title: 'Schritte', text: '# Vorgehen\n\n- [ ] Log holen\n- [ ] [Doku](https://example.invalid/doku) lesen', etag: 'c1', tags: [] },
+              { id: '_list-support/leer', title: 'Ohne Text', text: '', etag: 'c2', tags: [] },
+            ],
+          },
+        });
       if (d['type'] === 'ops') reply(d['id'], { type: 'answer', ok: true, data: { id: 'SAP-Support/x' } });
     });
   });
@@ -105,6 +116,25 @@ test('a follow-up task: the area asked once, the case title refused, private wor
     op: { op: 'entry_add', list: '_list-support', title: 'log.txt', tags: ['sap-300001'], body: 'erst lesen\n\n- Datei im Fall `sap-300001`: `assets/00_a/log.txt`\n' },
   });
 
+  // a reference to an entry: the text of the entry picked, drawn, its source on the shared switch
+  await page.locator('#tree li.file').first().click({ button: 'right' });
+  await page.locator('#context-menu').getByRole('menuitem', { name: 'An Checkliste senden …' }).click();
+  await d.locator('#list-mode').selectOption('ref');
+  const view = d.locator('#entry-view');
+  await expect(view.locator('h3')).toHaveText('Vorgehen');
+  await expect(view.getByRole('link', { name: 'Doku' })).toHaveAttribute('href', 'https://example.invalid/doku');
+  await expect(view).toContainText('Log holen');
+  await view.locator('#entry-md-rendered').uncheck();
+  await expect(view.locator('pre.asset-text')).toContainText('- [ ] Log holen');
+  await d.getByRole('radio', { name: 'Ohne Text' }).check();
+  await expect(view).toContainText('Der Punkt hat keinen Text.');
+  await d.getByRole('radio', { name: 'Schritte' }).check();
+  await expect(view.locator('pre.asset-text')).toContainText('# Vorgehen');
+  await view.locator('#entry-md-rendered').check();
+  await expect(view.locator('h3')).toHaveText('Vorgehen');
+  await page.keyboard.press('Escape');
+  expect((await got()).filter((m) => m['type'] === 'ops').length, 'only looked at: nothing sent').toBe(3);
+
   // the tasks of the case, from the menu Fall
   await page.locator('#menubutton-case').click();
   await page.getByRole('menuitem', { name: 'Tasks des Falls zeigen' }).click();
@@ -115,8 +145,10 @@ test('a follow-up task: the area asked once, the case title refused, private wor
   expect(await violations(page), 'violations of the policy').toEqual([]);
   for (const w of await idbWrites(page)) {
     expect(w.db).toBe(OWN_DB);
-    for (const s of ['Rückfrage', 'Beispielwerk', 'erst lesen', 'TOSCA']) expect(w.json).not.toContain(s);
+    for (const s of ['Rückfrage', 'Beispielwerk', 'erst lesen', 'TOSCA', 'Log holen', 'Vorgehen']) expect(w.json).not.toContain(s);
   }
+  const stored = await page.evaluate(() => JSON.stringify({ ...localStorage }));
+  for (const s of ['Log holen', 'Vorgehen']) expect(stored).not.toContain(s);
 });
 
 test('text selected in a tile of the stream goes to a checklist as a new entry, a name of the mapping warned first', async ({ page, context }) => {

@@ -5539,6 +5539,32 @@ async function attachTo(c, target) {
   });
 }
 
+/**
+ * The text of the checklist entry picked in `pick` (one of `entries`), below the choice: drawn by the core's reader or as its
+ * source, on the switch every Markdown view shares. Redrawn when another entry is picked; in the page's memory only.
+ */
+function entryText(entries, pick) {
+  // asked of the choice itself: it is not in the page yet when the first entry is drawn
+  const current = () => entries.find((x) => x.id === pick.querySelector('input:checked')?.value);
+  const box = h('div', { class: 'doc-body entry-text', id: 'entry-view' });
+  let seq = 0;
+  const show = async () => {
+    const mine = ++seq;
+    const text = current()?.text ?? '';
+    if (!text.trim()) return box.replaceChildren(h('p', { class: 'hint' }, 'Der Punkt hat keinen Text.'));
+    const view = await busy(() => door('doc_view', { name: 'entry.md', blob: 1 }, [new TextEncoder().encode(text)]), () => {});
+    if (mine !== seq) return;
+    const shown = h('div', {});
+    // no file behind it: a relative link or a picture has no place to come from, a web address stays a link
+    const draw = (rendered) => shown.replaceChildren(...(rendered && view ? docNodes(view, {}) : [h('pre', { class: 'asset-text', translate: 'no' }, text)]));
+    box.replaceChildren(...(view ? [mdSwitch('entry-md-rendered', draw)] : []), shown);
+    draw(st.settings.mdRendered);
+  };
+  pick.addEventListener('change', show);
+  void show();
+  return box;
+}
+
 /** *An Checkliste senden …*: a new entry (title, text, the case's tag, the file named) or the file named in an entry. */
 function sendToChecklist(target) {
   withCase((c) => sendTo(c, target));
@@ -5573,7 +5599,9 @@ async function sendTo(c, target) {
       const r = await handoffAsk({ type: 'read', what: 'checklist', list: listPick.value });
       const open = list(r.data?.entries);
       st.entryChoices = open;
-      entries.append(open.length ? radios('entry', open.map((e) => ({ value: e.id, label: e.title })), 'Punkt') : h('p', { class: 'hint' }, 'Die Liste hat keinen offenen Punkt.'));
+      if (!open.length) return entries.append(h('p', { class: 'hint' }, 'Die Liste hat keinen offenen Punkt.'));
+      const pick = radios('entry', open.map((e) => ({ value: e.id, label: e.title })), 'Punkt');
+      entries.append(pick, entryText(open, pick));
     };
     mode.addEventListener('change', showMode);
     listPick.addEventListener('change', showMode);

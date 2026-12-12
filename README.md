@@ -390,7 +390,8 @@ Activity Stream opens a menu with the section *Tasks*; the menu *Fall* has the s
   into the notes of an open task of the case.
 - *An Checkliste senden …*: a new entry of a checklist of tasks.nvim (title and text from the text selected in a tile, the
   file's name or typed; the case's tag; the file named
-  below it), or the file named in an open entry.
+  below it), or the file named in an open entry. The entry picked shows its text below the choice, drawn or as its
+  source on the switch *Gerendert* the Markdown views share; the text stays in the page's memory.
 - *Tasks des Falls zeigen*: the open tasks with the case's tag, each a link into tasks-web.
 
 Before anything goes out, the text is checked against the case's sidecar (company, contact), the names of its stream's
