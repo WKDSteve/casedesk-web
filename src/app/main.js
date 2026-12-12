@@ -1833,6 +1833,24 @@ function mdSwitch(id, draw) {
 /** The switches `mdSwitch` made, with what redraws their view; one gone from the page is dropped. */
 const mdSwitches = new Set();
 
+/**
+ * The pictures of a window over the view: freed when the window draws its document again and when it closes, so that
+ * switching back and forth keeps one copy. `next()` starts a drawing; a picture that arrives for an older one is freed.
+ */
+function windowPictures() {
+  const urls = [];
+  let drawn = 0;
+  const free = () => {
+    for (const u of urls.splice(0)) URL.revokeObjectURL(u);
+  };
+  return {
+    urls,
+    free,
+    next: () => (free(), ++drawn),
+    gone: (n) => n !== drawn,
+  };
+}
+
 /** A Markdown or text file of the work repo in a window over the view; its links lead on from there. */
 async function openWorkDoc(path, anchor = '') {
   if (isSecretPath(path)) return say(`Link: ${path} liest die Seite nie`);
@@ -1855,13 +1873,16 @@ async function openWorkDoc(path, anchor = '') {
   const body = h('div', { class: 'doc-body doc-window', id: 'work-doc' });
   body.append(h('div', { class: 'asset-actions' }, copyControls('work-copy', (format) => copyFileText(name, async () => new Uint8Array(await file.arrayBuffer()), format))));
   const target = h('div', {});
-  // the window's pictures stay until the preview changes: a redraw here must not take the preview's away
+  const pictures = windowPictures();
   const draw = (rendered) =>
-    target.replaceChildren(...(rendered && view ? docNodes(view, { entry: { path, name }, workPath: path, seq: previewSeq }) : [h('pre', { class: 'asset-text', translate: 'no' }, text)]));
+    target.replaceChildren(
+      ...(rendered && view ? docNodes(view, { entry: { path, name }, workPath: path, pictures, drawn: pictures.next() }) : (pictures.next(), [h('pre', { class: 'asset-text', translate: 'no' }, text)])),
+    );
   if (view) body.append(mdSwitch('work-md-rendered', draw));
   body.append(target);
   draw(st.settings.mdRendered);
   dialog(h('span', { translate: 'no' }, path), body);
+  $('dialog').addEventListener('close', pictures.free, { once: true });
   // Markdown shown as its source has no headings to jump to; a text file says that it has none
   if (anchor && !(view && !st.settings.mdRendered)) jumpToAnchor(body, anchor);
   else body.focus?.();
@@ -1878,6 +1899,7 @@ async function openFileWindow(e, section) {
   const { kind, mime } = fileKind(e.name);
   const body = h('div', { class: 'doc-body doc-window', id: 'file-window' });
   let url = null;
+  let pictures = null;
   if (kind === 'text' && file.size <= MAX_PREVIEW_TEXT) body.append(h('div', { class: 'asset-actions' }, copyControls('win-copy', (format) => copyFileText(e.name, async () => new Uint8Array(await file.arrayBuffer()), format))));
   if (kind === 'text' && /\.(md|markdown)$/i.test(e.name) && file.size <= MAX_PREVIEW_TEXT) {
     const bytes = new Uint8Array(await file.arrayBuffer());
@@ -1885,8 +1907,10 @@ async function openFileWindow(e, section) {
     const text = new TextDecoder().decode(bytes);
     const view = await busy(() => door('doc_view', { name: e.name, blob: 1 }, [bytes]), () => {});
     const target = h('div', {});
+    pictures = windowPictures();
+    const p = pictures;
     const draw = (rendered) =>
-      target.replaceChildren(...(rendered && view ? docNodes(view, { entry: e, section, seq: previewSeq }) : [h('pre', { class: 'asset-text', translate: 'no' }, text)]));
+      target.replaceChildren(...(rendered && view ? docNodes(view, { entry: e, section, pictures: p, drawn: p.next() }) : (p.next(), [h('pre', { class: 'asset-text', translate: 'no' }, text)])));
     if (view) body.append(mdSwitch('win-md-rendered', draw));
     body.append(target);
     draw(st.settings.mdRendered);
@@ -1902,6 +1926,7 @@ async function openFileWindow(e, section) {
   }
   dialog(h('span', { translate: 'no' }, e.path), body);
   if (url) $('dialog').addEventListener('close', () => URL.revokeObjectURL(url), { once: true });
+  if (pictures) $('dialog').addEventListener('close', pictures.free, { once: true });
 }
 
 /** A picture: shown once its bytes are there, else a note with its name. */
@@ -1911,8 +1936,10 @@ function imageNode(image, ctx) {
   imageUrl(image, ctx)
     .then((url) => {
       if (!url) throw new Error('no picture');
-      if (ctx.seq !== previewSeq) return URL.revokeObjectURL(url);
-      previewUrls.push(url);
+      // a window keeps its own pictures (`ctx.pictures`); the preview's go when the preview changes
+      const own = ctx.pictures;
+      if (own ? own.gone(ctx.drawn) : ctx.seq !== previewSeq) return URL.revokeObjectURL(url);
+      (own ? own.urls : previewUrls).push(url);
       img.src = url;
     })
     .catch(() => img.replaceWith(h('span', { class: 'img-missing', translate: 'no' }, `[Bild: ${name}]`)));

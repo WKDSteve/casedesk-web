@@ -1277,6 +1277,38 @@ test('Word, Excel, PowerPoint and Markdown in the preview, drawn from text; an o
   await page.locator('#md-rendered').check();
   await expect(page.locator('#doc-body h3')).toHaveText('Invented notes');
 
+  // in a window: switched back and forth it keeps one copy of its picture, and frees it when it closes
+  await page.evaluate(() => {
+    const live = new Set<string>();
+    (window as unknown as { liveUrls: Set<string> }).liveUrls = live;
+    const create = URL.createObjectURL.bind(URL);
+    const revoke = URL.revokeObjectURL.bind(URL);
+    URL.createObjectURL = (o: Blob | MediaSource) => {
+      const u = create(o);
+      live.add(u);
+      return u;
+    };
+    URL.revokeObjectURL = (u: string) => {
+      live.delete(u);
+      revoke(u);
+    };
+  });
+  const liveUrls = () => page.evaluate(() => (window as unknown as { liveUrls: Set<string> }).liveUrls.size);
+  await page.locator('#as-window').click();
+  const win = page.locator('#dialog #file-window');
+  const winShot = win.locator('img.doc-image');
+  await expect.poll(() => winShot.evaluate((i: HTMLImageElement) => i.complete && i.naturalWidth)).toBe(1);
+  for (let i = 0; i < 3; i++) {
+    await win.locator('#win-md-rendered').uncheck();
+    await win.locator('#win-md-rendered').check();
+    await expect.poll(() => winShot.evaluate((i: HTMLImageElement) => i.complete && i.naturalWidth)).toBe(1);
+  }
+  // the preview under the window follows the switch: one picture of each, however often they were drawn
+  await expect.poll(liveUrls, 'one picture of the preview and one of the window').toBe(2);
+  await page.keyboard.press('Escape');
+  await expect.poll(liveUrls, 'the window gone, its picture freed; the preview keeps its own').toBe(1);
+  await expect(page.locator('#doc-body img.doc-image')).toBeVisible();
+
   // an old binary document: no reader, a copy
   await preview(page, 'old.doc');
   await expect(page.locator('#asset-preview')).toContainText('Kopie speichern');
