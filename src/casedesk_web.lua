@@ -1858,6 +1858,8 @@ local function stream_view(p, blobs)
     kind = "casedesk-web.stream_view",
     schema = M.SCHEMA,
     title = v.title or vim.NIL,
+    -- the title cut like a tile's text: an anonymized stream carries it anonymized
+    title_segments = v.title_segments and segments_out(v.title_segments) or vim.NIL,
     format = v.format,
     mapped = v.mapped,
     tiles = tiles,

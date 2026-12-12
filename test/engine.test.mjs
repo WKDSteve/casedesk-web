@@ -1075,6 +1075,17 @@ describe('the door in wasmoon', () => {
     assert.equal(ok('stream_view', { stream: 1 }, [utf16]).tiles.length, 2);
     assert.equal(call('stream_view', {}).code, 'bad_request');
     assert.equal(doc.summary, null, 'no AI summary where the ticket wrote none');
+    assert.deepEqual(doc.title_segments, [{ text: doc.title }], 'a title without a placeholder is one piece of text');
+  });
+
+  test('stream_view: the title of an anonymized stream cut at the placeholders, as its text', () => {
+    const anon = STREAM.replace('`An invented problem`', '`[Person 2] cannot log in`');
+    const doc = ok('stream_view', { stream: 1, mapping: 2 }, [anon, MAPPING]);
+    assert.deepEqual(doc.title_segments, [
+      { text: '100001 - `' },
+      { placeholder: '[Person 2]', values: ['Max Beispiel'] },
+      { text: ' cannot log in` - 01_ActivityStream' },
+    ]);
   });
 
   test('stream_view: the AI summary above a CS stream as a block of its own, its lines cut at the placeholders', () => {

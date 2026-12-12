@@ -1004,7 +1004,7 @@ const STREAM_CASE = {
   '.case.json': JSON.stringify({ case: '100001' }),
   'assets/browserstack-device.log': fx['browserstack-device.log'],
   'Research/01_ActivityStream.md': [
-    '# 100001 - `An invented problem` - 01_ActivityStream',
+    '# 100001 - `[Person 2] cannot log in` - 01_ActivityStream',
     '',
     DIVIDER,
     '',
@@ -1057,6 +1057,9 @@ test('the Activity Stream as tiles; the switch puts the plain text of the mappin
   await expect(tiles.nth(1).locator('header')).toContainText('Customer added a memo');
   await expect(tiles.nth(0)).toContainText('Hello [Person 2],');
   await expect(tiles.nth(0)).not.toContainText('Max Beispiel');
+  // the title of an anonymized stream is anonymized too
+  const title = page.locator('.stream > p.hint').first();
+  await expect(title).toContainText('[Person 2] cannot log in');
 
   // the switch starts off; on: the plain text, marked, the placeholder in the tooltip
   const plain = page.locator('#stream-plain');
@@ -1065,11 +1068,13 @@ test('the Activity Stream as tiles; the switch puts the plain text of the mappin
   await expect(plain).toBeFocused();
   await expect(tiles.nth(0)).toContainText('Hello Max Beispiel,');
   await expect(tiles.nth(0).locator('header')).toContainText('Erika Musterfrau');
+  await expect(title.locator('mark.plain', { hasText: 'Max Beispiel' })).toHaveAttribute('title', '[Person 2]');
   await expect(tiles.nth(0).locator('mark.plain', { hasText: 'srv01.beispiel.example' })).toHaveAttribute('title', '[Host]');
   await expect(page.locator('.plain-warning')).toContainText('nicht kopieren');
   // off again: anonymous
   await plain.uncheck();
   await expect(tiles.nth(0)).toContainText('Hello [Person 2],');
+  await expect(title).toContainText('[Person 2] cannot log in');
   await expect(page.locator('.plain-warning')).toHaveCount(0);
 
   // the oldest first

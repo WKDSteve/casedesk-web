@@ -417,7 +417,8 @@ their lines, several lines as a list, and the ticket's caveat below; its *Show m
 A stream filed anonymized by `:Case anonymize` has its mapping next to it (`NN_ActivityStream.mapping.md`). Then a
 switch *Klartext (Mapping)* puts the plain text in for the placeholders (`[Person 1]` → the name, `[Host]` → the host,
 marked, the placeholder in the tooltip) and takes it out again. Where several values stand behind one placeholder (every
-address is `[E-Mail]`), all of them are shown. The switch is off each time the view opens; older cases have no mapping and
+address is `[E-Mail]`), all of them are shown. The title above the stream counts too: casedesk.nvim files it
+anonymized with the text. The switch is off each time the view opens; older cases have no mapping and
 show no switch. How a stream splits into entries and how the mapping is read come from casedesk.nvim's core
 (`casedesk.web.stream`). Both files are read when the view opens and stay in the page's memory only.
 
@@ -543,8 +544,8 @@ The Lua sources come from casedesk.nvim and lib.nvim at the commits of `engine.l
   and the groups of the side bar, `children` unfolds a row, `original` gives original lines, `logfiles` names the log
   extensions and the words of the levels, `case_layout` says where cases lie below the work repo and `cases` turns the
   folders, sidecars and file times the page found into the lists of the start page (`casedesk.web.cases`),
-  `stream_files` names the Activity Streams of `Research/` and their mappings and `stream_view` gives a stream's tiles
-  and its AI summary, cut at the placeholders of its mapping (`casedesk.web.stream`), `doc_view` reads a Word, Excel, PowerPoint or Markdown
+  `stream_files` names the Activity Streams of `Research/` and their mappings and `stream_view` gives a stream's tiles,
+  its title and its AI summary, all cut at the placeholders of its mapping (`casedesk.web.stream`), `doc_view` reads a Word, Excel, PowerPoint or Markdown
   file into the document model or tables (`casedesk.office`, `casedesk.markdown`), `file_rule` names what the page
   writes (a safe and free name, the marked copy, the path in the trash and back, a new file's name and its JSON check:
   `casedesk.web.files`), `export` gives the reading copy as the Markdown file of `:Case log export` (name, heading and text:

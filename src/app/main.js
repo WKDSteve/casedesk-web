@@ -3944,7 +3944,7 @@ function renderStream() {
       'div',
       { class: 'stream' },
       h('h1', {}, 'Activity Stream ', nt(f.caseName)),
-      v.title ? h('p', { class: 'hint', translate: 'no' }, v.title) : null,
+      v.title ? h('p', { class: 'hint', translate: 'no' }, v.title_segments ? segmentNodes(v.title_segments, s.plain) : v.title) : null,
       h(
         'div',
         { class: 'stream-bar' },
