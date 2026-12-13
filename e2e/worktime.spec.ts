@@ -284,3 +284,31 @@ test('the list filtered, an entry changed and one removed in the page only, the 
     for (const s of [...SECRETS, 'Nachgearbeitet']) expect(w.json, `no "${s}" in IndexedDB`).not.toContain(s);
   }
 });
+
+test('time entered by hand replaces the measured time it overlaps, and a day counts each minute once', async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2026-12-03T18:00:00+01:00'));
+  // measured 09:00-11:00; by hand 09:00-10:00 and 09:30-10:30, over each other and over the sitting
+  const tree = {
+    [`${SAP}/Open/2000001/.case.json`]: JSON.stringify({ created: '2026-12-01T10:00:00+01:00', title: 'Erfundener Fall eins' }),
+    '2026-12_host.jsonl': [
+      '{"v":1,"kind":"span","t":"2026-12-03T09:00:00+01:00","to":"2026-12-03T11:00:00+01:00","case":"SAP/2000001"}',
+      '{"v":1,"kind":"manual","t":"2026-12-03T10:00:00+01:00","minutes":60,"case":"SAP/2000001"}',
+      '{"v":1,"kind":"manual","t":"2026-12-03T10:30:00+01:00","minutes":60,"case":"CS/42"}',
+      '',
+    ].join('\n'),
+  };
+  await fakeCase(page, { name: 'WKDBook-Tricentis', tree });
+  await page.goto(pageUrl('casedesk.html'));
+  await expect(page.locator('body')).toHaveAttribute('data-state', 'ready', { timeout: 30_000 });
+  await page.locator('#menubutton-file').click();
+  await page.getByRole('menuitem', { name: 'Arbeitszeit …' }).click();
+  await page.locator('#time-pick').click();
+  const rows = page.locator('#time-body tbody tr');
+  await expect(rows).toHaveCount(3);
+  await expect(rows.nth(0).locator('td').nth(1)).toHaveText('09:00–10:00');
+  await expect(rows.nth(1).locator('td').nth(1)).toHaveText('09:30–10:30');
+  // what is left of the sitting: 10:30-11:00, measured
+  await expect(rows.nth(2).locator('td')).toHaveText(['', '10:30–11:00', 'Arbeitszeit', 'SAP 2000001', 'gemessen', '', 'Ändern Entfernen']);
+  await expect(page.locator('#time-sum')).toHaveText('Summe: Arbeitszeit 2:00');
+  await expect(page.locator('#time-body caption')).toHaveText('3.12.2026 · Arbeitszeit 2:00');
+});

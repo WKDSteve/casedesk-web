@@ -3,7 +3,7 @@
 
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
-import { absolutePath, baseOf, SHAPES, shapeStrokes, columnName, fileKind, fitScale, joinPath, parentOf, zoomStep, fileTimes, findCaseFolders, formatNumber, formatSize, formatWhen, inPool, relativePath, listTree, pageLocale, KeyReader, keyName, knownRefs, linkKind, listFiles, pieces, readNavState, viewHash, viewTitle, sameNavView, NAV_VERSION, rangeOf, shiftAnchor, dayOffsets, hoursText, dayDate, zipRows, timeRangeOf, clockMinutes, chosenDoc, timeMatches, timeExportRows, timeCsv, timeMarkdown, MAX_TIME_DAYS, shiftFree, timeRequest, timelineLayout, timelineClock } from '../src/app/util.js';
+import { absolutePath, baseOf, SHAPES, shapeStrokes, columnName, fileKind, fitScale, joinPath, parentOf, zoomStep, fileTimes, findCaseFolders, formatNumber, formatSize, formatWhen, inPool, relativePath, listTree, pageLocale, KeyReader, keyName, knownRefs, linkKind, listFiles, pieces, readNavState, viewHash, viewTitle, sameNavView, NAV_VERSION, rangeOf, shiftAnchor, dayOffsets, hoursText, dayDate, zipRows, timeRangeOf, clockMinutes, workMinutes, chosenDoc, timeMatches, timeExportRows, timeCsv, timeMarkdown, MAX_TIME_DAYS, shiftFree, timeRequest, timelineLayout, timelineClock } from '../src/app/util.js';
 
 
 describe('the files of a folder', () => {
@@ -412,6 +412,17 @@ describe('the work time', () => {
   test('a time of day in minutes, 24:00 the end of the day', () => {
     assert.deepEqual(['00:00', '09:15', '24:00'].map(clockMinutes), [0, 555, 1440]);
     for (const bad of ['9:15', '24:01', '10:60', '', null]) assert.equal(clockMinutes(bad), null, String(bad));
+  });
+
+  test('counts each minute of work once, however the entries overlap', () => {
+    const w = (start, end, type = 'work') => ({ type, start, end });
+    assert.equal(workMinutes([]), 0);
+    assert.equal(workMinutes([w('09:00', '10:00'), w('11:00', '11:30')]), 90);
+    // two entered by hand over each other, one inside another, one touching: 08:00-12:00 once
+    assert.equal(workMinutes([w('09:00', '11:00'), w('08:00', '10:00'), w('09:30', '09:45'), w('11:00', '12:00')]), 240);
+    // time away and a pause are no work; a broken or empty entry counts nothing
+    assert.equal(workMinutes([w('09:00', '10:00'), w('09:00', '12:00', 'away'), w('10:00', '10:00'), w('x', '11:00')]), 60);
+    assert.equal(workMinutes([{ type: 'work', all_day: true }, w('09:00', '10:00')]), 1440);
   });
 
   test('the document of the entries chosen keeps every day of the range', () => {

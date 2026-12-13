@@ -809,6 +809,26 @@ export function clockMinutes(text) {
 }
 
 /**
+ * The work time of entries of one day in minutes, every minute counted once: two `work` entries that overlap (two
+ * entered by hand, or one changed in the page) cover their common minutes once. An entry for the whole day counts 24 h.
+ */
+export function workMinutes(entries) {
+  const spans = entries
+    .filter((e) => e?.type === 'work')
+    .map((e) => (e.all_day ? [0, 1440] : [clockMinutes(e.start), clockMinutes(e.end)]))
+    .filter(([a, b]) => a !== null && b !== null && b > a)
+    .sort((x, y) => x[0] - y[0]);
+  let total = 0;
+  let end = -1;
+  for (const [a, b] of spans) {
+    if (b <= end) continue;
+    total += b - Math.max(a, end);
+    end = b;
+  }
+  return total;
+}
+
+/**
  * The `time-blocks/1` document of the entries chosen (`chosen`: their indices). Every day of the range stays named:
  * an import of it takes away on those days what an earlier import of the same source put there and is not chosen now.
  */

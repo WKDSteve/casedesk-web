@@ -3541,7 +3541,7 @@ function timeBody() {
   for (const day of list(r.doc.days)) {
     const rows = entries.map((e, i) => [e, i]).filter(([e, i]) => e.date === day && shown.has(i));
     if (!rows.length) continue;
-    const dayWork = rows.reduce((s, [e]) => s + (e.type === 'work' ? (clockMinutes(e.end) ?? 0) - (clockMinutes(e.start) ?? 0) : 0), 0);
+    const dayWork = workMinutes(rows.map(([e]) => e));
     const line = h(
       'div',
       { class: 'time-line', 'aria-hidden': 'true' },
