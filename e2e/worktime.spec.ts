@@ -261,7 +261,7 @@ test('the list filtered, an entry changed and one removed in the page only, the 
   expect(mdFile.suggestedFilename()).toBe('arbeitszeit_2026-12-03.md');
   const md = readFileSync(await mdFile.path(), 'utf8');
   expect(md).toContain('# Arbeitszeit 3.12.2026');
-  expect(md).toContain('Summe: 1:45 (2 Einträge)');
+  expect(md).toContain('Summe: Arbeitszeit 1:45 (2 Einträge)');
 
   // handed over: the changed entry as it is now, the removed one not
   const other = await context.newPage();

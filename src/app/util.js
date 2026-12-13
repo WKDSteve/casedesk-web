@@ -813,11 +813,12 @@ export function clockMinutes(text) {
  * entered by hand, or one changed in the page) cover their common minutes once. An entry for the whole day counts 24 h.
  */
 export function workMinutes(entries) {
-  const spans = entries
-    .filter((e) => e?.type === 'work')
-    .map((e) => (e.all_day ? [0, 1440] : [clockMinutes(e.start), clockMinutes(e.end)]))
-    .filter(([a, b]) => a !== null && b !== null && b > a)
-    .sort((x, y) => x[0] - y[0]);
+  return unionMinutes(entries.filter((e) => e?.type === 'work').map((e) => (e.all_day ? [0, 1440] : [clockMinutes(e.start), clockMinutes(e.end)])));
+}
+
+/** The minutes `[a, b]` pairs of one day cover, each minute once; a pair with a missing end or `b <= a` counts nothing. */
+function unionMinutes(pairs) {
+  const spans = pairs.filter(([a, b]) => a !== null && b !== null && b > a).sort((x, y) => x[0] - y[0]);
   let total = 0;
   let end = -1;
   for (const [a, b] of spans) {
@@ -898,13 +899,23 @@ export function timeCsv(rows) {
   return '\uFEFF' + lines.join('\r\n') + '\r\n';
 }
 
-/** The rows as a Markdown table under the heading `title`, the sum of the minutes below it. */
+/**
+ * The rows as a Markdown table under the heading `title`, below it the sum per kind (`Arbeitszeit 2:15 · Pause 0:30`):
+ * a minute two rows of one kind and day share counts once, a row for the whole day not at all.
+ */
 export function timeMarkdown(rows, title) {
   const cell = (v) => (v === null || v === undefined ? '' : String(v)).replace(/[\r\n]+/g, ' ').replaceAll('\\', '\\\\').replaceAll('|', '\\|');
   const out = [`# ${cell(title)}`, '', `| ${TIME_COLUMNS.map(([, t]) => t).join(' | ')} |`, `|${TIME_COLUMNS.map(([k]) => (k === 'minutes' ? ' ---: ' : ' --- ')).join('|')}|`];
   for (const r of rows) out.push(`| ${TIME_COLUMNS.map(([k]) => cell(r[k])).join(' | ')} |`);
-  const sum = rows.reduce((s, r) => s + (r.minutes ?? 0), 0);
-  out.push('', `Summe: ${hoursText(sum)} (${rows.length} Einträge)`, '');
+  const perKind = new Map();
+  for (const r of rows) {
+    if (r.minutes === null || r.minutes === undefined) continue;
+    const days = perKind.get(r.kind) ?? new Map();
+    perKind.set(r.kind, days);
+    days.set(r.date, [...(days.get(r.date) ?? []), [clockMinutes(r.start), clockMinutes(r.end)]]);
+  }
+  const sums = [...perKind].map(([kind, days]) => `${kind} ${hoursText([...days.values()].reduce((s, pairs) => s + unionMinutes(pairs), 0))}`);
+  out.push('', `Summe: ${sums.length ? sums.join(' · ') : hoursText(0)} (${rows.length} Einträge)`, '');
   return out.join('\n');
 }
 

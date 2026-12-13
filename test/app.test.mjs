@@ -467,7 +467,21 @@ describe('the work time', () => {
     assert.match(md, /^# Arbeitszeit 3\.12\.2026 – 4\.12\.2026\n\n\| Datum \| Von \|/);
     assert.match(md, /\| Zeile eins \|/);
     assert.match(md, /\| Urlaub; ganz \\\| lang \|/);
-    assert.match(md, /\nSumme: 2:15 \(3 Einträge\)\n$/);
+    assert.match(md, /\nSumme: Arbeitszeit 2:15 \(3 Einträge\)\n$/);
+  });
+
+  test('the sum of the Markdown export counts a minute once per kind and day, time away apart', () => {
+    const e = (date, start, end, type) => ({ date, start, end, type });
+    const entries = [
+      e('2026-12-03', '09:00', '10:00', 'work'),
+      e('2026-12-03', '09:30', '10:30', 'work'),
+      e('2026-12-03', '12:00', '15:00', 'away'),
+      // the same hours on another day count again
+      e('2026-12-04', '09:00', '10:00', 'work'),
+    ];
+    const rows = timeExportRows(entries, [], [0, 1, 2, 3], { work: 'Arbeitszeit', away: 'Abwesend' });
+    assert.match(timeMarkdown(rows, 'x'), /\nSumme: Arbeitszeit 2:30 · Abwesend 3:00 \(4 Einträge\)\n$/);
+    assert.match(timeMarkdown([], 'x'), /\nSumme: 0:00 \(0 Einträge\)\n$/);
   });
 
   test('the entry of the view: a range of days, no case', () => {
