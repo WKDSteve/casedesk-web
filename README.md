@@ -607,7 +607,8 @@ pnpm test                           # Node: the door in wasmoon, the same answer
 CASEDESK_WEB_COMPARE=1 pnpm test    # the same, a missing nvim is an error instead of a skipped test
 pnpm e2e                            # Playwright with the system's Chrome: every page from disk
 node build/bundle.mjs --report      # the bundled modules and the vim.* names they use
-testing sheets run --all            # the test sheets of testing.nvim: the four pages from disk in Chrome
+testing sheets run --all            # the test sheets of testing.nvim: the four pages from disk in Chrome, and the
+                                    # preview of a picked invented case (TESTS/sheets/fixtures/200001-office-case)
 ```
 
 The test sheets (`TESTS/sheets/*.sheet.lua`, `.testing.lua`) are the hand runs of this README as data: each page from
