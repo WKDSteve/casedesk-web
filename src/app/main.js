@@ -4564,8 +4564,9 @@ function markTouches(ctx, m, x, y, r) {
 }
 
 /** Ctrl+Z, Ctrl+Y and Ctrl+Shift+Z in editor dialog `d` press its undo and redo buttons, as on tasks-desktop's
- * board; a text field keeps its own. The keys go with the dialog. */
-function undoKeys(d, undoBtn, redoBtn) {
+ * board; a text field keeps its own. The keys go with the dialog. `act`: the editor's own undo and redo, called even
+ * while a button is off (they queue behind a stroke the core still works on). */
+function undoKeys(d, undoBtn, redoBtn, act = null) {
   undoBtn.setAttribute('aria-keyshortcuts', 'Control+Z');
   redoBtn.setAttribute('aria-keyshortcuts', 'Control+Y Control+Shift+Z');
   const onKey = (ev) => {
@@ -4576,7 +4577,8 @@ function undoKeys(d, undoBtn, redoBtn) {
     const btn = key === 'z' && !ev.shiftKey ? undoBtn : key === 'y' || (key === 'z' && ev.shiftKey) ? redoBtn : null;
     if (!btn) return;
     ev.preventDefault();
-    if (!btn.disabled) btn.click();
+    if (act) act[btn === undoBtn ? 'undo' : 'redo']();
+    else if (!btn.disabled) btn.click();
   };
   d.addEventListener('keydown', onKey);
   d.addEventListener('close', () => d.removeEventListener('keydown', onKey), { once: true });
@@ -4988,9 +4990,16 @@ async function openBoard(entry) {
     else live.points.push(x, y, pressure(ev));
     draw(live);
   });
-  const finish = async () => {
+  // a lifted stroke waits for the core (its path, what the eraser takes): strokes, undo, redo and save run one after
+  // the other in the order they were asked for, so a key or a click right after lifting the pen finds the stroke there
+  let settling = Promise.resolve();
+  const queue = (fn) => (settling = settling.then(fn).catch((e) => say(`Whiteboard: ${e.message}`)));
+  const finish = () => {
     const done = live;
     live = null;
+    queue(() => settle(done));
+  };
+  const settle = async (done) => {
     if (!done || done.pan) return;
     const pg = doc.pages[page];
     if (done.shape) {
@@ -5026,8 +5035,10 @@ async function openBoard(entry) {
   canvas.addEventListener('pointercancel', finish);
   const pageInfo = h('span', { class: 'dim', role: 'status' });
   const zoomInfo = h('span', { class: 'dim', id: 'ink-zoom', role: 'status', 'aria-live': 'polite' });
-  const undoBtn = h('button', { type: 'button', id: 'ink-undo', onclick: () => (future.push(snapshot()), restore(past.pop()), draw()) }, 'Rückgängig');
-  const redoBtn = h('button', { type: 'button', id: 'ink-redo', onclick: () => (past.push(snapshot()), restore(future.pop()), draw()) }, 'Wiederholen');
+  const undo = () => queue(() => past.length && (future.push(snapshot()), restore(past.pop()), draw()));
+  const redo = () => queue(() => future.length && (past.push(snapshot()), restore(future.pop()), draw()));
+  const undoBtn = h('button', { type: 'button', id: 'ink-undo', onclick: undo }, 'Rückgängig');
+  const redoBtn = h('button', { type: 'button', id: 'ink-redo', onclick: redo }, 'Wiederholen');
   const choice = (label, items, value, set) =>
     h(
       'fieldset',
@@ -5043,21 +5054,23 @@ async function openBoard(entry) {
       type: 'button',
       class: 'primary',
       id: 'ink-save',
-      onclick: async () => {
-        if (!(await caseWritable())) return;
-        await busy(async () => {
-          const dir = joinPath('Research', WHITEBOARD_DIR);
-          if (!name) {
-            const taken = await namesIn(await folderAt(dir, true));
-            name = (await door('file_rule', { op: 'free', name: `${boardName()}.ink.json`, taken })).name.replace(/\.ink\.json$/, '');
-          }
-          const r = await door('ink', { op: 'save', doc, palette, title: `${name} (${st.folder.caseName})` });
-          await writeOwnFile(dir, `${name}.ink.json`, r.json);
-          await writeOwnFile(dir, `${name}.svg`, r.svg);
-          dirty = false;
-          say(`${dir}/${name}.ink.json gespeichert`);
-        });
-      },
+      // in the queue: what is saved holds every stroke lifted before the click
+      onclick: () =>
+        queue(async () => {
+          if (!(await caseWritable())) return;
+          await busy(async () => {
+            const dir = joinPath('Research', WHITEBOARD_DIR);
+            if (!name) {
+              const taken = await namesIn(await folderAt(dir, true));
+              name = (await door('file_rule', { op: 'free', name: `${boardName()}.ink.json`, taken })).name.replace(/\.ink\.json$/, '');
+            }
+            const r = await door('ink', { op: 'save', doc, palette, title: `${name} (${st.folder.caseName})` });
+            await writeOwnFile(dir, `${name}.ink.json`, r.json);
+            await writeOwnFile(dir, `${name}.svg`, r.svg);
+            dirty = false;
+            say(`${dir}/${name}.ink.json gespeichert`);
+          });
+        }),
     },
     'Speichern',
   );
@@ -5120,7 +5133,7 @@ async function openBoard(entry) {
   dialog(['Whiteboard ', nt(name ?? 'neu')], body, () => dirty);
   const d = $('dialog');
   d.classList.add('wide', 'full');
-  undoKeys(d, undoBtn, redoBtn);
+  undoKeys(d, undoBtn, redoBtn, { undo, redo });
   d.addEventListener(
     'close',
     async () => {

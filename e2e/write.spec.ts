@@ -251,6 +251,21 @@ test('marking a picture as on the board of tasks-desktop: its tool names, the er
 });
 
 test('a whiteboard: drawn, saved in the format of tasks-desktop with its preview, opened again, erased', async ({ page }) => {
+  // the eraser's call reaches the core 0.8 s late (once, when the test says so): Ctrl+Z and Save right after
+  // lifting the pen wait for it (a race the CI once lost)
+  await page.addInitScript(() => {
+    const w = window as unknown as { __slowErase?: boolean };
+    const post = Worker.prototype.postMessage;
+    Worker.prototype.postMessage = function (this: Worker, msg: unknown, transfer?: unknown) {
+      const m = msg as { type?: string; method?: string; request?: string };
+      if (w.__slowErase && m?.type === 'call' && m.method === 'ink' && m.request?.includes('"op":"erase"')) {
+        w.__slowErase = false;
+        setTimeout(() => post.call(this, msg, transfer as Transferable[]), 800);
+        return;
+      }
+      return post.call(this, msg, transfer as Transferable[]);
+    } as typeof Worker.prototype.postMessage;
+  });
   const watch = await openAssets(page);
   await page.locator('#menubutton-case').click();
   await page.getByRole('menuitem', { name: 'Whiteboard …' }).click();
@@ -278,6 +293,7 @@ test('a whiteboard: drawn, saved in the format of tasks-desktop with its preview
   // opened again: the eraser takes the stroke away
   await page.locator('.board-card .link').click();
   await page.getByLabel('Radierer').check();
+  await page.evaluate(() => ((window as unknown as { __slowErase?: boolean }).__slowErase = true));
   box = (await canvas.boundingBox())!;
   await page.mouse.move(box.x + box.width * 0.2, box.y + box.height * 0.3);
   await page.mouse.down();
