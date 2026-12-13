@@ -250,22 +250,62 @@ test('marking a picture as on the board of tasks-desktop: its tool names, the er
   await clean(page, watch);
 });
 
-test('a whiteboard: drawn, saved in the format of tasks-desktop with its preview, opened again, erased', async ({ page }) => {
-  // the eraser's call reaches the core 0.8 s late (once, when the test says so): Ctrl+Z and Save right after
-  // lifting the pen wait for it (a race the CI once lost)
+/** The next call `ink` with the op the page names in `__slowInk` reaches the core 0.8 s late (once). */
+async function slowInk(page: Page) {
   await page.addInitScript(() => {
-    const w = window as unknown as { __slowErase?: boolean };
+    const w = window as unknown as { __slowInk?: string };
     const post = Worker.prototype.postMessage;
     Worker.prototype.postMessage = function (this: Worker, msg: unknown, transfer?: unknown) {
       const m = msg as { type?: string; method?: string; request?: string };
-      if (w.__slowErase && m?.type === 'call' && m.method === 'ink' && m.request?.includes('"op":"erase"')) {
-        w.__slowErase = false;
+      if (w.__slowInk && m?.type === 'call' && m.method === 'ink' && m.request?.includes(`"op":"${w.__slowInk}"`)) {
+        w.__slowInk = undefined;
         setTimeout(() => post.call(this, msg, transfer as Transferable[]), 800);
         return;
       }
       return post.call(this, msg, transfer as Transferable[]);
     } as typeof Worker.prototype.postMessage;
   });
+}
+
+test('a whiteboard stroke still in the core: it stays on its page, and closing asks first', async ({ page }) => {
+  await slowInk(page);
+  const watch = await openAssets(page);
+  await page.locator('#menubutton-case').click();
+  await page.getByRole('menuitem', { name: 'Whiteboard …' }).click();
+  await page.locator('#board-new').click();
+  const canvas = page.locator('.ink-canvas');
+  const stroke = async () => {
+    const box = (await canvas.boundingBox())!;
+    await page.mouse.move(box.x + box.width * 0.2, box.y + box.height * 0.3);
+    await page.mouse.down();
+    for (let i = 1; i <= 5; i++) await page.mouse.move(box.x + box.width * (0.2 + i * 0.05), box.y + box.height * 0.3);
+    await page.mouse.up();
+  };
+  // a new page right after lifting the pen, while the stroke before is still in the core (the second one waits its
+  // turn): both stay on page 1
+  await page.evaluate(() => ((window as unknown as { __slowInk?: string }).__slowInk = 'path'));
+  await stroke();
+  await stroke();
+  await page.locator('#ink-page').click();
+  await page.locator('#ink-save').click();
+  const boardFile = async () => Object.keys(await caseFiles(page)).find((p) => /^Research\/Whiteboard\/board-[\d-]+\.ink\.json$/.test(p));
+  await expect.poll(boardFile).toBeTruthy();
+  const pages = JSON.parse((await caseFiles(page))[(await boardFile())!]).pages;
+  expect(pages.map((p: { strokes: unknown[] }) => p.strokes.length)).toEqual([2, 0]);
+  // closing while a stroke is still in the core asks, as with any change not saved
+  await page.evaluate(() => ((window as unknown as { __slowInk?: string }).__slowInk = 'path'));
+  await stroke();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.discard')).toBeVisible();
+  await page.getByRole('button', { name: 'Verwerfen' }).click();
+  await expect(page.locator('#dialog')).not.toBeVisible();
+  await clean(page, watch);
+});
+
+test('a whiteboard: drawn, saved in the format of tasks-desktop with its preview, opened again, erased', async ({ page }) => {
+  // the eraser's call reaches the core 0.8 s late (once, when the test says so): Ctrl+Z and Save right after
+  // lifting the pen wait for it (a race the CI once lost)
+  await slowInk(page);
   const watch = await openAssets(page);
   await page.locator('#menubutton-case').click();
   await page.getByRole('menuitem', { name: 'Whiteboard …' }).click();
@@ -293,7 +333,7 @@ test('a whiteboard: drawn, saved in the format of tasks-desktop with its preview
   // opened again: the eraser takes the stroke away
   await page.locator('.board-card .link').click();
   await page.getByLabel('Radierer').check();
-  await page.evaluate(() => ((window as unknown as { __slowErase?: boolean }).__slowErase = true));
+  await page.evaluate(() => ((window as unknown as { __slowInk?: string }).__slowInk = 'erase'));
   box = (await canvas.boundingBox())!;
   await page.mouse.move(box.x + box.width * 0.2, box.y + box.height * 0.3);
   await page.mouse.down();

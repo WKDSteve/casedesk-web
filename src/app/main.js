@@ -4994,13 +4994,19 @@ async function openBoard(entry) {
   // the other in the order they were asked for, so a key or a click right after lifting the pen finds the stroke there
   let settling = Promise.resolve();
   const queue = (fn) => (settling = settling.then(fn).catch((e) => say(`Whiteboard: ${e.message}`)));
+  // strokes lifted but not yet in the board: unsaved too (closing asks)
+  let unsettled = 0;
   const finish = () => {
     const done = live;
     live = null;
-    queue(() => settle(done));
+    if (!done || done.pan) return;
+    // the page, pen and colour of the moment the pen was lifted, not of the moment its turn comes
+    done.at = { page, tool, color, width };
+    unsettled += 1;
+    queue(() => settle(done)).finally(() => (unsettled -= 1));
   };
   const settle = async (done) => {
-    if (!done || done.pan) return;
+    const { page, tool, color, width } = done.at;
     const pg = doc.pages[page];
     if (done.shape) {
       const strokes = done.shape.filter((pts) => pts.length >= 6).map((points) => ({ tool: 'pen', color, width, points }));
@@ -5109,14 +5115,16 @@ async function openBoard(entry) {
         {
           type: 'button',
           id: 'ink-page',
-          onclick: () => {
-            if (doc.pages.length >= 50) return;
-            record();
-            doc.pages.splice(page + 1, 0, { background: doc.pages[page].background, strokes: [] });
-            paths.splice(page + 1, 0, []);
-            page++;
-            draw();
-          },
+          // in the queue: a stroke lifted before stays on its page and before the new page in the history
+          onclick: () =>
+            queue(() => {
+              if (doc.pages.length >= 50) return;
+              record();
+              doc.pages.splice(page + 1, 0, { background: doc.pages[page].background, strokes: [] });
+              paths.splice(page + 1, 0, []);
+              page++;
+              draw();
+            }),
         },
         'Neue Seite',
       ),
@@ -5130,7 +5138,7 @@ async function openBoard(entry) {
     ),
     h('div', { class: 'ink-stage' }, canvas),
   );
-  dialog(['Whiteboard ', nt(name ?? 'neu')], body, () => dirty);
+  dialog(['Whiteboard ', nt(name ?? 'neu')], body, () => dirty || unsettled > 0);
   const d = $('dialog');
   d.classList.add('wide', 'full');
   undoKeys(d, undoBtn, redoBtn, { undo, redo });
