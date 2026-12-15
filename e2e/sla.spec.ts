@@ -19,6 +19,14 @@ type Row = { id: string; digit?: string; company: string; ball: { kind: string; 
 test.use({ timezoneId: 'Europe/Vienna' });
 process.env.TZ = 'Europe/Vienna';
 
+// the cases of the fixture are SAP cases, reckoned with SAP's levels; the page counts by Gold unless told otherwise
+// (casedesk.nvim's default area CS). A test that keeps settings of its own names the profile itself.
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => {
+    if (window.localStorage.getItem('casedesk-web.sla') === null) window.localStorage.setItem('casedesk-web.sla', JSON.stringify({ profile: 'sap' }));
+  });
+});
+
 const REQUESTS = slaRequests();
 const FIXTURE = REQUESTS.find((r) => r.mustBeOk && r.name.includes('summer time'))!.request;
 /** The fixture's request with one more invented case that has a reply sent (the column Gesendet). */
@@ -94,7 +102,7 @@ test('the cases of the fixture give the rows of the core; settings and keys; no 
   const filtered = await expected({ ...SUMMER, view: { priorities: ['1', '3', '4'], hide_waiting: true, sort: 'company' } });
   await expect(page.locator('#sla-table tbody tr')).toHaveCount(filtered.length);
   expect((await shown(page)).map((r) => (r[0] === '–' ? r.slice(0, 2) : r))).toEqual(filtered);
-  await expect(page.locator('#sla-settings-summary')).toHaveText('P1 P3 P4 · Wartende ausgeblendet · nach Firma');
+  await expect(page.locator('#sla-settings-summary')).toHaveText('P1 P3 P4 · Wartende ausgeblendet · nach Firma · Profil SAP');
   // the settings are kept over a reload; the folder's permission holds here, so the table is read again
   await page.reload();
   await expect(page.locator('body')).toHaveAttribute('data-state', 'ready', { timeout: 30_000 });
@@ -145,9 +153,10 @@ test('every control is a target of at least 24 px, every field writes 16 px (sta
       const out: string[] = [];
       for (const el of document.querySelectorAll('button, summary, select, input')) {
         if ((el as HTMLElement).offsetParent === null) continue;
-        const box = ((el as HTMLInputElement).type === 'checkbox' ? (el.closest('label') ?? el) : el).getBoundingClientRect();
+        // a checkbox or radio button is clicked by its label too: the label is the target
+        const box = (['checkbox', 'radio'].includes((el as HTMLInputElement).type) ? (el.closest('label') ?? el) : el).getBoundingClientRect();
         if (box.width < 23.5 || box.height < 23.5) out.push(`${el.outerHTML.slice(0, 60)} ${Math.round(box.width)}x${Math.round(box.height)}`);
-        if (el.matches('input:not([type=checkbox]), select') && parseFloat(getComputedStyle(el).fontSize) < 16) out.push(`${el.outerHTML.slice(0, 60)} font ${getComputedStyle(el).fontSize}`);
+        if (el.matches('input:not([type=checkbox]):not([type=radio]), select') && parseFloat(getComputedStyle(el).fontSize) < 16) out.push(`${el.outerHTML.slice(0, 60)} font ${getComputedStyle(el).fontSize}`);
       }
       return out;
     });
@@ -210,6 +219,48 @@ test('own SLA values typed as in Neovim, the warning threshold, an sla-dashboard
   await page.reload();
   await expect(page.locator('body')).toHaveAttribute('data-state', 'ready', { timeout: 30_000 });
   await expect.poll(async () => JSON.stringify((await shown(page)).map((r) => (r[0] === '–' ? r.slice(0, 2) : r)))).toBe(JSON.stringify(imported));
+});
+
+test('the SLA profile and the window: Gold, Platinum, SAP by a radio button or p, the window by f, as the core reckons', async ({ page }) => {
+  await page.clock.setFixedTime(new Date((SUMMER.now as number) * 1000));
+  await fakeCase(page, { name: 'Cases', tree: slaTree(SUMMER), writable: true });
+  await page.goto(pageUrl('sla.html'));
+  await expect(page.locator('body')).toHaveAttribute('data-state', 'ready', { timeout: 30_000 });
+  await page.locator('#sla-pick').click();
+  await expect(page.locator('#sla-table tbody tr')).toHaveCount((SUMMER.cases as unknown[]).length);
+  const view = { view: { priorities: ['1', '2', '3', '4'], hide_waiting: false, sort: 'urgent' } };
+  const same = async (extra: Record<string, unknown>) => {
+    const want = await expected({ ...SUMMER, ...view }, extra);
+    await expect.poll(async () => JSON.stringify((await shown(page)).map((r) => (r[0] === '–' ? r.slice(0, 2) : r)))).toBe(JSON.stringify(want));
+  };
+  await page.locator('#sla-settings summary').click();
+  await expect(page.locator('#sla-profile-sap')).toBeChecked();
+  await same({ profile: 'sap' });
+
+  await page.locator('#sla-profile-gold').check();
+  await expect(page.locator('#sla-level-2')).toHaveValue('16h 32h -');
+  await expect(page.locator('#sla-level-4')).toHaveCount(0);
+  await same({ profile: 'gold' });
+  expect(JSON.parse((await page.evaluate(() => localStorage.getItem('casedesk-web.sla'))) ?? '{}').profile).toBe('gold');
+
+  // p goes on to Platinum (P1 without a first response), f counts it around the clock
+  await page.locator('body').click({ position: { x: 1, y: 1 } });
+  await page.keyboard.press('p');
+  await expect(page.locator('#sla-profile-platinum')).toBeChecked();
+  await expect(page.locator('#sla-level-1')).toHaveValue('- 8h -');
+  await page.keyboard.press('f');
+  await page.keyboard.press('f');
+  await expect(page.locator('#sla-window-24x7')).toBeChecked();
+  await same({ profile: 'platinum', window: '24x7' });
+
+  // own values belong to the profile they were typed in: SAP keeps its own
+  await page.locator('#sla-level-1').fill('1h 8h -');
+  await page.locator('#sla-level-1').dispatchEvent('change');
+  await expect(page.locator('#sla-level-1-changed')).toHaveText('geändert');
+  await page.locator('#sla-profile-sap').check();
+  await expect(page.locator('#sla-level-1-changed')).toHaveCount(0);
+  await page.locator('#sla-window-own').check();
+  await same({ profile: 'sap' });
 });
 
 test('two reckonings close together: the table shows the newer one, also when the older one finishes later', async ({ page }) => {
@@ -362,7 +413,7 @@ test('notifications: one summary on the first reading, then once per clock that 
 
   await page.clock.setFixedTime(new Date(now * 1000));
   await fakeNotifications(page, 'granted');
-  await page.addInitScript(() => window.localStorage.setItem('casedesk-web.sla', JSON.stringify({ notify: true })));
+  await page.addInitScript(() => window.localStorage.setItem('casedesk-web.sla', JSON.stringify({ notify: true, profile: 'sap' })));
   await fakeCase(page, { name: 'Cases', tree: slaTree(SUMMER), writable: true });
   await page.goto(pageUrl('sla.html'));
   await expect(page.locator('body')).toHaveAttribute('data-state', 'ready', { timeout: 30_000 });

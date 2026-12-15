@@ -1452,18 +1452,27 @@ local function time_blocks(p, blobs)
   }
 end
 
---- The SLA levels of sla.html: the shipped ones of casedesk.nvim (`casedesk.sla.defaults`) with the page's own values
---- laid over them (`{ [digit] = { first_response?, cadence?, fix? } }`, seconds, as `casedesk.sla.settings` keeps
---- them in Neovim); a value that is no usable number of seconds is left out.
+--- The SLA levels of sla.html: the shipped ones of casedesk.nvim (`casedesk.sla.defaults`) of one SLA profile (`sap`,
+--- `gold`, `platinum`; docs/SLA.md "Profile" of casedesk.nvim) with the page's own values laid over them (`{ [digit]
+--- = { first_response?, cadence?, fix? } }`, seconds, as `casedesk.sla.settings` keeps them in Neovim; `false`: this
+--- level has no such clock); a value that is neither is left out.
 ---@param overrides any
+---@param profile any  the profile, `sap` when none is named
 ---@return table<string, table> levels
 ---@return table hours  the business hours
 ---@return table<string, boolean> changed
-local function sla_levels(overrides)
+local function sla_levels(overrides, profile)
   local shipped = require("casedesk.sla.defaults").build()
   local lt = require("casedesk.sla.level_text")
+  if profile ~= nil and profile ~= vim.NIL and not shipped.profiles[profile] then
+    bad(("no SLA profile %s (%s)"):format(
+      tostring(profile),
+      table.concat(require("casedesk.sla.defaults").PROFILES, ", ")
+    ))
+  end
+  local base = shipped.profiles[(profile ~= nil and profile ~= vim.NIL) and profile or "sap"]
   local levels, changed = {}, {}
-  for digit, level in pairs(shipped.levels) do
+  for digit, level in pairs(base) do
     local copy = {}
     for k, v in pairs(level) do
       copy[k] = v
@@ -1473,11 +1482,17 @@ local function sla_levels(overrides)
     if type(ov) == "table" then
       if lt.seconds_ok(ov.first_response) then
         copy.first_response, changed[digit] = ov.first_response, true
+      elseif ov.first_response == false then
+        copy.first_response, changed[digit] = nil, true
       end
       if lt.seconds_ok(ov.fix) then
         copy.fix, changed[digit] = ov.fix, true
+      elseif ov.fix == false then
+        copy.fix, changed[digit] = nil, true
       end
-      if type(ov.cadence) == "table" and lt.seconds_ok(ov.cadence[1]) then
+      if ov.cadence == false or (type(ov.cadence) == "table" and next(ov.cadence) == nil) then
+        copy.cadence, changed[digit] = {}, true
+      elseif type(ov.cadence) == "table" and lt.seconds_ok(ov.cadence[1]) then
         copy.cadence = { ov.cadence[1] }
         if lt.seconds_ok(ov.cadence[2]) then
           copy.cadence[2] = ov.cadence[2]
@@ -1506,7 +1521,7 @@ local function sla_levels_call(p, blobs)
   local lt = require("casedesk.sla.level_text")
   local out = { kind = "casedesk-web.sla_levels", schema = M.SCHEMA }
   if p.op == "list" then
-    local levels, hours, changed = sla_levels(p.overrides)
+    local levels, hours, changed = sla_levels(p.overrides, p.profile)
     out.levels = {}
     for _, digit in ipairs({ "1", "2", "3", "4" }) do
       local level = levels[digit]
@@ -1525,7 +1540,12 @@ local function sla_levels_call(p, blobs)
     if not level then
       bad(tostring(err))
     end
-    out.level = level
+    -- a clock typed as `-` comes back as false: JSON has no "absent" a page could keep apart from "not changed"
+    out.level = {
+      first_response = level.first_response or false,
+      fix = level.fix or false,
+      cadence = (level.cadence and level.cadence[1]) and level.cadence or false,
+    }
   elseif p.op == "import" then
     local text = blob(blobs, p.blob, "import")
     local ok, raw = pcall(vim.json.decode, text)
@@ -1533,17 +1553,43 @@ local function sla_levels_call(p, blobs)
     if not ok or type(raw) ~= "table" or (next(raw) ~= nil and vim.islist(raw)) then
       bad("the file is no JSON object (sla-dashboard.json of Neovim)")
     end
-    local overrides = {}
-    if type(raw.sla) == "table" then
-      local levels, _, changed = sla_levels(raw.sla)
+    ---@param saved any
+    ---@param profile string
+    ---@return table
+    local function own_of(saved, profile)
+      local own = {}
+      if type(saved) ~= "table" then
+        return own
+      end
+      local levels, _, changed = sla_levels(saved, profile)
       for digit, yes in pairs(changed) do
         if yes then
           local l = levels[digit]
-          overrides[digit] = { first_response = l.first_response, cadence = l.cadence, fix = l.fix }
+          own[digit] = {
+            first_response = l.first_response or false,
+            cadence = (l.cadence and l.cadence[1]) and l.cadence or false,
+            fix = l.fix or false,
+          }
+        end
+      end
+      return own
+    end
+    out.overrides = own_of(raw.sla, "sap")
+    -- the other profiles (`profiles` of casedesk.sla.settings), and the profile chosen there for all areas
+    local profiles = {}
+    if type(raw.profiles) == "table" then
+      for _, name in ipairs(require("casedesk.sla.defaults").PROFILES) do
+        if name ~= "sap" and type(raw.profiles[name]) == "table" then
+          local own = own_of(raw.profiles[name], name)
+          if next(own) then
+            profiles[name] = own
+          end
         end
       end
     end
-    out.overrides = overrides
+    out.profiles = next(profiles) and profiles or vim.empty_dict()
+    local shipped = require("casedesk.sla.defaults").build().profiles
+    out.profile = (type(raw.profile) == "string" and shipped[raw.profile]) and raw.profile or vim.NIL
     out.warn_at = (type(raw.warn_at) == "number" and raw.warn_at > 0 and raw.warn_at < 1)
         and raw.warn_at
       or vim.NIL
@@ -1642,7 +1688,7 @@ local function sla_request(p, blobs)
   -- own values (`overrides`, door `sla_levels`): the shipped levels with them laid over, and their business hours
   local levels, hours = opt(p.levels), opt(p.business_hours)
   if opt(p.overrides) ~= nil then
-    levels, hours = sla_levels(p.overrides)
+    levels, hours = sla_levels(p.overrides, opt(p.profile))
   end
   return {
     now = p.now,
@@ -1653,6 +1699,8 @@ local function sla_request(p, blobs)
     warn_at = opt(p.warn_at),
     sla_file_sections = opt(p.sla_file_sections),
     view = opt(p.view),
+    profile = opt(p.profile),
+    window = opt(p.window),
   }
 end
 

@@ -7,7 +7,16 @@
 export const SLA_SORTS = { urgent: 'dringendste zuerst', priority: 'nach Priorität', company: 'nach Firma' };
 
 /** The settings of the view (localStorage; never a case). `notify`: the browser's notifications are wanted. */
-export const SLA_DEFAULTS = { priorities: ['1', '2', '3', '4'], hideWaiting: false, sort: 'urgent', open: 'Open', expanded: false, levels: {}, warnAt: 0.25, notify: false };
+export const SLA_DEFAULTS = { priorities: ['1', '2', '3', '4'], hideWaiting: false, sort: 'urgent', open: 'Open', expanded: false, levels: {}, warnAt: 0.25, notify: false, profile: 'gold', window: '', profileLevels: {} };
+
+/**
+ * The SLA profiles of casedesk.nvim (`casedesk.sla.defaults`, docs/SLA.md "Profile") the cases can count by, in the
+ * order offered: Gold (the normal support), Platinum, SAP (SAP's SLAs towards Tricentis).
+ */
+export const SLA_PROFILES = { gold: 'Gold', platinum: 'Platinum', sap: 'SAP' };
+
+/** The windows a whole profile can count in (as `:Cases sla window`); '' leaves each priority its own. */
+export const SLA_WINDOWS = { '': 'je Priorität', business: 'Bürozeit', '24x7': '24x7' };
 
 /** The three clocks of a row, as the columns name them. */
 export const SLA_CLOCKS = { first: 'Erstreaktion', update: 'Rückmeldung', fix: 'Korrektur' };
@@ -84,7 +93,10 @@ export function alarmSummary(alarms) {
 const MAX_SLA_SECONDS = 5 * 52 * 7 * 86400;
 const slaSeconds = (v) => Number.isInteger(v) && v >= 1 && v <= MAX_SLA_SECONDS;
 
-/** Own SLA values as kept (`{ [digit]: { first_response?, cadence?, fix? } }`, seconds): a wrong field is left out. */
+/**
+ * Own SLA values as kept (`{ [digit]: { first_response?, cadence?, fix? } }`, seconds; `false` for "this level has no
+ * such clock", as `-` is typed): a wrong field is left out.
+ */
 export function readSlaLevels(raw) {
   const out = {};
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return out;
@@ -92,9 +104,10 @@ export function readSlaLevels(raw) {
     const v = raw[d];
     if (typeof v !== 'object' || v === null) continue;
     const clean = {};
-    if (slaSeconds(v.first_response)) clean.first_response = v.first_response;
-    if (slaSeconds(v.fix)) clean.fix = v.fix;
-    if (Array.isArray(v.cadence) && slaSeconds(v.cadence[0])) clean.cadence = slaSeconds(v.cadence[1]) ? [v.cadence[0], v.cadence[1]] : [v.cadence[0]];
+    if (slaSeconds(v.first_response) || v.first_response === false) clean.first_response = v.first_response;
+    if (slaSeconds(v.fix) || v.fix === false) clean.fix = v.fix;
+    if (v.cadence === false) clean.cadence = false;
+    else if (Array.isArray(v.cadence) && slaSeconds(v.cadence[0])) clean.cadence = slaSeconds(v.cadence[1]) ? [v.cadence[0], v.cadence[1]] : [v.cadence[0]];
     if (Object.keys(clean).length) out[d] = clean;
   }
   return out;
@@ -102,7 +115,7 @@ export function readSlaLevels(raw) {
 
 /** The settings as kept, checked field by field; anything else is the default. */
 export function readSlaSettings(raw) {
-  const s = { ...SLA_DEFAULTS, priorities: [...SLA_DEFAULTS.priorities], levels: {} };
+  const s = { ...SLA_DEFAULTS, priorities: [...SLA_DEFAULTS.priorities], levels: {}, profileLevels: {} };
   if (typeof raw !== 'object' || raw === null) return s;
   if (Array.isArray(raw.priorities)) s.priorities = ['1', '2', '3', '4'].filter((d) => raw.priorities.includes(d));
   if (typeof raw.hideWaiting === 'boolean') s.hideWaiting = raw.hideWaiting;
@@ -111,6 +124,16 @@ export function readSlaSettings(raw) {
   if (typeof raw.open === 'string' && /^[^/\\:*?"<>|]{1,64}$/.test(raw.open) && raw.open !== '.' && raw.open !== '..') s.open = raw.open;
   if (typeof raw.expanded === 'boolean') s.expanded = raw.expanded;
   s.levels = readSlaLevels(raw.levels);
+  if (Object.hasOwn(SLA_PROFILES, raw.profile)) s.profile = raw.profile;
+  if (Object.hasOwn(SLA_WINDOWS, raw.window)) s.window = raw.window;
+  // the own values of the profiles other than SAP (`levels` holds SAP's, as before there were profiles)
+  if (typeof raw.profileLevels === 'object' && raw.profileLevels !== null && !Array.isArray(raw.profileLevels)) {
+    for (const p of Object.keys(SLA_PROFILES)) {
+      if (p === 'sap') continue;
+      const own = readSlaLevels(raw.profileLevels[p]);
+      if (Object.keys(own).length) s.profileLevels[p] = own;
+    }
+  }
   if (typeof raw.warnAt === 'number' && raw.warnAt > 0 && raw.warnAt < 1) s.warnAt = raw.warnAt;
   if (typeof raw.notify === 'boolean') s.notify = raw.notify;
   return s;
@@ -225,4 +248,18 @@ export function permilleText(permille) {
 /** A line of the report as `:Cases sla report` writes it: `1/2 (50.0%) met, 0 ohne last_reply_sent`. */
 export function quoteText(g) {
   return `${g.met}/${g.total} (${permilleText(g.permille)}) met, ${g.nodata} ohne last_reply_sent`;
+}
+
+/** The own SLA values of the profile shown (`levels` for SAP, `profileLevels[profile]` for the others). */
+export function ownSlaLevels(s) {
+  return s.profile === 'sap' ? s.levels : (s.profileLevels[s.profile] ?? {});
+}
+
+/** The same, changed: a copy of the settings with `own` as the own values of the profile shown. */
+export function withOwnSlaLevels(s, own) {
+  if (s.profile === 'sap') return { ...s, levels: own };
+  const profileLevels = { ...s.profileLevels };
+  if (Object.keys(own).length) profileLevels[s.profile] = own;
+  else delete profileLevels[s.profile];
+  return { ...s, profileLevels };
 }

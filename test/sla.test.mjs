@@ -3,13 +3,13 @@
 
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
-import { alarmNote, alarmStep, alarmSummary, alarmTitle, atText, ballText, cellBar, cellText, formatDuration, isCaseFolder, newestStream, permilleText, quoteText, readSlaSettings, SLA_DEFAULTS, slaAlarms, zoneTransitions } from '../src/sla/util.js';
+import { alarmNote, alarmStep, alarmSummary, alarmTitle, atText, ballText, cellBar, cellText, formatDuration, isCaseFolder, newestStream, ownSlaLevels, permilleText, quoteText, readSlaSettings, SLA_DEFAULTS, slaAlarms, withOwnSlaLevels, zoneTransitions } from '../src/sla/util.js';
 
 describe('sla.html, the parts without the page', () => {
   test('the settings: field by field, anything else the default', () => {
     assert.deepEqual(readSlaSettings(null), SLA_DEFAULTS);
     const s = readSlaSettings({ priorities: ['3', '9', '1'], hideWaiting: true, sort: 'company', open: 'Offen', expanded: true, case: '123' });
-    assert.deepEqual(s, { priorities: ['1', '3'], hideWaiting: true, sort: 'company', open: 'Offen', expanded: true, levels: {}, warnAt: 0.25, notify: false });
+    assert.deepEqual(s, { priorities: ['1', '3'], hideWaiting: true, sort: 'company', open: 'Offen', expanded: true, levels: {}, warnAt: 0.25, notify: false, profile: 'gold', window: '', profileLevels: {} });
     assert.equal(readSlaSettings({ notify: true }).notify, true);
     assert.equal(readSlaSettings({ notify: 'yes' }).notify, false);
     // own SLA values in seconds and the warning threshold; a wrong field is left out
@@ -20,6 +20,25 @@ describe('sla.html, the parts without the page', () => {
     assert.deepEqual(readSlaSettings({ levels: [1, 2] }).levels, {});
     for (const open of ['../x', 'a/b', '', '.', 'C:']) assert.equal(readSlaSettings({ open }).open, 'Open', open);
     assert.equal(readSlaSettings({ sort: 'random' }).sort, 'urgent');
+  });
+
+  test('the SLA profile, its window and its own values: Gold by default, SAP keeps the values of before', () => {
+    assert.equal(SLA_DEFAULTS.profile, 'gold');
+    assert.equal(readSlaSettings({ profile: 'platinum' }).profile, 'platinum');
+    assert.equal(readSlaSettings({ profile: 'bronze' }).profile, 'gold');
+    assert.equal(readSlaSettings({ window: '24x7' }).window, '24x7');
+    assert.equal(readSlaSettings({ window: '10x5' }).window, '');
+    // false: this level has no such clock (typed as -)
+    const s = readSlaSettings({ levels: { 2: { fix: 60 } }, profileLevels: { gold: { 1: { first_response: false, cadence: false, fix: 'x' } }, sap: { 1: { fix: 60 } }, bronze: { 1: { fix: 60 } } } });
+    assert.deepEqual(s.profileLevels, { gold: { 1: { first_response: false, cadence: false } } });
+    assert.deepEqual(ownSlaLevels(s), s.profileLevels.gold);
+    assert.deepEqual(ownSlaLevels({ ...s, profile: 'sap' }), { 2: { fix: 60 } }, 'SAP: the values kept before there were profiles');
+    assert.deepEqual(ownSlaLevels({ ...s, profile: 'platinum' }), {});
+    const changed = withOwnSlaLevels(s, { 3: { fix: 120 } });
+    assert.deepEqual(changed.profileLevels.gold, { 3: { fix: 120 } });
+    assert.deepEqual(changed.levels, s.levels);
+    assert.equal(withOwnSlaLevels(s, {}).profileLevels.gold, undefined, 'no empty entry kept');
+    assert.deepEqual(withOwnSlaLevels({ ...s, profile: 'sap' }, {}).levels, {});
   });
 
   test('the zone: the offset at the start, then each change to the second', () => {

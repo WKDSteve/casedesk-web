@@ -195,8 +195,15 @@ function caseBlobs(read) {
   return { cases, blobs };
 }
 
-/** The own SLA values of the settings, as the doors take them. */
-const ownLevels = () => (Object.keys(sla.settings.levels).length ? { overrides: sla.settings.levels } : {});
+/**
+ * The SLA profile and window of the settings and the profile's own values, as the doors take them: without own
+ * values the core takes the shipped levels of the profile.
+ */
+function ownLevels() {
+  const s = sla.settings;
+  const own = ownSlaLevels(s);
+  return { profile: s.profile, ...(s.window ? { window: s.window } : {}), ...(Object.keys(own).length ? { overrides: own } : {}) };
+}
 
 /**
  * `why`: `read` (the files were read again: new alarms are notified, the first reading only as one summary), `tick`
@@ -212,7 +219,7 @@ async function reckon(why = 'view') {
   const { cases, blobs } = caseBlobs(read);
   const s = sla.settings;
   const answer = await door('sla', { now: nowS, zone: zone(nowS), cases, ...ownLevels(), warn_at: s.warnAt, view: { priorities: s.priorities, hide_waiting: s.hideWaiting, sort: s.sort } }, blobs);
-  const levels = (await door('sla_levels', { op: 'list', overrides: s.levels })).levels;
+  const levels = (await door('sla_levels', { op: 'list', overrides: ownSlaLevels(s), profile: s.profile })).levels;
   // a newer reckoning started meanwhile: its answer is the one to show
   if (my !== sla.reckonSeq) return;
   sla.answer = answer;
@@ -381,7 +388,7 @@ function settingsPanel() {
     h('label', {}, h('input', { type: 'checkbox', id: 'sla-notify', checked: s.notify ? true : undefined, onchange: (ev) => setNotify(ev.target) }), ' Meldungen des Browsers'),
     h('span', { class: blocked ? 'hl-warn' : 'dim', id: 'sla-notify-state' }, blocked ? 'vom Browser nicht erlaubt: aus- und wieder einschalten' : 'bei ▲ und ✖, solange der Tab offen ist; nur Nummer, Uhr und Zeit'),
   );
-  const summary = `${s.priorities.map((d) => `P${d}`).join(' ') || 'keine Priorität'} · ${s.hideWaiting ? 'Wartende ausgeblendet' : 'Wartende sichtbar'} · ${SLA_SORTS[s.sort]}${s.notify ? ' · Meldungen an' : ''}`;
+  const summary = `${s.priorities.map((d) => `P${d}`).join(' ') || 'keine Priorität'} · ${s.hideWaiting ? 'Wartende ausgeblendet' : 'Wartende sichtbar'} · ${SLA_SORTS[s.sort]} · Profil ${SLA_PROFILES[s.profile]}${s.window ? ` (${SLA_WINDOWS[s.window]})` : ''}${s.notify ? ' · Meldungen an' : ''}`;
   const details = h(
     'details',
     { id: 'sla-settings', open: s.expanded ? true : undefined, ontoggle: (ev) => {
@@ -607,7 +614,7 @@ async function setLevel(digit, input) {
   clearFieldError(input);
   try {
     const r = await door('sla_levels', { op: 'parse', text: input.value });
-    sla.settings.levels = { ...sla.settings.levels, [digit]: r.level };
+    sla.settings = withOwnSlaLevels(sla.settings, { ...ownSlaLevels(sla.settings), [digit]: r.level });
     saveSettings();
     await redraw();
     say(`P${digit}: eigene SLA-Werte übernommen`);
@@ -617,12 +624,32 @@ async function setLevel(digit, input) {
 }
 
 async function resetLevel(digit) {
-  const { [digit]: _gone, ...rest } = sla.settings.levels;
-  sla.settings.levels = rest;
+  const { [digit]: _gone, ...rest } = ownSlaLevels(sla.settings);
+  sla.settings = withOwnSlaLevels(sla.settings, rest);
   saveSettings();
   await redraw();
   say(`P${digit}: die SLA-Werte von casedesk.nvim`);
 }
+
+/** Count by another SLA profile, or in another window (as `:Cases sla profile` and `:Cases sla window`). */
+async function setProfile(name) {
+  if (!Object.hasOwn(SLA_PROFILES, name) || name === sla.settings.profile) return;
+  sla.settings = { ...sla.settings, profile: name };
+  saveSettings();
+  await redraw();
+  say(`SLA-Profil ${SLA_PROFILES[name]}`);
+}
+
+async function setWindow(w) {
+  if (!Object.hasOwn(SLA_WINDOWS, w) || w === sla.settings.window) return;
+  sla.settings = { ...sla.settings, window: w };
+  saveSettings();
+  await redraw();
+  say(`Fenster: ${SLA_WINDOWS[w]}`);
+}
+
+/** The next of a list after `now`, from the start after the last. */
+const nextOf = (list, now) => list[(list.indexOf(now) + 1) % list.length];
 
 async function setWarn(input) {
   clearFieldError(input);
@@ -643,6 +670,12 @@ async function importFile(input) {
     const r = await door('sla_levels', { op: 'import', blob: 1 }, [new Uint8Array(await file.arrayBuffer())]);
     const s = sla.settings;
     s.levels = readSlaLevels(r.overrides);
+    s.profileLevels = {};
+    for (const [name, own] of Object.entries(r.profiles ?? {})) {
+      const clean = readSlaLevels(own);
+      if (name !== 'sap' && Object.hasOwn(SLA_PROFILES, name) && Object.keys(clean).length) s.profileLevels[name] = clean;
+    }
+    if (typeof r.profile === 'string' && Object.hasOwn(SLA_PROFILES, r.profile)) s.profile = r.profile;
     if (typeof r.warn_at === 'number') s.warnAt = r.warn_at;
     const v = r.view ?? {};
     if (Array.isArray(v.priorities)) s.priorities = v.priorities;
@@ -650,7 +683,8 @@ async function importFile(input) {
     if (typeof v.sort === 'string' && Object.hasOwn(SLA_SORTS, v.sort)) s.sort = v.sort;
     saveSettings();
     await redraw();
-    say(`${file.name} übernommen: ${Object.keys(s.levels).length} Prioritäten mit eigenen Werten`);
+    const own = Object.keys(s.levels).length + Object.values(s.profileLevels).reduce((n, l) => n + Object.keys(l).length, 0);
+    say(`${file.name} übernommen: ${own} Prioritäten mit eigenen Werten, Profil ${SLA_PROFILES[s.profile]}`);
   } catch (e) {
     say(`${file.name} nicht übernommen: ${reason(e)}`);
   }
@@ -671,10 +705,23 @@ function levelsBlock() {
   });
   const warn = h('input', { type: 'number', id: 'sla-warn', min: '1', max: '99', step: '1', inputmode: 'numeric', value: String(Math.round(s.warnAt * 100)), onchange: (ev) => setWarn(ev.target) });
   const file = h('input', { type: 'file', id: 'sla-import-file', accept: '.json,application/json', hidden: true, onchange: (ev) => importFile(ev.target) });
+  // a few exclusive choices, all in view: radio buttons in a fieldset whose legend names the choice
+  const radios = (id, legend, choices, now, pick, key) =>
+    h(
+      'fieldset',
+      { class: 'prios', id },
+      h('legend', {}, legend),
+      Object.entries(choices).map(([value, label]) =>
+        h('label', {}, h('input', { type: 'radio', name: id, id: `${id}-${value || 'own'}`, value, checked: value === now ? true : undefined, onchange: (ev) => ev.target.checked && pick(value) }), ` ${label}`),
+      ),
+      h('span', { class: 'dim' }, ` (${key})`),
+    );
   return h(
     'div',
     { class: 'levels' },
-    h('p', { class: 'dim small' }, 'SLA-Werte je Priorität wie in Neovim: Erstreaktion, Rückmeldung (ohne/mit Produktfehler), Korrektur, etwa 4h 3d/2w 6w (1bd ist ein Geschäftstag).'),
+    radios('sla-profile', 'SLA-Profil', SLA_PROFILES, s.profile, setProfile, 'p'),
+    radios('sla-window', 'Fenster von Erstreaktion und Rückmeldung', SLA_WINDOWS, s.window, setWindow, 'f'),
+    h('p', { class: 'dim small' }, 'SLA-Werte je Priorität wie in Neovim: Erstreaktion, Rückmeldung (ohne/mit Produktfehler), Korrektur, etwa 4h 3d/2w 6w (1bd ist ein Geschäftstag, - keine Uhr).'),
     rows,
     h(
       'div',
@@ -1048,6 +1095,10 @@ function keys(ev) {
     s.sort = order[(order.indexOf(s.sort) + 1) % order.length];
     saveSettings();
     redraw();
+  } else if (ev.key === 'p') {
+    setProfile(nextOf(Object.keys(SLA_PROFILES), s.profile));
+  } else if (ev.key === 'f') {
+    setWindow(nextOf(Object.keys(SLA_WINDOWS), s.window));
   } else return;
   ev.preventDefault();
 }

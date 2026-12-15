@@ -988,6 +988,35 @@ describe('the door in wasmoon', () => {
     assert.notDeepEqual(p2(before), p2(after));
   });
 
+  test('sla_levels and sla: the SLA profiles Gold and Platinum besides SAP, a clock typed as -, the window', () => {
+    const gold = ok('sla_levels', { op: 'list', profile: 'gold' }).levels;
+    assert.deepEqual(gold.map((l) => [l.digit, l.label, l.text]), [['1', 'Critical', '8h 16h -'], ['2', 'High', '16h 32h -'], ['3', 'Moderate', '1d 2d -']]);
+    const platinum = ok('sla_levels', { op: 'list', profile: 'platinum' }).levels;
+    assert.equal(platinum.find((l) => l.digit === '1').text, '- 8h -', 'no first response: the source is not clear');
+    assert.equal(call('sla_levels', { op: 'list', profile: 'bronze' }).code, 'bad_request');
+    // a clock typed as - comes back as false, and takes the clock away
+    assert.deepEqual(ok('sla_levels', { op: 'parse', text: '- 4h -' }).level, { first_response: false, cadence: [14400], fix: false });
+    const own = ok('sla_levels', { op: 'list', profile: 'gold', overrides: { 2: { first_response: false, cadence: [3600], fix: false } } }).levels;
+    assert.equal(own.find((l) => l.digit === '2').text, '- 1h -');
+    assert.equal(own.find((l) => l.digit === '2').changed, true);
+    // a file of Neovim with the own values of Gold and the profile chosen there
+    const file = JSON.stringify({ sla: {}, profiles: { gold: { 1: { first_response: 3600, cadence: [7200], fix: false } }, bronze: { 1: { fix: 60 } } }, profile: 'gold' });
+    const imported = ok('sla_levels', { op: 'import', blob: 1 }, [file]);
+    assert.deepEqual(imported.profiles, { gold: { 1: { first_response: 3600, cadence: [7200], fix: false } } });
+    assert.equal(imported.profile, 'gold');
+    assert.equal(ok('sla_levels', { op: 'import', blob: 1 }, [JSON.stringify({ profile: 'bronze' })]).profile, null);
+    // the profile and the window reach the reckoning: P2 under Gold has no fix clock
+    const { params, blobs } = slaDoor(SLA.find((x) => x.mustBeOk).request);
+    const fixes = (doc) => doc.rows.filter((r) => r.digit === '2' && !r.error).map((r) => r.fix.state);
+    const sap = ok('sla', params, blobs);
+    const asGold = ok('sla', { ...params, profile: 'gold' }, blobs);
+    assert.notDeepEqual(fixes(sap), fixes(asGold));
+    assert.ok(fixes(asGold).every((s) => s === 'none'), JSON.stringify(fixes(asGold)));
+    assert.equal(call('sla', { ...params, profile: 'bronze' }, blobs).code, 'bad_request');
+    assert.equal(call('sla', { ...params, window: '10x5' }, blobs).code, 'bad_request');
+    ok('sla', { ...params, profile: 'gold', window: '24x7', overrides: { 2: { fix: 120 } } }, blobs);
+  });
+
   test('zip: its directory, safe names only, the refusals, and where a member lies', () => {
     const DATE = (2026 - 1980) * 512 + 12 * 32 + 1; // 2026-12-01
     const big = 'A'.repeat(3 * 1024 * 1024);

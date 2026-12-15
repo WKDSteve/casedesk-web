@@ -67,7 +67,8 @@ button.primary {
   color: var(--bg);
 }
 
-input[type='checkbox'] {
+input[type='checkbox'],
+input[type='radio'] {
   inline-size: 18px;
   block-size: 18px;
 }

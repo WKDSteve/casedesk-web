@@ -474,9 +474,13 @@ what is left of its budget (`PF`: the update at the pace of a product defect).
 
 *Einstellungen* (`s`) folds open above the table: the priorities shown (`1` to `4` switch them), the waiting cases
 hidden (`w`), the order (`o`: most urgent first, by priority, by company) and the name of the folder of open cases;
-below them the SLA numbers of each priority, typed and shown as in Neovim (`4h 3d/2w 6w`: first response, update
-without/with a product defect, fix; `1bd` is a business day), with *geändert* and *Zurücksetzen*, the warning threshold
-in per cent, and *sla-dashboard.json laden …* to take the file of Neovim (its numbers, threshold and view). All of it is
+below them the *SLA-Profil* the cases count by (`p`: Gold, the normal support and the default, Platinum, or SAP, SAP's
+SLAs towards Tricentis; as `:Cases sla profile` of casedesk.nvim, docs/SLA.md "Profile" there), the window of first
+response and update (`f`: each priority its own, business hours, 24x7; as `:Cases sla window`), and the SLA numbers of
+each priority of that profile, typed and shown as in Neovim (`4h 3d/2w 6w`: first response, update without/with a
+product defect, fix; `1bd` is a business day, `-` no such clock), with *geändert* and *Zurücksetzen*, the warning
+threshold in per cent, and *sla-dashboard.json laden …* to take the file of Neovim (the numbers of every profile, the
+profile chosen there for all areas, the threshold and the view). All of it is
 kept in `localStorage` as numbers and words of the view, never a case. A case that cannot be read is a row with why.
 
 **Notifications.** The title of the tab counts the cases with a clock overdue and (the others) under the warning
