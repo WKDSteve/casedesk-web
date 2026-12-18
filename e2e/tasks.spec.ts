@@ -4,7 +4,7 @@
 // does and records what it was handed. Every name and text is invented.
 
 import { expect, test, type Page } from '@playwright/test';
-import { fakeCase, idbWrites, OWN_DB, pageUrl, spyOnIndexedDb, violations, watchPage } from './page';
+import { caseRead, fakeCase, idbWrites, OWN_DB, pageUrl, spyOnIndexedDb, violations, watchPage } from './page';
 
 const CASE = {
   '.case.json': JSON.stringify({ case: '300001', title: 'Login fails after update', company: 'Beispielwerk Nord GmbH', name: 'Rick Roe', priority: 'P3' }),
@@ -64,6 +64,7 @@ async function openCase(page: Page) {
   await page.goto(pageUrl('casedesk.html'));
   await expect(page.locator('body')).toHaveAttribute('data-state', 'ready', { timeout: 30_000 });
   await page.locator('#pick').click();
+  await caseRead(page);
   await page.locator('#menubutton-case').click();
   await page.getByRole('menuitem', { name: /Assets/ }).click();
   return watch;
@@ -194,6 +195,7 @@ test('text selected in a tile of the stream goes to a checklist as a new entry, 
   await page.goto(pageUrl('casedesk.html'));
   await expect(page.locator('body')).toHaveAttribute('data-state', 'ready', { timeout: 30_000 });
   await page.locator('#pick').click();
+  await caseRead(page);
   await page.locator('#menubutton-case').click();
   await page.getByRole('menuitem', { name: /Activity Stream/ }).click();
   const body = page.locator('.tile .tile-body').first();

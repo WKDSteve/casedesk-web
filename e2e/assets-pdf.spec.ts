@@ -3,7 +3,7 @@
 // is invented (one empty page).
 
 import { expect, test } from '@playwright/test';
-import { fakeCase, pageUrl, violations, watchPage } from './page';
+import { caseRead, fakeCase, pageUrl, violations, watchPage } from './page';
 
 const PDF = [
   '%PDF-1.4',
@@ -21,6 +21,7 @@ test('a PDF of the case opens in a new tab in Chrome\'s viewer; the copy stays',
   await page.goto(pageUrl('casedesk.html'));
   await expect(page.locator('body')).toHaveAttribute('data-state', 'ready', { timeout: 30_000 });
   await page.locator('#pick').click();
+  await caseRead(page);
   await page.locator('#menubutton-case').click();
   await page.getByRole('menuitem', { name: /Assets/ }).click();
   await page.locator('#tree').getByRole('button', { name: 'report.pdf', exact: true }).click();

@@ -3,7 +3,7 @@
 // does in the document. Every name and text is invented.
 
 import { expect, test } from '@playwright/test';
-import { fakeCase, pageUrl, violations, watchPage } from './page';
+import { caseRead, fakeCase, pageUrl, violations, watchPage } from './page';
 
 const CASE = {
   'Notes.md': '# Notizen\n\n- [KB](https://e.invalid/kb/1)\n- [Zusammenfassung](Summary.md#ende)\n- [KB nochmal](https://e.invalid/kb/1)\n',
@@ -18,6 +18,7 @@ test('the side bar: the links of the file on show, a link of the document follow
   await page.goto(pageUrl('casedesk.html'));
   await expect(page.locator('body')).toHaveAttribute('data-state', 'ready', { timeout: 30_000 });
   await page.locator('#pick').click();
+  await caseRead(page);
   await page.locator('#menubutton-case').click();
   await page.getByRole('menuitem', { name: /Assets/ }).click();
   const tree = page.locator('#tree');

@@ -4,7 +4,7 @@
 // of a file in the browser's storage. Every name and text is invented.
 
 import { expect, test, type Page } from '@playwright/test';
-import { fakeCase, idbWrites, OWN_DB, pageUrl, spyOnIndexedDb, violations, watchPage } from './page';
+import { caseRead, fakeCase, idbWrites, OWN_DB, pageUrl, spyOnIndexedDb, violations, watchPage } from './page';
 // @ts-expect-error a plain JavaScript module of this repository
 import { asTree, pngOf } from '../test/office-fixtures.mjs';
 
@@ -401,6 +401,7 @@ test('writing is allowed by a click: a drop asks first, then the file lands', as
   await page.goto(pageUrl('casedesk.html'));
   await expect(page.locator('body')).toHaveAttribute('data-state', 'ready', { timeout: 30_000 });
   await page.locator('#pick').click();
+  await caseRead(page);
   await page.locator('#menubutton-case').click();
   await page.getByRole('menuitem', { name: /Assets/ }).click();
   await page.evaluate(() => {

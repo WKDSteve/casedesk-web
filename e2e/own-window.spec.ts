@@ -4,7 +4,7 @@
 // invented.
 
 import { expect, test, type Page } from '@playwright/test';
-import { fakeCase, pageUrl, violations, watchPage } from './page';
+import { caseRead, fakeCase, pageUrl, violations, watchPage } from './page';
 
 const CASE = {
   'Notes.md': '# Notizen\n\nErster Absatz.\n\n[Zusammenfassung](Summary.md)',
@@ -19,6 +19,7 @@ test('a file in a window over the view and in a tab of its own; the address of t
   await page.goto(pageUrl('casedesk.html'));
   await expect(page.locator('body')).toHaveAttribute('data-state', 'ready', { timeout: 30_000 });
   await page.locator('#pick').click();
+  await caseRead(page);
   await page.locator('#menubutton-case').click();
   await page.getByRole('menuitem', { name: /Assets/ }).click();
   await page.locator('#tab-all').click();
@@ -75,6 +76,7 @@ test('Markdown drawn or as its source: one choice for the preview and the window
   await page.goto(pageUrl('casedesk.html'));
   await expect(page.locator('body')).toHaveAttribute('data-state', 'ready', { timeout: 30_000 });
   await page.locator('#pick').click();
+  await caseRead(page);
   await page.locator('#menubutton-case').click();
   await page.getByRole('menuitem', { name: /Assets/ }).click();
   await page.locator('#tab-all').click();

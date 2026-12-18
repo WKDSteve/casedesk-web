@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { expect, test, type Page } from '@playwright/test';
 // @ts-expect-error a plain JavaScript module of this repository
 import { fixtures } from '../build/bundle.mjs';
-import { fakeCase, idbWrites, OWN_DB, pageUrl, spyOnIndexedDb, violations, watchPage } from './page';
+import { caseRead, fakeCase, idbWrites, OWN_DB, pageUrl, spyOnIndexedDb, violations, watchPage } from './page';
 // @ts-expect-error a plain JavaScript module of this repository
 import { asTree, docx, PNG, pptx, xlsx, zipOf } from '../test/office-fixtures.mjs';
 
@@ -1034,6 +1034,8 @@ const STREAM_CASE = {
 };
 
 async function openStream(page: Page) {
+  // the case is read (the menu is built when it opens, with what is known then)
+  await caseRead(page);
   await page.locator('#menubutton-case').click();
   await page.getByRole('menuitem', { name: 'Activity Stream …' }).click();
   await expect(page.locator('#tiles')).toBeVisible();
@@ -1172,6 +1174,27 @@ test('a stream without a mapping (an older case) shows its tiles and no switch; 
   await clean(page, watch);
 });
 
+test('a slow machine: the picker hands the folder over late, the stream opens all the same', async ({ page }) => {
+  await spyOnIndexedDb(page);
+  await fakeCase(page, { name: '100001-folder', tree: STREAM_CASE });
+  // as on a busy runner: the folder comes 800 ms after the click, so a menu opened at once knows no case yet
+  await page.addInitScript(() => {
+    const pick = window.showDirectoryPicker;
+    window.showDirectoryPicker = async (...args: Parameters<typeof pick>) => {
+      const handle = await pick.apply(window, args);
+      await new Promise((r) => setTimeout(r, 800));
+      return handle;
+    };
+  });
+  const watch = await watchPage(page, 'casedesk.html');
+  await page.goto(pageUrl('casedesk.html'));
+  await expect(page.locator('body')).toHaveAttribute('data-state', 'ready', { timeout: 30_000 });
+  await page.locator('#pick').click();
+  await openStream(page);
+  await expect(page.locator('#tiles .tile')).toHaveCount(2);
+  await clean(page, watch);
+});
+
 test('a case folder without Research/ has the Activity Stream item switched off', async ({ page }) => {
   await spyOnIndexedDb(page);
   await fakeCase(page, { name: '4711-folder', tree: { 'assets/a.log': 'one line' } });
@@ -1179,6 +1202,7 @@ test('a case folder without Research/ has the Activity Stream item switched off'
   await page.goto(pageUrl('casedesk.html'));
   await expect(page.locator('body')).toHaveAttribute('data-state', 'ready', { timeout: 30_000 });
   await page.locator('#pick').click();
+  await caseRead(page);
   await expect(page.locator('#to-stream')).toHaveCount(0);
   await page.locator('#menubutton-case').click();
   await expect(page.getByRole('menuitem', { name: 'Activity Stream …' })).toBeDisabled();
@@ -1234,6 +1258,7 @@ test('Word, Excel, PowerPoint and Markdown in the preview, drawn from text; an o
   await page.goto(pageUrl('casedesk.html'));
   await expect(page.locator('body')).toHaveAttribute('data-state', 'ready', { timeout: 30_000 });
   await page.locator('#pick').click();
+  await caseRead(page);
   await page.locator('#menubutton-case').click();
   await page.getByRole('menuitem', { name: /Assets/ }).click();
 

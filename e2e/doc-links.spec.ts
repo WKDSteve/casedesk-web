@@ -4,7 +4,7 @@
 // in the status line and never opened. Every name and text is invented.
 
 import { expect, test } from '@playwright/test';
-import { fakeCase, pageUrl, violations, watchPage } from './page';
+import { caseRead, fakeCase, pageUrl, violations, watchPage } from './page';
 
 const SAP = 'Cases/SAP_Support/Cases';
 const UP = '../../../../../';
@@ -99,6 +99,7 @@ test('a case picked by hand: a link within the case opens, one out of it says th
   await page.goto(pageUrl('casedesk.html'));
   await expect(page.locator('body')).toHaveAttribute('data-state', 'ready', { timeout: 30_000 });
   await page.locator('#pick').click();
+  await caseRead(page);
   await page.locator('#menubutton-case').click();
   await page.getByRole('menuitem', { name: /Assets/ }).click();
   await page.locator('#tab-all').click();

@@ -4,7 +4,7 @@
 import { existsSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import type { Page } from '@playwright/test';
+import { expect, type Page } from '@playwright/test';
 import { idbWrites, spyOnIndexedDb, violations, watchPage as watchKitPage, type IdbWrite, type Watch } from 'appkit-web/e2e';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -21,6 +21,14 @@ export function pageUrl(name: PageName): string {
 /** Watch the page from now on; the page itself is not a request. */
 export function watchPage(page: Page, name: PageName): Promise<Watch> {
   return watchKitPage(page, { pageUrl: pageUrl(name) });
+}
+
+/**
+ * Wait until the folder picked by `#pick` is read: `#where` names the case only then. The menus are built when they
+ * open, so one opened before would show the items of no case, and stay so while it is open.
+ */
+export async function caseRead(page: Page): Promise<void> {
+  await expect(page.locator('#where')).not.toBeEmpty({ timeout: 30_000 });
 }
 
 /** The one database casedesk-web may write to. */
