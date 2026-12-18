@@ -696,6 +696,69 @@ test('searching across the cases: fields as :Cases find, quiet ones as :Cases st
   for (const w of writes) for (const s of ['needle', 'Needle', 'Invented AG', 'invented']) expect(w.json).not.toContain(s);
 });
 
+test('the references of the cases: one row per target, filtered by kind, place, case and text; a place opens its file', async ({ page }) => {
+  await spyOnIndexedDb(page);
+  const doc = (v: string) => `https://docs.tricentis.com/tosca-${v}/en-us/content/settings.htm`;
+  const tree = {
+    [`${SAP}/Open/1268054/.case.json`]: JSON.stringify({ title: 'Invented one' }),
+    [`${SAP}/Open/1268054/Links.md`]: ['# Links', '', '## Docs', '', `- [Settings](${doc('2026.1')}) — what the setting does`, ''].join('\n'),
+    [`${SAP}/Open/1268054/Replies/01_Reply.md`]: 'see https://support-hub.tricentis.com/kb?id=kb_article_view&sysparm_article=KB0000042\n',
+    [`${SAP}/Open/1268054/assets/agent.log`]: 'GET https://example.test/from-assets\n',
+    [`${SAP}/Closed/1100000/.case.json`]: JSON.stringify({ title: 'Invented two' }),
+    [`${SAP}/Closed/1100000/Summary.md`]: `Read [the settings](${doc('2025.2')}) and https://example-org.atlassian.net/browse/ABC-1\n`,
+  };
+  await fakeCase(page, { name: 'WKDBook-Tricentis', tree });
+  const watch = await watchPage(page, 'casedesk.html');
+  await page.goto(pageUrl('casedesk.html'));
+  await expect(page.locator('body')).toHaveAttribute('data-state', 'ready', { timeout: 30_000 });
+  await page.locator('#pick-work').click();
+  await expect(page.locator('#recent-cases > li')).toHaveCount(2);
+
+  await page.locator('#refs-open').click();
+  await expect(page.locator('#refs-view').getByRole('heading', { level: 1 })).toHaveText('Referenzen der Fälle');
+  await expect(page).toHaveTitle('casedesk · Referenzen');
+  expect(new URL(page.url()).hash).toBe('#view=refs');
+  const count = page.locator('#refs-count');
+  const rows = page.locator('#refs-rows > li');
+  // the docs page in two versions and two cases is one row, first (most cases); nothing of assets/
+  await expect(count).toHaveText('3 von 3 Zielen');
+  await expect(rows.first().locator('summary')).toContainText('Settings');
+  await expect(rows.first().locator('summary')).toContainText('Doku · 2 Fälle · 2 Stellen · Versionen 2025.2, 2026.1');
+  await expect(page.locator('#refs-view')).not.toContainText('from-assets');
+
+  // the filters together: a kind, a place, a case, a text
+  await page.locator('#refs-kind').selectOption('kb');
+  await expect(count).toHaveText('1 von 3 Zielen');
+  await page.locator('#refs-kind').selectOption('');
+  await page.locator('#refs-place').selectOption('links');
+  await expect(count).toHaveText('1 von 3 Zielen');
+  await page.locator('#refs-place').selectOption('');
+  await page.locator('#refs-kase').selectOption('SAP/1100000');
+  await expect(count).toHaveText('2 von 3 Zielen');
+  await page.locator('#refs-text').fill('atlassian');
+  await expect(count).toHaveText('1 von 3 Zielen');
+  await page.locator('#refs-text').fill('');
+  await page.locator('#refs-kase').selectOption('');
+  await page.locator('#refs-kind').selectOption('docs');
+
+  // a row unfolds to its places: case, file, line, the purpose of Links.md; a click opens the file in its case
+  await rows.first().locator('summary').click();
+  const places = rows.first().locator('.ref-places li');
+  await expect(places).toHaveCount(2);
+  await expect(places.filter({ hasText: 'Links.md:5' })).toContainText('what the setting does');
+  await places.getByRole('button', { name: 'SAP/1100000 · Summary.md:1' }).click();
+  await expect(page.locator('#where')).toContainText('1100000');
+
+  // Back (past the case the file opened in): the view again, the filters as they were left
+  await page.goBack();
+  await expect(page).toHaveURL(/#view=case$/);
+  await page.goBack();
+  await expect(page).toHaveURL(/#view=refs$/);
+  await expect(page.locator('#refs-count')).toHaveText('1 von 3 Zielen');
+  await expect(page.locator('#refs-kind')).toHaveValue('docs');
+  await clean(page, watch);
+});
+
 /**
  * Invented cases for the fingerprints: the open case with a log, two others with an exception of that log in their
  * Markdown, six more with an error every case has, and texts that do not count (a log, Markdown below Research/sub).

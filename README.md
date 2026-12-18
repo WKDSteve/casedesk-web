@@ -132,6 +132,19 @@ The rule, the thresholds and which files are read come from casedesk.nvim's core
 `casedesk.query` uses in Neovim. What was searched for stays in the page's memory: the address and the history of the
 browser name the view only.
 
+### The references of the cases
+
+*Referenzen …* (on the start page beside *Suchen …*, and in the *Datei* menu) reads the Markdown and text files of
+every case read (not `assets/`, whose logs carry mostly `localhost` and addresses) and lists their links as
+`:Cases refs` does in Neovim: one row per target with its title (the link text, else the path of the page), its kind
+(Doku, KB, Jira, SAP, Ticket, Microsoft, Sonstige), in how many cases and how often it is written, and for a docs page
+the versions seen (pages that differ only in the version or the anchor are one row). The rows with the most cases come
+first. *Art*, *Fundort* (`Links.md`, Summary, Replies, Research, Activity, Notiz), *Fall* and a free text over title
+and URL filter together; the count says how many of all targets are left. A row unfolds to its places: case, file,
+line and, from `Links.md`, what the link is for; a click opens the file in its case. What the filters stand on stays
+in the page's memory (Back finds them as they were left); the links, kinds and groups are the core's
+(`casedesk.web.refs`). The view is packed apart in the page and unpacked the first time it opens.
+
 ### The same error messages in other cases
 
 With a log open, *Katalog → Eintrag in anderen Fällen …* (the entry under the cursor) and *Log in anderen Fällen …*
@@ -192,7 +205,8 @@ holidays of Austria), and how many working days are left. *Zahlen ansehen* (also
 *geschlossen*, *bearbeitet* and the time worked need the worklog of casedesk.nvim: *Einstellungen → Worklog-Ordner
 wählen …* picks its folder once (`worklog/` under Neovim's data folder, or `worklog.dir`). The page reads its
 `JJJJ-MM_<rechner>.jsonl` files each time it counts and keeps them in memory only. A day before the worklog's first
-line is unknown (–), never zero. The counting is casedesk.nvim's (`casedesk.web.goal`), the same as in Neovim.
+line is unknown (–), never zero. The counting is casedesk.nvim's (`casedesk.web.goal`), the same as in Neovim. The
+controls and charts of the view are packed apart in the page and unpacked the first time it opens.
 
 ### The work time
 

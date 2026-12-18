@@ -30,6 +30,14 @@ import { bundle, bundleJson, root } from './bundle.mjs';
 
 export const PART_IDS = ['worker', 'wasm', 'bundle', 'fixture'];
 export const APP_PART_IDS = ['worker', 'wasm', 'bundle'];
+/**
+ * The views casedesk.html carries packed apart, unpacked the first time they are wanted: References and Numbers
+ * (src/app/<id>.js and <id>.css). They keep the page under its budget; each is one more part of casedesk.html.
+ */
+export const LAZY_VIEWS = ['refs', 'numbers'];
+/** The id of a lazy view's part: apart from the ids of the views themselves (`#numbers`), which would hide it. */
+export const lazyPartId = (id) => `view-${id}`;
+export const CASE_PART_IDS = [...APP_PART_IDS, ...LAZY_VIEWS.map(lazyPartId)];
 export const PAGES = ['casedesk.html', 'sla.html', 'probe.html', 'engine-check.html'];
 
 /** The scripts of casedesk.html, in order: appkit-web's folder modules, then this repository's. */
@@ -274,20 +282,46 @@ export function iconLinks(svg, png) {
   ];
 }
 
+/**
+ * The part `view-<id>` of casedesk.html: a lazy view as one classic script, its style in front as `<ID>_CSS`. The build
+ * wraps it into `window.casedeskView = (ctx) => ...`: the names of its comment `global` come from main.js in `ctx`, its
+ * `const VIEW` is what it gives back. main.js unpacks it and puts it into the page as an inline script (the policy
+ * allows those, nothing is loaded).
+ */
+export function lazySource(id) {
+  const css = src('src', 'app', `${id}.css`);
+  const js = classic(src('src', 'app', `${id}.js`));
+  const names = lazyNames(id, js);
+  if (!/^const VIEW = /m.test(js)) throw new Error(`${id}.js: the "const VIEW = { ... }" it gives back is missing`);
+  return slimChecked(
+    `window.casedeskView = (ctx) => {\nconst { ${names.join(', ')} } = ctx;\nconst ${cssName(id)} = ${JSON.stringify(css)};\n${js}\nreturn VIEW;\n};`,
+    `${id}.js`,
+  );
+}
+
+const cssName = (id) => `${id.toUpperCase()}_CSS`;
+
+/** The names a lazy view takes from main.js: its comment `global`, without `<ID>_CSS` (the build puts that in). */
+export function lazyNames(id, js) {
+  const m = js.match(/^\/\* global ([^*]+)\*\//m);
+  if (!m) throw new Error(`${id}.js: the comment "global" naming what main.js hands in is missing`);
+  return m[1].split(',').map((n) => n.trim()).filter((n) => n && n !== cssName(id));
+}
+
 /** The reading copy page. */
 export function app(b) {
-  const parts = engineParts(b);
+  const parts = { ...engineParts(b), ...Object.fromEntries(LAZY_VIEWS.map((id) => [lazyPartId(id), Buffer.from(lazySource(id), 'utf8')])) };
   const css = src('src', 'app', 'app.css');
   const script = slimChecked(APP_SCRIPTS.map((p) => classic(readFileSync(join(root, ...p), 'utf8'))).join('\n;\n'), 'casedesk.html');
   const icons = iconLinks(src('src', 'app', 'favicon.svg'), readFileSync(join(root, 'src', 'app', 'icon-192.png')));
-  const build = sha([css, script, JSON.stringify(icons), ...APP_PART_IDS.map((id) => sha(parts[id]))].join('\n')).slice(0, 12);
+  const build = sha([css, script, JSON.stringify(icons), ...CASE_PART_IDS.map((id) => sha(parts[id]))].join('\n')).slice(0, 12);
   const engine = engineLabel(b);
   const js = `const PAGE = ${JSON.stringify({ build, engine, icons })};\n${script}`;
   // The text of this page is German: Intl, the translator and the screen reader go by the language of the page.
   const html = assemble({
     css,
     js,
-    partIds: APP_PART_IDS,
+    partIds: CASE_PART_IDS,
     parts,
     csp: CSP_WASM_WORKER,
     title: 'casedesk',
@@ -296,7 +330,7 @@ export function app(b) {
       `casedesk-web, the reading copy of case logs, build ${build}, ${engine}. Third-party code inside: Lua 5.4 and ` +
       'wasmoon 1.16.0 (MIT); see THIRD-PARTY-NOTICES.md',
   });
-  const problems = verifyShell(html, { partIds: APP_PART_IDS });
+  const problems = verifyShell(html, { partIds: CASE_PART_IDS });
   if (problems.length) throw new Error('casedesk: ' + problems.join('; '));
   return html;
 }

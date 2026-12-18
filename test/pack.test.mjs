@@ -10,7 +10,7 @@ import { before, describe, test } from 'node:test';
 import { LuaFactory } from 'wasmoon';
 import { CSP_WASM_WORKER, verify, verifyShell } from 'appkit-web/pack';
 import { bundle, moduleName, root, vimNames } from '../build/bundle.mjs';
-import { APP_PART_IDS, APP_SCRIPTS, classic, lex, PAGES, PART_IDS, pages, significant, slim, slimChecked, sums, iconLinks } from '../build/pack.mjs';
+import { APP_PART_IDS, APP_SCRIPTS, CASE_PART_IDS, classic, LAZY_VIEWS, lazyNames, lazySource, lex, PAGES, PART_IDS, pages, significant, slim, slimChecked, sums, iconLinks } from '../build/pack.mjs';
 import { WebEngine } from '../src/engine.js';
 
 const built = await pages();
@@ -45,7 +45,7 @@ describe('the pages', () => {
     assert.deepEqual([png.type, png.sizes], ['image/png', '192x192']);
     assert.deepEqual(Buffer.from(png.href.replace('data:image/png;base64,', ''), 'base64'), readFileSync(join(root, 'src', 'app', 'icon-192.png')));
     // The kit lets no href into the markup: the links come from the script, the shell still loads nothing.
-    assert.deepEqual(verifyShell(html, { partIds: APP_PART_IDS }), []);
+    assert.deepEqual(verifyShell(html, { partIds: CASE_PART_IDS }), []);
   });
 
   test('iconLinks makes data: URLs only, and the namespace of the SVG is no URL in the page', () => {
@@ -55,17 +55,43 @@ describe('the pages', () => {
     assert.equal(links[1].href, 'data:image/png;base64,AQI=');
   });
 
-  test('casedesk.html: a shell that loads nothing, the policy of an engine page, the three engine parts', () => {
+  test('casedesk.html: a shell that loads nothing, the policy of an engine page, the three engine parts and the view References', () => {
     const html = built['casedesk.html'];
-    assert.deepEqual(verifyShell(html, { partIds: APP_PART_IDS }), []);
+    assert.deepEqual(verifyShell(html, { partIds: CASE_PART_IDS }), []);
     assert.ok(html.includes(`content="${CSP_WASM_WORKER}"`));
-    for (const id of APP_PART_IDS) {
+    for (const id of CASE_PART_IDS) {
       assert.equal(html.split(`<script id="${id}" type="application/octet-stream">`).length, 2, id);
     }
     // no test log in the page: its logs come from the folder picked
     assert.ok(!html.includes('<script id="fixture"'));
     // the page keeps its handles in the one database of casedesk-web
     assert.match(html, /idbKeyValue\(indexedDB, 'casedesk-web'\)/);
+  });
+
+  test('the lazy views: each a factory, fed with exactly the names its comment "global" asks main.js for', () => {
+    const main = readFileSync(join(root, 'src', 'app', 'main.js'), 'utf8');
+    const calls = new Map([...main.matchAll(/lazyView\('(\w+)', \(\) => \(\{ ([^}]+) \}\)\)/g)].map((m) => [m[1], m[2].split(',').map((n) => n.trim())]));
+    assert.deepEqual([...calls.keys()].sort(), [...LAZY_VIEWS].sort(), 'main.js opens every lazy view, and only those');
+    for (const id of LAZY_VIEWS) {
+      const names = lazyNames(id, readFileSync(join(root, 'src', 'app', `${id}.js`), 'utf8'));
+      assert.deepEqual(calls.get(id), names, id);
+      const source = lazySource(id);
+      assert.match(source, /^window\.casedeskView = \(ctx\) => \{\nconst \{ h, /, id);
+      assert.ok(source.includes(`const ${id.toUpperCase()}_CSS = "/* The view `), `${id}: the style is inside`);
+      // run with the names it asks for, it gives back its view
+      const page = { casedeskView: null };
+      new Function('window', 'document', source)(page, { head: { append() {} } });
+      const view = page.casedeskView(Object.fromEntries(names.map((n) => [n, n === 'h' ? () => ({}) : undefined])));
+      assert.equal(typeof view, 'object', id);
+      assert.ok(Object.values(view).every((f) => typeof f === 'function'), `${id}: its VIEW holds functions`);
+    }
+  });
+
+  test('no element of the page takes the id of a part: getElementById would find it instead of the part', () => {
+    const sources = APP_SCRIPTS.map((p) => readFileSync(join(root, ...p), 'utf8')).concat(LAZY_VIEWS.map((id) => readFileSync(join(root, 'src', 'app', `${id}.js`), 'utf8')));
+    const ids = new Set(sources.flatMap((js) => [...js.matchAll(/\bid: '([\w-]+)'/g)].map((m) => m[1])));
+    assert.ok(ids.has('numbers') && ids.has('refs-view'), 'the scan finds the ids of the views');
+    for (const id of CASE_PART_IDS) assert.ok(!ids.has(id), `an element has the id of the part "${id}"`);
   });
 
   test('probe.html: no URL but the one of its CSP test, a policy that forbids requests', () => {

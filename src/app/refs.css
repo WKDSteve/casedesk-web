@@ -1,0 +1,52 @@
+/* The view References (src/app/refs.js): packed with it into the part `view-refs`, put into the head when it first opens. */
+.refs {
+  max-width: 980px;
+  padding: 24px 32px;
+  overflow-wrap: anywhere;
+}
+
+.refs h1 {
+  font-size: 20px;
+  margin: 0 0 8px;
+}
+
+.refs-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+}
+
+.refs-rows,
+.ref-places {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.ref {
+  border-bottom: 1px solid var(--line);
+  padding: 6px 0;
+}
+
+.ref summary {
+  cursor: pointer;
+}
+
+.ref-title {
+  font-weight: 600;
+}
+
+.ref-kind {
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 0 4px;
+}
+
+.ref-url {
+  color: var(--dim);
+  margin: 4px 0;
+}
+
+.ref-places li {
+  padding: 2px 0 2px 16px;
+}
