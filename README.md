@@ -553,7 +553,9 @@ The Lua sources come from casedesk.nvim and lib.nvim at the commits of `engine.l
   extensions and the words of the levels, `case_layout` says where cases lie below the work repo and `cases` turns the
   folders, sidecars and file times the page found into the lists of the start page (`casedesk.web.cases`),
   `stream_files` names the Activity Streams of `Research/` and their mappings and `stream_view` gives a stream's tiles,
-  its title and its AI summary, all cut at the placeholders of its mapping (`casedesk.web.stream`), `doc_view` reads a Word, Excel, PowerPoint or Markdown
+  its title and its AI summary, all cut at the placeholders of its mapping (`casedesk.web.stream`), `refs` gives the
+  links of the texts of cases with kind, place and line, grouped by target, a docs page in several versions one group
+  (`casedesk.web.refs`, the list of `:Case refs` and `:Cases refs`), `doc_view` reads a Word, Excel, PowerPoint or Markdown
   file into the document model or tables (`casedesk.office`, `casedesk.markdown`), `file_rule` names what the page
   writes (a safe and free name, the marked copy, the path in the trash and back, a new file's name and its JSON check:
   `casedesk.web.files`), `export` gives the reading copy as the Markdown file of `:Case log export` (name, heading and text:

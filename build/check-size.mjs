@@ -35,8 +35,8 @@ import { root } from './bundle.mjs';
  */
 export const BUDGET = {
   'casedesk.html': 784_000,
-  'sla.html': 486_000,
-  'engine-check.html': 436_000,
+  'sla.html': 495_000,
+  'engine-check.html': 442_000,
   'probe.html': 599_000,
 };
 

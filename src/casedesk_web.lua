@@ -1915,6 +1915,75 @@ local function stream_view(p, blobs)
   }
 end
 
+--- The references of the cases (`casedesk.web.refs`, the list `:Case refs` and `:Cases refs` show): every link of
+--- the texts handed in, with its kind and place, the groups over them (a group's `refs` are 1-based positions in
+--- `refs`) and the counts per kind and place. Each file is `{ path, blob, case? }`: `path` from the case folder,
+--- the text a blob read as a log is read (a file that is no text counts as empty), `case` a name the page chose.
+---@param p table  `{ files = { { path, blob, case? } }, snow_url_format? }`
+---@param blobs string[]
+---@return table
+local function refs_of(p, blobs)
+  if type(p) ~= "table" or type(p.files) ~= "table" then
+    bad("params.files (a list) is needed")
+  end
+  local refs = require("casedesk.web.refs")
+  local files = {}
+  for i, f in ipairs(p.files) do
+    if type(f) ~= "table" or type(f.path) ~= "string" or f.path == "" then
+      bad("params.files[" .. i .. "].path is needed")
+    end
+    files[i] = {
+      path = f.path,
+      text = blob(blobs, f.blob, f.path, true) or "",
+      case = type(f.case) == "string" and f.case or nil,
+    }
+  end
+  local r = refs.of_files(files, {
+    snow_url_format = type(p.snow_url_format) == "string" and p.snow_url_format or nil,
+  })
+  local out = {}
+  for i, ref in ipairs(r.refs) do
+    local place = ref.place
+    out[i] = {
+      url = ref.url,
+      text = ref.text or vim.NIL,
+      line = ref.line,
+      kind = ref.kind,
+      ticket = ref.ticket or vim.NIL,
+      host = ref.host,
+      place = {
+        kind = place.kind,
+        path = place.path,
+        case = place.case or vim.NIL,
+        group = place.group or vim.NIL,
+        purpose = place.purpose or vim.NIL,
+      },
+    }
+  end
+  local groups = {}
+  for i, g in ipairs(r.groups) do
+    groups[i] = {
+      key = g.key,
+      kind = g.kind,
+      url = g.url,
+      text = g.text or vim.NIL,
+      count = g.count,
+      cases = g.cases,
+      versions = g.versions,
+      refs = g.refs,
+    }
+  end
+  return {
+    kind = "casedesk-web.refs",
+    schema = M.SCHEMA,
+    refs = out,
+    groups = groups,
+    counts = r.counts,
+    kinds = refs.KINDS,
+    places = refs.PLACES,
+  }
+end
+
 --- A zip of the case (`casedesk.web.zip`): `dir` the place of its directory from the end of the file, `entries` what
 --- it holds (safe names only), `member` where the bytes of one member lie. The page reads those parts of the file and
 --- unpacks a member itself.
@@ -2820,6 +2889,7 @@ local METHODS = {
   range = range_call,
   stream_files = stream_files,
   stream_view = stream_view,
+  refs = refs_of,
   doc_view = doc_view,
   clip = clip_call,
   zip = zip_call,
