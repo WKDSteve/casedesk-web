@@ -3374,7 +3374,7 @@ async function showTime({ kind, anchor, until } = {}) {
   renderStatus();
   if (!st.worklog) {
     view.append(
-      h('p', { class: 'hint' }, 'Die Arbeitszeit kommt aus dem Worklog von casedesk.nvim: einmal seinen Ordner wählen (', nt('worklog.dir'), ', sonst ', nt('nvim-data/casedesk/worklog'), '; lässt Chrome den Ordner unter AppData nicht wählen, ', nt('worklog.dir'), ' in casedesk.nvim umstellen).'),
+      h('p', { class: 'hint' }, 'Die Arbeitszeit kommt aus dem Worklog von casedesk.nvim: einmal seinen Ordner wählen (', nt('worklog.dir'), ', sonst ', nt('stdpath("state")/casedesk/worklog'), ', mit gesetztem ', nt('XDG_STATE_HOME'), ' unter Windows ', nt('%USERPROFILE%\\.local\\state\\nvim-data\\casedesk\\worklog'), '; ohne ', nt('XDG_STATE_HOME'), ' liegt er unter AppData, und Chrome lässt ihn dort nicht wählen: dann ', nt('worklog.dir'), ' umstellen. Den genauen Ordner nennt ', nt(':checkhealth casedesk'), ', ein altes Log zieht ', nt(':Cases worklog migrate'), ' um).'),
       h('button', { type: 'button', class: 'primary', id: 'time-pick', onclick: () => chooseWorklog().then(() => showTime(timeRange)) }, 'Worklog-Ordner wählen …'),
     );
     return;
