@@ -75,7 +75,7 @@ describe('the pages', () => {
     for (const id of LAZY_VIEWS) {
       const names = lazyNames(id, readFileSync(join(root, 'src', 'app', `${id}.js`), 'utf8'));
       assert.deepEqual(calls.get(id), names, id);
-      const source = lazySource(id);
+      const source = lazySource(id, { REPORT_CHECK: 'return {}' });
       assert.match(source, /^window\.casedeskView = \(ctx\) => \{\nconst \{ h, /, id);
       assert.ok(source.includes(`const ${id.toUpperCase()}_CSS = "/* The view `), `${id}: the style is inside`);
       // run with the names it asks for, it gives back its view
@@ -84,6 +84,16 @@ describe('the pages', () => {
       const view = page.casedeskView(Object.fromEntries(names.map((n) => [n, n === 'h' ? () => ({}) : undefined])));
       assert.equal(typeof view, 'object', id);
       assert.ok(Object.values(view).every((f) => typeof f === 'function'), `${id}: its VIEW holds functions`);
+    }
+  });
+
+  test('a lazy view assigns none of the names main.js hands in: they come as constants, the assignment would throw', () => {
+    for (const id of LAZY_VIEWS) {
+      const js = readFileSync(join(root, 'src', 'app', `${id}.js`), 'utf8');
+      for (const n of lazyNames(id, js)) {
+        const at = js.match(new RegExp(`(?:^|[^.\\w$])${n.replace('$', '\\$')}\\s*(?:[-+*/]?=(?![=>])|\\+\\+|--)`, 'm'));
+        assert.equal(at, null, `${id}.js assigns ${n}`);
+      }
     }
   });
 

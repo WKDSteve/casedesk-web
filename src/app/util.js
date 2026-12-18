@@ -503,7 +503,7 @@ export function knownRefs(item) {
 // sync sends it on), so neither holds a case number, a path or a name of a file.
 
 /** The views that are an entry of the history. */
-export const NAV_VIEWS = ['start', 'area', 'search', 'refs', 'knowledge', 'numbers', 'time', 'case', 'logs', 'assets', 'stream', 'boards'];
+export const NAV_VIEWS = ['start', 'area', 'search', 'refs', 'knowledge', 'numbers', 'time', 'reports', 'case', 'logs', 'assets', 'stream', 'boards'];
 
 /** The sections of the assets view. */
 export const NAV_SECTIONS = ['assets', 'diagrams', 'all', 'trash'];
@@ -520,6 +520,7 @@ export const NAV_TITLES = {
   knowledge: 'Wissen',
   numbers: 'Zahlen',
   time: 'Arbeitszeit',
+  reports: 'Berichte',
   case: 'Fall',
   logs: 'Logs',
   assets: 'Assets',
@@ -551,6 +552,12 @@ export function readNavState(raw) {
     const anchor = /^\d{4}-\d{2}-\d{2}$/.test(raw.anchor ?? '') ? raw.anchor : null;
     const until = /^\d{4}-\d{2}-\d{2}$/.test(raw.until ?? '') ? raw.until : null;
     return { ...s, kind, ...(anchor ? { anchor } : {}), ...(kind === 'free' && until ? { until } : {}) };
+  }
+  if (raw.view === 'reports') {
+    // a year of the time reports, and maybe one of its months: no case in it
+    const year = /^\d{4}$/.test(raw.year ?? '') ? raw.year : null;
+    const month = year && /^\d{4}-\d{2}$/.test(raw.month ?? '') && raw.month.startsWith(year) ? raw.month : null;
+    return { ...s, ...(year ? { year } : {}), ...(month ? { month } : {}) };
   }
   if (raw.view === 'time') {
     // a range of days of the work time: no case in it

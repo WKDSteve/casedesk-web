@@ -132,7 +132,27 @@ export async function bundle(lock = readLock()) {
     modules[name] = readFileSync(file, 'utf8');
   }
   const fixture = gitFiles(casedeskDir, lock.casedesk_commit, [FIXTURE]).get(FIXTURE).toString('utf8');
-  return { engine: { ...lock }, entry: b.entry, shim: b.shim, modules, report: b.report, viewRequires, fixture };
+  const check = gitFiles(casedeskDir, lock.casedesk_commit, [REPORT_CHECK]).get(REPORT_CHECK).toString('utf8');
+  const reportCheck = core.stripComments(check, core.lex(check).comments);
+  return { engine: { ...lock }, entry: b.entry, shim: b.shim, modules, report: b.report, viewRequires, fixture, reportCheck };
+}
+
+/**
+ * The check of the time reports (`casedesk.web.report_check`): left out of the bundle, it would grow every page. Only
+ * casedesk.html carries it, in the part of the view Berichte (`reportCheck` of the bundle, without comments), and
+ * hands it to the door `report` the first time.
+ */
+export const REPORT_CHECK = 'lua/casedesk/web/report_check.lua';
+
+/** The invented time reports of casedesk.nvim's tests at the pinned commit: file name -> text. */
+export const REPORT_FIXTURE_DIR = 'TESTS/fixtures/zeit-report/';
+export function reportFixtures(lock = readLock()) {
+  const casedeskDir = checkout('CASEDESK_NVIM_DIR', 'casedesk.nvim');
+  const out = {};
+  for (const [path, bytes] of gitFiles(casedeskDir, lock.casedesk_commit, [REPORT_FIXTURE_DIR])) {
+    out[path.slice(REPORT_FIXTURE_DIR.length)] = bytes.toString('utf8');
+  }
+  return out;
 }
 
 /** The invented logs of casedesk.nvim's tests at the pinned commit: file name -> text. */

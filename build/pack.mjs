@@ -31,10 +31,16 @@ import { bundle, bundleJson, root } from './bundle.mjs';
 export const PART_IDS = ['worker', 'wasm', 'bundle', 'fixture'];
 export const APP_PART_IDS = ['worker', 'wasm', 'bundle'];
 /**
- * The views casedesk.html carries packed apart, unpacked the first time they are wanted: References and Numbers
- * (src/app/<id>.js and <id>.css). They keep the page under its budget; each is one more part of casedesk.html.
+ * The views casedesk.html carries packed apart, unpacked the first time they are wanted: References, Numbers,
+ * Arbeitszeit and Berichte (src/app/<id>.js and <id>.css). They keep the page under its budget; each is one more
+ * part of casedesk.html.
  */
-export const LAZY_VIEWS = ['refs', 'numbers'];
+export const LAZY_VIEWS = ['refs', 'numbers', 'time', 'reports'];
+/**
+ * What the build puts into a lazy view beside its style, from the bundle: the view Berichte carries the check of the
+ * time reports (casedesk.web.report_check), which no other page needs and the bundle leaves out.
+ */
+export const LAZY_BUILD_NAMES = { reports: ['REPORT_CHECK'] };
 /** The id of a lazy view's part: apart from the ids of the views themselves (`#numbers`), which would hide it. */
 export const lazyPartId = (id) => `view-${id}`;
 export const CASE_PART_IDS = [...APP_PART_IDS, ...LAZY_VIEWS.map(lazyPartId)];
@@ -288,29 +294,33 @@ export function iconLinks(svg, png) {
  * `const VIEW` is what it gives back. main.js unpacks it and puts it into the page as an inline script (the policy
  * allows those, nothing is loaded).
  */
-export function lazySource(id) {
+export function lazySource(id, built = {}) {
   const css = src('src', 'app', `${id}.css`);
   const js = classic(src('src', 'app', `${id}.js`));
   const names = lazyNames(id, js);
   if (!/^const VIEW = /m.test(js)) throw new Error(`${id}.js: the "const VIEW = { ... }" it gives back is missing`);
+  const consts = (LAZY_BUILD_NAMES[id] ?? []).map((n) => {
+    if (typeof built[n] !== 'string') throw new Error(`${id}.js: the build has no ${n} for it`);
+    return `const ${n} = ${JSON.stringify(built[n])};\n`;
+  });
   return slimChecked(
-    `window.casedeskView = (ctx) => {\nconst { ${names.join(', ')} } = ctx;\nconst ${cssName(id)} = ${JSON.stringify(css)};\n${js}\nreturn VIEW;\n};`,
+    `window.casedeskView = (ctx) => {\nconst { ${names.join(', ')} } = ctx;\nconst ${cssName(id)} = ${JSON.stringify(css)};\n${consts.join('')}${js}\nreturn VIEW;\n};`,
     `${id}.js`,
   );
 }
 
 const cssName = (id) => `${id.toUpperCase()}_CSS`;
 
-/** The names a lazy view takes from main.js: its comment `global`, without `<ID>_CSS` (the build puts that in). */
+/** The names a lazy view takes from main.js: its comment `global`, but `<ID>_CSS` and LAZY_BUILD_NAMES. */
 export function lazyNames(id, js) {
   const m = js.match(/^\/\* global ([^*]+)\*\//m);
   if (!m) throw new Error(`${id}.js: the comment "global" naming what main.js hands in is missing`);
-  return m[1].split(',').map((n) => n.trim()).filter((n) => n && n !== cssName(id));
+  return m[1].split(',').map((n) => n.trim()).filter((n) => n && n !== cssName(id) && !(LAZY_BUILD_NAMES[id] ?? []).includes(n));
 }
 
 /** The reading copy page. */
 export function app(b) {
-  const parts = { ...engineParts(b), ...Object.fromEntries(LAZY_VIEWS.map((id) => [lazyPartId(id), Buffer.from(lazySource(id), 'utf8')])) };
+  const parts = { ...engineParts(b), ...Object.fromEntries(LAZY_VIEWS.map((id) => [lazyPartId(id), Buffer.from(lazySource(id, { REPORT_CHECK: b.reportCheck }), 'utf8')])) };
   const css = src('src', 'app', 'app.css');
   const script = slimChecked(APP_SCRIPTS.map((p) => classic(readFileSync(join(root, ...p), 'utf8'))).join('\n;\n'), 'casedesk.html');
   const icons = iconLinks(src('src', 'app', 'favicon.svg'), readFileSync(join(root, 'src', 'app', 'icon-192.png')));

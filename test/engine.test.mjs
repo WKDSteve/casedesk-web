@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import { LuaFactory } from 'wasmoon';
-import { bundle, fixtures, root, slaRequests } from '../build/bundle.mjs';
+import { bundle, fixtures, reportFixtures, root, slaRequests } from '../build/bundle.mjs';
 import { slaDoor } from './sla-fixtures.mjs';
 import { WebEngine } from '../src/engine.js';
 
@@ -1204,6 +1204,36 @@ describe('the door in wasmoon', () => {
     assert.equal(call('refs', { files: [{ blob: 1 }] }, ['x']).code, 'bad_request');
   });
 
+  test('report: the check of casedesk.nvim handed over once, then a month and a year whole, a wrong one with its reasons', () => {
+    const rf = reportFixtures();
+    const month = rf['2026-12.json'];
+    const year = rf['jahr.json'];
+    // without the check the door refuses, it does not guess
+    const none = call('report', { text: 1 }, [month]);
+    assert.equal(none.code, 'bad_request');
+    assert.match(none.doc.message ?? JSON.stringify(none.doc), /report_check is not loaded/);
+    const m = ok('report', { text: 1, check: 2 }, [month, b.reportCheck]);
+    assert.deepEqual(m, { kind: 'casedesk-web.report', schema: m.schema, valid: true, errors: list(m.errors), format: 'zeit-report/1' });
+    assert.equal(list(m.errors).length, 0);
+    // handed over once: later calls need no check
+    assert.equal(ok('report', { text: 1 }, [year]).valid, true);
+    assert.equal(ok('report', { text: 1 }, [year]).format, 'zeit-jahr/1');
+    const wrong = JSON.parse(month);
+    wrong.format = 'zeit-report/2';
+    const v2 = ok('report', { text: 1 }, [JSON.stringify(wrong)]);
+    assert.equal(v2.valid, false);
+    assert.equal(v2.format, 'zeit-report/2');
+    assert.ok(v2.errors.length > 0, 'a reason');
+    const titled = JSON.parse(month);
+    titled.days[0].cases[0].title = 'An invented title';
+    const t = ok('report', { text: 1 }, [JSON.stringify(titled)]);
+    assert.equal(t.valid, false);
+    assert.ok(t.errors.some((e) => e.includes('title')), JSON.stringify(t.errors));
+    assert.deepEqual(ok('report', { text: 1 }, ['not json']).errors, ['the file is no JSON object']);
+    assert.equal(ok('report', { text: 1 }, ['[1, 2]']).valid, false);
+    assert.equal(call('report', {}).code, 'bad_request');
+  });
+
   test('doc_view, Word: the document model from deflated parts; the picture lies where the core says', () => {
     const doc = ok('doc_view', { name: 'Invented.docx', blob: 1 }, [DOCX]);
     assert.equal(doc.kind, 'casedesk-web.doc_view');
@@ -1573,6 +1603,7 @@ function scenario() {
   calls.push({ method: 'stream_files', params: { names: ['01_ActivityStream.md', '01_ActivityStream.mapping.md'] } });
   calls.push({ method: 'stream_view', params: { stream: 1, mapping: 2 }, blobs: [STREAM, MAPPING] });
   calls.push({ method: 'refs', params: REFS.params, blobs: REFS.blobs });
+  calls.push({ method: 'report', params: { text: 1, check: 2 }, blobs: [reportFixtures()['2026-12.json'], b.reportCheck] });
   calls.push({ method: 'file_rule', params: { op: 'new', name: 'Notiz', kind: 'markdown', taken: ['Notiz.md', 'notiz-2.md'] } });
   calls.push({ method: 'file_rule', params: { op: 'trash', path: 'assets/a b/c.txt' } });
   calls.push({ method: 'catalog_entry', params: { blob: 1, entry: { pattern: '^Unknown mobile %w+', title: 'Mobile: unknown', links: ['case:1'] }, added: '2026-12-05' }, blobs: [CATALOG] });

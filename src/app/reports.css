@@ -1,0 +1,85 @@
+/* The view Berichte (src/app/reports.js): packed with it into the part `view-reports`. */
+
+/* its own frame, not `.numbers`: main.js draws a `.numbers` view again as the numbers when the cases come in */
+.reports-view {
+  padding: 0.75rem 1rem;
+  overflow: auto;
+}
+
+.reports-folder,
+.reports-nav {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.report-running {
+  color: var(--dim);
+  font-weight: normal;
+}
+
+.report-summary {
+  font-weight: 600;
+}
+
+/* a table that scrolls on its own: the region takes the keyboard, the head and the first column stay */
+.report-box {
+  overflow: auto;
+  max-inline-size: 100%;
+  max-block-size: min(70vh, 640px);
+  margin-block: 0.5rem 1rem;
+}
+
+.report-table {
+  border-collapse: separate;
+  border-spacing: 0;
+}
+
+.report-table caption {
+  text-align: start;
+  font-weight: 600;
+}
+
+.report-table th,
+.report-table td {
+  padding: 0.15rem 0.6rem;
+  border-block-end: 1px solid var(--line);
+  text-align: start;
+  background: var(--bg);
+}
+
+.report-table thead th {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 1;
+}
+
+.report-table tbody th {
+  position: sticky;
+  inset-inline-start: 0;
+}
+
+.report-table .num {
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.report-table tr.report-case th {
+  padding-inline-start: 1.6rem;
+  font-weight: normal;
+}
+
+.report-table tr.report-case td {
+  color: var(--dim);
+}
+
+.report-table tr.running th {
+  font-style: italic;
+}
+
+.report-refused {
+  padding: 0.5rem 0.75rem;
+  border-inline-start: 4px solid var(--error);
+}

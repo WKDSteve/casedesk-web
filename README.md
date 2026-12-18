@@ -206,7 +206,23 @@ holidays of Austria), and how many working days are left. *Zahlen ansehen* (also
 wählen …* picks its folder once (`worklog/` under Neovim's data folder, or `worklog.dir`). The page reads its
 `JJJJ-MM_<rechner>.jsonl` files each time it counts and keeps them in memory only. A day before the worklog's first
 line is unknown (–), never zero. The counting is casedesk.nvim's (`casedesk.web.goal`), the same as in Neovim. The
-controls and charts of the view are packed apart in the page and unpacked the first time it opens.
+controls and charts of the view are packed apart in the page and unpacked the first time it opens, like the view of the
+work time below.
+
+### The time reports
+
+*Datei → Berichte …* shows the time reports casedesk.nvim writes (`:Cases report month`, `:Cases report year`, format
+and rules in casedesk.nvim's `docs/zeit-report.md`). Their folder is picked once and kept like the worklog folder: the
+report folder (`Zeit/REPORTS` of the vault, a folder per year in it) or one year folder. A year shows its months as
+`jahr.json` has them: the time of the worklog, of the calendar and booked in ServiceNow side by side with the
+difference (calendar minus booked), the cases taken on, worked and closed and the time per case; a month still running
+says *läuft bis* its last day. A month opens to its days, each with its cases (`<Bereich>/<Nummer>` only), the same
+three times and the difference, the sums by type and category and how complete each source is. Unknown is a dash, never
+zero, and none of the three times counts as the right one: booked time is an approximation (it counts on the day of the
+booking). The page computes nothing: each file is checked by the core (door `report`, `casedesk.web.report_check`) and
+one that is not a whole report of a known version is refused with the reasons, never shown in part. The view and the
+check are packed apart in the page and unpacked the first time it opens; the reports stay in memory, only the folder's
+handle is kept.
 
 ### The work time
 
@@ -569,7 +585,8 @@ The Lua sources come from casedesk.nvim and lib.nvim at the commits of `engine.l
   `stream_files` names the Activity Streams of `Research/` and their mappings and `stream_view` gives a stream's tiles,
   its title and its AI summary, all cut at the placeholders of its mapping (`casedesk.web.stream`), `refs` gives the
   links of the texts of cases with kind, place and line, grouped by target, a docs page in several versions one group
-  (`casedesk.web.refs`, the list of `:Case refs` and `:Cases refs`), `doc_view` reads a Word, Excel, PowerPoint or Markdown
+  (`casedesk.web.refs`, the list of `:Case refs` and `:Cases refs`), `report` checks a time report or year file with
+  the core's check, handed over by the page the first time (`casedesk.web.report_check`), `doc_view` reads a Word, Excel, PowerPoint or Markdown
   file into the document model or tables (`casedesk.office`, `casedesk.markdown`), `file_rule` names what the page
   writes (a safe and free name, the marked copy, the path in the trash and back, a new file's name and its JSON check:
   `casedesk.web.files`), `export` gives the reading copy as the Markdown file of `:Case log export` (name, heading and text:

@@ -1984,6 +1984,51 @@ local function refs_of(p, blobs)
   }
 end
 
+--- A time report or year file of casedesk.nvim (`docs/zeit-report.md`, `zeit-report/1`, `zeit-jahr/1`), checked by
+--- the core: op `report` of `casedesk.web.api` with `casedesk.web.report_check`. The check is not in the bundle (it
+--- would grow every page): the page hands its source over as the blob `check`, the first time it is needed, and the
+--- door puts it into `package.preload`. A file that is no JSON object is invalid with that reason, not a failed call.
+---@param p table  `{ text, check? }`: the blobs of the file and of the check's source
+---@param blobs string[]
+---@return table  `{ kind, schema, valid, errors, format }`
+local function report_of(p, blobs)
+  if type(p) ~= "table" then
+    bad("params (a table) are needed")
+  end
+  local api = require("casedesk.web.api")
+  local name = api.CHECK_MODULE
+  if p.check ~= nil and package.preload[name] == nil and package.loaded[name] == nil then
+    local chunk, err = load(blob(blobs, p.check, "check"), "@" .. name, "t")
+    if not chunk then
+      bad("check: " .. tostring(err))
+    end
+    package.preload[name] = function(...)
+      return chunk(...)
+    end
+  end
+  local text = blob(blobs, p.text, "text")
+  local out = { kind = "casedesk-web.report", schema = M.SCHEMA }
+  local okd, doc = pcall(vim.json.decode, text)
+  if not okd or type(doc) ~= "table" then
+    out.valid, out.errors, out.format = false, { "the file is no JSON object" }, vim.NIL
+    return out
+  end
+  -- the text itself goes in as `doc`: a JSON object, so the request is one; the core reads it as Neovim does
+  local answer = vim.json.decode(api.call('{"op":"report","doc":' .. text .. "}"))
+  if answer.ok ~= true then
+    -- the check not handed over, or a doc the core cannot take: the page sent what it should not
+    bad(tostring(answer.error))
+  end
+  local r = answer.result
+  out.valid = r.valid == true
+  out.errors = {}
+  for i, e in ipairs(type(r.errors) == "table" and r.errors or {}) do
+    out.errors[i] = tostring(e)
+  end
+  out.format = type(r.format) == "string" and r.format or vim.NIL
+  return out
+end
+
 --- A zip of the case (`casedesk.web.zip`): `dir` the place of its directory from the end of the file, `entries` what
 --- it holds (safe names only), `member` where the bytes of one member lie. The page reads those parts of the file and
 --- unpacks a member itself.
@@ -2890,6 +2935,7 @@ local METHODS = {
   stream_files = stream_files,
   stream_view = stream_view,
   refs = refs_of,
+  report = report_of,
   doc_view = doc_view,
   clip = clip_call,
   zip = zip_call,
