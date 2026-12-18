@@ -59,6 +59,10 @@ jobs:
           DISABLE_TELEMETRY: '1'
         run: pnpm exec modern-web-guidance legacy-scan src --json
 
+      # Gate: every CSS feature of src/ against the browser target of .mwgrc (Biome useBaseline), and its probe
+      - name: Baseline lint
+        run: pnpm lint:css
+
       # engine.lock is read by the build's own reader, not by a second one here
       - name: Engine commits from engine.lock
         id: engine

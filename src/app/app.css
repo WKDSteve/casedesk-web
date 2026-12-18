@@ -59,6 +59,7 @@ button {
   padding: 2px 8px;
   background: var(--panel);
   border-bottom: 1px solid var(--line);
+  -webkit-user-select: none;
   user-select: none;
 }
 
@@ -235,8 +236,14 @@ button {
 .picker h1 {
   font-size: 20px;
   margin: 0 0 8px;
-  text-wrap: balance;
   overflow-wrap: anywhere;
+}
+
+@supports (text-wrap: balance) {
+  .start h1,
+  .picker h1 {
+    text-wrap: balance;
+  }
 }
 
 .hint {
@@ -300,8 +307,13 @@ button {
 .stream h1 {
   font-size: 20px;
   margin: 0 0 8px;
-  text-wrap: balance;
   overflow-wrap: anywhere;
+}
+
+@supports (text-wrap: balance) {
+  .stream h1 {
+    text-wrap: balance;
+  }
 }
 
 .stream-bar {
@@ -320,8 +332,13 @@ button {
 }
 
 .switch input {
-  accent-color: var(--accent);
   margin: 0;
+}
+
+@supports (accent-color: inherit) {
+  .switch input {
+    accent-color: var(--accent);
+  }
 }
 
 .switch input:focus-visible {
@@ -442,7 +459,12 @@ mark.plain {
 
 .cases progress {
   inline-size: min(100%, 360px);
-  accent-color: var(--accent);
+}
+
+@supports (accent-color: inherit) {
+  .cases progress {
+    accent-color: var(--accent);
+  }
 }
 
 .cases .buttons {
@@ -653,7 +675,12 @@ mark.plain {
 .caselist h1 {
   font-size: 20px;
   margin: 0 0 8px;
-  text-wrap: balance;
+}
+
+@supports (text-wrap: balance) {
+  .caselist h1 {
+    text-wrap: balance;
+  }
 }
 
 .case-list {
@@ -848,12 +875,17 @@ table.logs td.size {
 /* ── side bar ── */
 
 .sidebar h2 {
-  text-wrap: balance;
   font-size: 13px;
   margin: 4px 0 8px;
   text-transform: uppercase;
   letter-spacing: 0.04em;
   color: var(--dim);
+}
+
+@supports (text-wrap: balance) {
+  .sidebar h2 {
+    text-wrap: balance;
+  }
 }
 
 .group {
@@ -1004,8 +1036,13 @@ table.logs td.size {
   margin: 0;
   flex: 1;
   min-width: 0;
-  text-wrap: balance;
   overflow-wrap: anywhere;
+}
+
+@supports (text-wrap: balance) {
+  .dialog-head h2 {
+    text-wrap: balance;
+  }
 }
 
 .dialog .close {
@@ -1382,7 +1419,12 @@ kbd {
 
 .doc-body .doc-h {
   margin: 14px 0 6px;
-  text-wrap: balance;
+}
+
+@supports (text-wrap: balance) {
+  .doc-body .doc-h {
+    text-wrap: balance;
+  }
 }
 
 .doc-body blockquote {
@@ -1560,7 +1602,12 @@ kbd {
   border: 1px solid var(--line);
   border-radius: 4px;
   padding: 6px 8px;
-  resize: vertical;
+}
+
+@supports (resize: vertical) {
+  .new-file textarea {
+    resize: vertical;
+  }
 }
 
 /* ── zoom of a picture ── */
@@ -1602,6 +1649,7 @@ kbd {
   max-width: none;
   border: 0;
   transform-origin: 0 0;
+  -webkit-user-select: none;
   user-select: none;
 }
 

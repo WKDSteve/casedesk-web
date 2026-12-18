@@ -14,7 +14,7 @@ casedesk.nvim running in wasmoon (Lua 5.4 in WebAssembly). See [README.md](READM
   not in the page.
 - Never put a log, a line of it, a case file or the catalog's text into browser storage (IndexedDB holds handles,
   `localStorage` the view settings).
-- Checks (see README, *Building and testing*): `pnpm build`, `node build/pack.mjs --check`, `node build/check-size.mjs` (the size budget of each page; a change that
+- Checks (see README, *Building and testing*): `pnpm build`, `pnpm lint:css` (Biome useBaseline against `.mwgrc`; a feature outside the target goes behind `@supports` or, with its fallback next to it, into `biome.jsonc`), `node build/pack.mjs --check`, `node build/check-size.mjs` (the size budget of each page; a change that
   outgrows it raises `BUDGET` on purpose and says why in its commit), `node build/check-control-chars.mjs`,
   `pnpm test` (`CASEDESK_WEB_COMPARE=1` makes a missing nvim an error), `pnpm e2e`;
   the CI (`.github/workflows/ci.yml`, on a push to `main`) runs all of them with the checkouts at `engine.lock`.

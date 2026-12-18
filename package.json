@@ -7,6 +7,7 @@
   "license": "MIT",
   "scripts": {
     "build": "node build/pack.mjs",
+    "lint:css": "biome lint && node --test lint/baseline.test.mjs",
     "test": "node --test \"test/*.test.mjs\"",
     "e2e": "playwright test"
   },
@@ -21,6 +22,7 @@
     "wasmoon": "1.16.0"
   },
   "devDependencies": {
+    "@biomejs/biome": "2.6.10",
     "@playwright/test": "^1.63.0",
     "modern-web-guidance": "1.0.0",
     "playwright-core": "1.65.0"
