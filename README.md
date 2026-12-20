@@ -234,7 +234,10 @@ report folder (`Zeit/REPORTS` of the vault, a folder per year in it) or one year
 `jahr.json` has them: the time of the worklog, of the calendar and booked in ServiceNow side by side with the
 difference (calendar minus booked), the cases taken on, worked and closed and the time per case; a month still running
 says *läuft bis* its last day. A month opens to its days, each with its cases (`<Bereich>/<Nummer>` only), the same
-three times and the difference, the sums by type and category and how complete each source is. Unknown is a dash, never
+three times and the difference, the sums by type and category and how complete each source is. A difference the core
+marks as over the report's threshold (`over`, the threshold in `thresholds.diff_min`) is shown with an `!` (and the word
+for a screen reader) on the day, the case, the month and the sum, with a note above the table naming the threshold; the
+page only reads these fields, a report without them has no note and no mark. Unknown is a dash, never
 zero, and none of the three times counts as the right one: booked time is an approximation (it counts on the day of the
 booking). The page computes nothing: each file is checked by the core (door `report`, `casedesk.web.report_check`) and
 one that is not a whole report of a known version is refused with the reasons, never shown in part. The view and the

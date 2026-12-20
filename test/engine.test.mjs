@@ -1244,6 +1244,23 @@ describe('the door in wasmoon', () => {
     const t = ok('report', { text: 1 }, [JSON.stringify(titled)]);
     assert.equal(t.valid, false);
     assert.ok(t.errors.some((e) => e.includes('title')), JSON.stringify(t.errors));
+    // the threshold and the mark: `over` at its place is whole; a wrong one, or one without `thresholds`, is refused
+    const marked = JSON.parse(month);
+    assert.equal(marked.thresholds.diff_min, 30);
+    assert.equal(marked.days[0].over, true);
+    assert.equal(ok('report', { text: 1 }, [JSON.stringify(marked)]).valid, true);
+    const wrongOver = JSON.parse(month);
+    wrongOver.days[0].cases[0].over = true; // diff 30 is on the threshold, not over it
+    const wo = ok('report', { text: 1 }, [JSON.stringify(wrongOver)]);
+    assert.equal(wo.valid, false);
+    assert.ok(wo.errors.some((e) => e.includes('over')), JSON.stringify(wo.errors));
+    const noThreshold = JSON.parse(month);
+    delete noThreshold.thresholds;
+    assert.equal(ok('report', { text: 1 }, [JSON.stringify(noThreshold)]).valid, false);
+    const old = JSON.parse(month);
+    delete old.thresholds;
+    for (const x of [old.totals, ...old.days, ...old.days.flatMap((d) => d.cases)]) delete x.over;
+    assert.equal(ok('report', { text: 1 }, [JSON.stringify(old)]).valid, true);
     assert.deepEqual(ok('report', { text: 1 }, ['not json']).errors, ['the file is no JSON object']);
     assert.equal(ok('report', { text: 1 }, ['[1, 2]']).valid, false);
     assert.equal(call('report', {}).code, 'bad_request');

@@ -135,7 +135,23 @@ function tableBox(id, caption, head, rows) {
   );
 }
 
-const timeCells = (t) => [h('td', { class: 'num' }, minText(t?.worklog_min)), h('td', { class: 'num' }, minText(t?.calendar_min)), h('td', { class: 'num' }, minText(t?.booked_min)), h('td', { class: 'num' }, diffText(t?.diff_min))];
+/**
+ * The mark of a difference over the threshold: the core's `over` is read, nothing is computed. Text, not colour alone:
+ * an `!` with the word for a screen reader and the threshold in its title.
+ */
+const overMark = (t, thresholds) =>
+  t?.over === true ? h('span', { class: 'report-over', title: typeof thresholds?.diff_min === 'number' ? `Abweichung: mehr als ${thresholds.diff_min} min Differenz` : 'Abweichung' }, h('span', { class: 'report-over-word' }, 'Abweichung '), '!') : null;
+/** The note over a table what the mark means; none for a report without a threshold. */
+const overHint = (thresholds) =>
+  typeof thresholds?.diff_min === 'number'
+    ? h('p', { class: 'hint small report-over-hint' }, h('span', { class: 'report-over' }, '!'), ` Abweichung: mehr als ${thresholds.diff_min} min Differenz (zu wenig oder zu viel gebucht).`)
+    : null;
+const timeCells = (t, thresholds) => [
+  h('td', { class: 'num' }, minText(t?.worklog_min)),
+  h('td', { class: 'num' }, minText(t?.calendar_min)),
+  h('td', { class: 'num' }, minText(t?.booked_min)),
+  h('td', { class: `num${t?.over === true ? ' over' : ''}` }, overMark(t, thresholds), diffText(t?.diff_min)),
+];
 const TIME_HEAD = ['Worklog', 'Kalender', 'Gebucht', 'Differenz'];
 
 function yearBody(doc, months, open) {
@@ -146,7 +162,7 @@ function yearBody(doc, months, open) {
       'tr',
       { class: running ? 'running' : '' },
       h('th', { scope: 'row' }, months.has(m.month) ? h('button', { type: 'button', class: 'link', onclick: () => open(m.month) }, ...label) : label),
-      timeCells(m.totals),
+      timeCells(m.totals, m.thresholds),
       h('td', { class: 'num' }, countText(m.cases?.accepted)),
       h('td', { class: 'num' }, countText(m.cases?.worked)),
       h('td', { class: 'num' }, countText(m.cases?.closed)),
@@ -154,6 +170,7 @@ function yearBody(doc, months, open) {
     );
   });
   return [
+    overHint(list(doc.months).find((m) => typeof m.thresholds?.diff_min === 'number')?.thresholds),
     tableBox('report-year', `Monate ${doc.year}`, ['Monat', ...TIME_HEAD, 'Angenommen', 'Bearbeitet', 'Geschlossen', 'Schnitt je Fall'], rows),
     h('p', { class: 'hint small' }, BOOKED_HINT),
   ];
@@ -166,13 +183,13 @@ function monthBody(doc) {
     return `${word}: ${state}${k === 'booked' && s?.through ? ` (bis ${formatDay(s.through)})` : ''}`;
   });
   const t = doc.totals ?? {};
-  const summary = h('p', { class: 'report-summary', id: 'report-summary' }, `Worklog ${minText(t.worklog_min)} · Kalender ${minText(t.calendar_min)} · Gebucht ${minText(t.booked_min)} · Differenz ${diffText(t.diff_min)}`);
+  const summary = h('p', { class: 'report-summary', id: 'report-summary' }, `Worklog ${minText(t.worklog_min)} · Kalender ${minText(t.calendar_min)} · Gebucht ${minText(t.booked_min)} · Differenz ${diffText(t.diff_min)}`, t.over === true ? h('span', { id: 'report-summary-over' }, ' ', overMark(t, doc.thresholds)) : null);
   const c = doc.cases ?? {};
   const cases = h('p', {}, `Fälle: angenommen ${countText(c.accepted)} · bearbeitet ${countText(c.worked)} · geschlossen ${countText(c.closed)} · Schnitt je Fall ${minText(c.avg_min_per_case)}`);
   const dayRows = [];
   for (const d of list(doc.days)) {
-    dayRows.push(h('tr', { class: 'report-day' }, h('th', { scope: 'row' }, formatDay(d.date)), timeCells(d)));
-    for (const k of list(d.cases)) dayRows.push(h('tr', { class: 'report-case' }, h('th', { scope: 'row', translate: 'no' }, k.case), timeCells(k)));
+    dayRows.push(h('tr', { class: 'report-day' }, h('th', { scope: 'row' }, formatDay(d.date)), timeCells(d, doc.thresholds)));
+    for (const k of list(d.cases)) dayRows.push(h('tr', { class: 'report-case' }, h('th', { scope: 'row', translate: 'no' }, k.case), timeCells(k, doc.thresholds)));
   }
   const split = (title, id, obj) => {
     const entries = Object.entries(obj ?? {});
@@ -184,6 +201,7 @@ function monthBody(doc) {
     cases,
     h('p', { class: 'hint small' }, `Quellen: ${sources.join(' · ')}.`),
     h('p', { class: 'hint small' }, BOOKED_HINT),
+    overHint(doc.thresholds),
     tableBox('report-days', 'Tage und Fälle: die drei Zeiten nebeneinander, Differenz = Kalender − gebucht', ['Tag / Fall', ...TIME_HEAD], dayRows),
     split('Je Zeit-Typ', 'report-types', t.by_type),
     split('Je Kategorie', 'report-categories', t.by_category),

@@ -83,3 +83,23 @@
   padding: 0.5rem 0.75rem;
   border-inline-start: 4px solid var(--error);
 }
+
+/* a difference over the threshold: bold and in the error colour, and an `!` (the word is for a screen reader) */
+.report-table td.over {
+  color: var(--error);
+  font-weight: 600;
+}
+
+.report-over {
+  color: var(--error);
+  font-weight: 700;
+}
+
+.report-over-word {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

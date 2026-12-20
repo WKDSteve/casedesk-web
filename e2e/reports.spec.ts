@@ -51,23 +51,29 @@ test('the time reports: the folder picked once, the year by month, a month by da
   await expect(page.locator('#report-title')).toHaveText('Jahr 2026');
   const rows = page.locator('#report-year tbody tr');
   await expect(rows).toHaveCount(2);
-  await expect(rows.nth(0).locator('th, td')).toHaveText(['November 2026', '130:00', '151:40', '140:00', '+11:40', '28', '31', '26', '4:54']);
+  await expect(rows.nth(0).locator('th, td')).toHaveText(['November 2026', '130:00', '151:40', '140:00', 'Abweichung !+11:40', '28', '31', '26', '4:54']);
   await expect(rows.nth(1).locator('th')).toHaveText('Dezember 2026 läuft bis 17.12.2026');
-  await expect(rows.nth(1).locator('td')).toHaveText(['9:52', '10:30', '9:55', '+0:35', '21', '24', '19', '0:26']);
+  await expect(rows.nth(1).locator('td')).toHaveText(['9:52', '10:30', '9:55', 'Abweichung !+0:35', '21', '24', '19', '0:26']);
   await expect(page.locator('#reports-view')).toContainText('nur eine Annäherung');
+  await expect(page.locator('.report-over-hint')).toHaveText('! Abweichung: mehr als 30 min Differenz (zu wenig oder zu viel gebucht).');
   // the table scrolls in a region the keyboard reaches, named by its caption
   await expect(page.getByRole('region', { name: 'Monate 2026' })).toHaveAttribute('tabindex', '0');
 
   // a month: the days, under each its cases, the three times side by side and the difference; `null` is a dash
   await rows.nth(1).getByRole('button').click();
   await expect(page.locator('#report-title')).toHaveText('Dezember 2026 läuft bis 17.12.2026');
-  await expect(page.locator('#report-summary')).toHaveText('Worklog 9:52 · Kalender 10:30 · Gebucht 9:55 · Differenz +0:35');
+  await expect(page.locator('#report-summary')).toHaveText('Worklog 9:52 · Kalender 10:30 · Gebucht 9:55 · Differenz +0:35 Abweichung !');
   const days = page.locator('#report-days tbody tr');
   await expect(days).toHaveCount(5);
-  await expect(days.nth(0).locator('th, td')).toHaveText(['14.12.2026', '5:12', '5:30', '4:45', '+0:45']);
+  await expect(days.nth(0).locator('th, td')).toHaveText(['14.12.2026', '5:12', '5:30', '4:45', 'Abweichung !+0:45']);
   await expect(days.nth(1).locator('th, td')).toHaveText(['CS/592041', '1:35', '1:50', '1:20', '+0:30']);
   await expect(days.nth(2).locator('th, td')).toHaveText(['SAP/1705737', '0:40', '–', '–', '–']);
   await expect(days.nth(3).locator('td').last()).toHaveText('−0:10');
+  // the marks are the core's `over`: the day over the threshold, its case on the threshold and the others are not marked
+  await expect(page.locator('#report-days .report-over')).toHaveCount(1);
+  await expect(days.nth(0).locator('td.over .report-over')).toHaveAttribute('title', 'Abweichung: mehr als 30 min Differenz');
+  await expect(days.nth(1).locator('td.over')).toHaveCount(0);
+  await expect(page.locator('.report-over-hint')).toHaveText('! Abweichung: mehr als 30 min Differenz (zu wenig oder zu viel gebucht).');
   await expect(page.locator('#reports-view')).toContainText('Gebucht: nur zum Teil (bis 17.12.2026)');
   await expect(page.locator('#report-types tbody tr')).toHaveCount(2);
 
@@ -103,4 +109,75 @@ test('the time reports: the folder picked once, the year by month, a month by da
     expect(k).toBe('casedesk-web.view');
     for (const s of SECRETS) expect(v).not.toContain(s);
   }
+});
+
+/** A month of the December fixture moved to another month; `over` and `thresholds` set as the test wants them. */
+const month = (m: string, change: (doc: any) => void) => {
+  const doc = JSON.parse(rf['2026-12.json']);
+  doc.month = m;
+  delete doc.open;
+  delete doc.through;
+  for (const d of doc.days) d.date = d.date.replace('2026-12', m);
+  doc.sources.booked.through = `${m}-28`;
+  change(doc);
+  return JSON.stringify(doc, null, 2);
+};
+const everyOver = (doc: any, f: (x: any) => void) => {
+  f(doc.totals);
+  for (const d of doc.days) {
+    f(d);
+    for (const k of d.cases) f(k);
+  }
+};
+
+test('the time reports: a difference over the threshold is marked with text, one under it and a report without the fields are not', async ({ page }) => {
+  await fakeCase(page, {
+    name: 'REPORTS',
+    tree: {
+      '2026/2026-12.json': rf['2026-12.json'],
+      '2026/2026-10.json': month('2026-10', (doc) => {
+        doc.thresholds.diff_min = 120;
+        everyOver(doc, (x) => (x.over = false));
+      }),
+      '2026/2026-09.json': month('2026-09', (doc) => {
+        delete doc.thresholds;
+        everyOver(doc, (x) => delete x.over);
+      }),
+    },
+  });
+  const watch = await watchPage(page, 'casedesk.html');
+  await page.goto(pageUrl('casedesk.html'));
+  await expect(page.locator('body')).toHaveAttribute('data-state', 'ready', { timeout: 30_000 });
+  await page.locator('#menubutton-file').click();
+  await page.getByRole('menuitem', { name: 'Berichte …' }).click();
+  await page.locator('#reports-pick').click();
+  const open = async (name: string) => {
+    await page.getByRole('button', { name }).click();
+    await expect(page.locator('#report-days')).toBeVisible();
+  };
+
+  // over: the marked day and the sum say it in words, the note names the threshold
+  await open('Dezember 2026');
+  await expect(page.locator('#report-days .report-over')).toHaveCount(1);
+  await expect(page.locator('#report-days td.over')).toHaveText('Abweichung !+0:45');
+  await expect(page.locator('#report-summary-over')).toHaveText('Abweichung !');
+  await expect(page.locator('.report-over-hint')).toContainText('mehr als 30 min Differenz');
+  expect(await violations(page), 'violations of the policy').toEqual([]);
+
+  // under: a threshold, nothing over it: the note stays, no mark
+  await page.goBack();
+  await open('Oktober 2026');
+  await expect(page.locator('.report-over-hint')).toContainText('mehr als 120 min Differenz');
+  await expect(page.locator('.report-over')).toHaveCount(1);
+  await expect(page.locator('#report-days td.over')).toHaveCount(0);
+  await expect(page.locator('#report-summary-over')).toHaveCount(0);
+
+  // without the fields (a report from before): valid, shown, no note and no mark
+  await page.goBack();
+  await open('September 2026');
+  await expect(page.locator('#report-summary')).toBeVisible();
+  await expect(page.locator('.report-over-hint')).toHaveCount(0);
+  await expect(page.locator('.report-over')).toHaveCount(0);
+  await expect(page.locator('#report-days td.over')).toHaveCount(0);
+  expect(watch.errors, 'errors of the page').toEqual([]);
 });
