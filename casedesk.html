@@ -7,7 +7,7 @@
 <meta name="referrer" content="no-referrer">
 <meta name="color-scheme" content="light dark">
 <title>casedesk</title>
-<!-- casedesk-web, the reading copy of case logs, build f747a2c78e57, casedesk.nvim 040e24a, lib.nvim 5c1a714. Third-party code inside: Lua 5.4 and wasmoon 1.16.0 (MIT); see THIRD-PARTY-NOTICES.md -->
+<!-- casedesk-web, the reading copy of case logs, build fd96aa0f0536, casedesk.nvim 040e24a, lib.nvim 5c1a714. Third-party code inside: Lua 5.4 and wasmoon 1.16.0 (MIT); see THIRD-PARTY-NOTICES.md -->
 <style>/* casedesk.html: menu bar on top, the reading copy, the side bar on the right, the status line at the bottom. */
 
 :root {
@@ -1209,34 +1209,6 @@ kbd {
 
 .hl-dim {
   color: var(--dim);
-}
-
-/* ── the knowledge of the work repo ── */
-
-.knowledge {
-  padding: 24px 32px;
-  overflow-wrap: anywhere;
-}
-
-.knowledge h1 {
-  font-size: 20px;
-  margin: 0 0 8px;
-}
-
-.knowledge form {
-  display: grid;
-  gap: 10px;
-  margin: 0 0 8px;
-}
-
-.knowledge .tabs {
-  flex-wrap: wrap;
-}
-
-/* a long tree scrolls beside the file shown */
-#know-list {
-  max-block-size: 75vh;
-  overflow: auto;
 }
 
 /* ── assets and diagrams ── */
@@ -5805,7 +5777,65 @@ jjpu3S4bbjKI8MI193iRrhVeoDBfYMna2tD1ybiAEMA5rewZVrFSqkl9m2oDurVNs6Afo6INRx/YYfbM
 Y1O1wol5YoULqRVxfxaMbUDQTfstUB51wgPOaPfaReoueWAuGs31Cllxe/jZBrd+95ncHdHN3OjGQmDrbi2cHrPAVbep36j+FTJvGxQmpSDoYJMAw1zV6EUf
 /bg5XLB8/+L5D/aujcTIxhdZo+s02kR59F+ttiuI9x0AAA==
 </script>
-<script type="module">const PAGE = {"build":"f747a2c78e57","engine":"casedesk.nvim 040e24a, lib.nvim 5c1a714","icons":[{"type":"image/svg+xml","href":"data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2212%22%20fill%3D%22%231B1B1A%22%2F%3E%3Cpath%20d%3D%22M0%2012A12%2012%200%200%201%2012%200H52A12%2012%200%200%201%2064%2012V18H0Z%22%20fill%3D%22%23854985%22%2F%3E%3Crect%20x%3D%228%22%20y%3D%225%22%20width%3D%2248%22%20height%3D%228%22%20rx%3D%224%22%20fill%3D%22%23fff%22%20fill-opacity%3D%220.9%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2252%22%20text-anchor%3D%22middle%22%20font-family%3D%22Consolas%2C%20'Cascadia%20Mono'%2C%20Menlo%2C%20'DejaVu%20Sans%20Mono'%2C%20monospace%22%20font-size%3D%2230%22%20font-weight%3D%22700%22%20fill%3D%22%23e7ade6%22%3Ecd%3C%2Ftext%3E%3C%2Fsvg%3E"},{"type":"image/png","sizes":"192x192","href":"data:image/png;base64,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"}]};
+<script id="view-knowledge" type="application/octet-stream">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
+2jBbsTcAAA==
+</script>
+<script type="module">const PAGE = {"build":"fd96aa0f0536","engine":"casedesk.nvim 040e24a, lib.nvim 5c1a714","icons":[{"type":"image/svg+xml","href":"data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2212%22%20fill%3D%22%231B1B1A%22%2F%3E%3Cpath%20d%3D%22M0%2012A12%2012%200%200%201%2012%200H52A12%2012%200%200%201%2064%2012V18H0Z%22%20fill%3D%22%23854985%22%2F%3E%3Crect%20x%3D%228%22%20y%3D%225%22%20width%3D%2248%22%20height%3D%228%22%20rx%3D%224%22%20fill%3D%22%23fff%22%20fill-opacity%3D%220.9%22%2F%3E%3Ctext%20x%3D%2232%22%20y%3D%2252%22%20text-anchor%3D%22middle%22%20font-family%3D%22Consolas%2C%20'Cascadia%20Mono'%2C%20Menlo%2C%20'DejaVu%20Sans%20Mono'%2C%20monospace%22%20font-size%3D%2230%22%20font-weight%3D%22700%22%20fill%3D%22%23e7ade6%22%3Ecd%3C%2Ftext%3E%3C%2Fsvg%3E"},{"type":"image/png","sizes":"192x192","href":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAMAAAADACAYAAABS3GwHAAAS1klEQVR4nO3dDXBV5ZkH8PdEQgpNArJmRnLjJm5BglN3Q0Viq65RnF2dtcrHdNoECbptlVZUCo4t2B1Dt0h1lUWlXbW2KkjiTkfAjx3tDh9h1Va+lrh2SoxUk21u4kyUjwRhQ8C7z/+EE07CPfd83HuTc+/7/8284T0XSW7g+Z/zvO+5NxpqmH3r8m98M88Y+82cnJxzx+WOq5CHVOHownF55+QN+3OhkXO07+jJ4yePH5WpOtJ3pOnUqb4DJ1Tvlhff+c2/y0PDJu1FV11ZfeXonNFLCnILLp/whQnns9Apkd5TvbGD/3fw456+nndOfH5idcPOhrfk4bRJWzHWXn7LLwtHj/+HiV+cOFEOiQLp/Kyzs/vE4f9Y984L35XDlEtpAGq+VlOaZ+Q9d/6Y86/Mz80fJQ8RpQRapo+Pf/xWb6z31vrf1bfJQylhyEiJBV9dsLG0oHQWWxxKJ7RIbT1tm5///fNz5DBpSRer9PiLywrK/oVnfBpOh3oPHY9+Fl0ua4Q1chhY4ACg3ck3xm4qLbxwmhwSjYi27o/2Pf32M1+RaSCBAoCtzJKxpc+em3fuGDkkGlGnrwZ/J1eDt+TQF98BQMszedzk1Xns9SlEsDZo6d5f7fc+gq8inv/V+c+Ujy//tkyJQqn5cPOv1v9+/Xdk6onnACRT/IVFhargvAJVVFqk8sbmySNE8fUe61VdbV2q55Me1d3VLY/45ycEngIQpPjzvpinKmdXqsjUiCoqK5JHiPzpau1SH+79UDX9tkn1ftYrj3jnNQSuAZhXOW/VxRMu/pFMPUHhV/x9haq4vsKcEyULxd/0RpPvILx3qOlbbmuChAHAbs9FhVMbvC54UfBzls/hGZ/SAleEjQ9u9BwCLIw/OPLB3ybaHXIsbOzzl44tPeD1BheKHsWPEBClC4ofIUAYvMAW6SPbHhkr07gcA7DwqoUfXJB/wSSZukLRo/gRgrDatWeXfOw3Y/oM+UiZCsWPECAMXrR1t8nNsqe/ItOzxA2A375/7v1zVeTiiMzCq/ySKfKxX/N778tHymTRP0bVSytfkpk3fzj4hx9IK3TWyybOCoDf1qfk4hI15/45Mgs3BiD7bFy5UbX/sV1m7pxaobMC8O0rbtv+V4WTqpRH1SurQ936WBiA7OP3KtByuAWvIp0t0wGDAlBdWX3l5HGT/8vrrg8KHwHIBFYACgoK1O7f7ZEZZYOG+xvMNYEX2BU6cPTAhfb3ExgyBtx+xe3/XVpYOk2mnky7fpq6av5VMvPv+fXPq56jPSoysVjNnuXcQu3avVMWsLtlptSi7y2Sj2fsb96vNr+ySX5tliOlppaXq5nXzFQzLquUo8GsAGABvO7Z9WrTy5vU1m1bVHePPIdIRC1aeKf8WiL/BWWSN9e/qfa9sU9m3nzYfaDxV28/e41MTYYME3r/SfmTPvJ69oe5P55r3ukNova2+VLYu2SWuCVZ9uMfmcUK9v9u1cMPmiGKB4Fa9c+rZHaGPQCRkhK1afNGORps7WM/V9dde53MKFNE90sb9FPvbRDeWbZqy6pcmZoMGSa/vT+g/UEbFIRTYQ9lBQWFizM3oPARACifUj5QtPh80Y6ozCQgEgAEwWIFwA6fE/89BhQWFqotr281f6XMgPYHbZAf9pdJDARg2XXL+rzu/Fju3nC3fAxm7S+eUGv/ba3MlFr363Vm2xKNtqtoZ4cqyC+Qdmaq/M6ZAMy8dqb6+WO/UN3d3eq6G2aav0aKI2rTbzYPFCz+/MzrZ8pMme3M1je2yqyfPQBYB6z79Xrza+DzzP7GrIEQDA0Ohd/j8x6Xj959fKyz84kda4tl2h8AvOThknMrXpSpL8kEYMu2LWrRPXfK7EwA7rzn+9KX95+Bd729W37nTOGi/1/0/bsG/TnrMTsrMIAAIAhgfR5AaFD8FnsYa2+pVct/eL/MKFP4DQDIfYGr5L7AW2YA/C5+LTUP1qjzSs+TmX9Y3Nb+Y63M+gu59pYFasYVl8lRP+tMbBWudWwvVjdWsMD6PDC05bI/F7RFVqtF4fdJ2yeqfnm9zPyxtkTNANx77b3Hgry9MZlFMFhFiQCgnVn2T8vkqB9ankXfu8tsT8AqZgaA7Pwugi1WG2Rg7//LE778pjzmWzLboHDZ16arHtmGRNEVFBaY7Q+CYPXj2JWx2h20RGiN7AFYdt9yaWXKZRafVfyQKADYEbLCN/vm2WrVT38mM8oEfrdBLbgn8JP//EmOEeTNLhbsAGEnKCirX0cAmluazQUpztr2szF+H6yitRern349UQDsO1II1YL5C2RGmQA7QNgJCgLvFzCCbH/aJdMG2QsPcPbf+tttA4thC4JgtSX2nR7zirBm7aAzvQVhwu9bnAJgDxR2h7a+sW3Qn6PwCtr+WLAdaiyuWnyoaEzReDkOJJkXw9nbGbDaD3tRAtYD2AK1PPjQSrXuhXUy64cdHYQHd3Wh+f39qnZe7aAdInsArMD09HTLXeT9MutnLbQpM/h5MVw8uCtsBNn/HyroVcC+pQno+XFTC2dv+44QFsn2YoahIRhq6J+xB2AonPmx4GbrkznwXuHXVr8ms+C6jncdNlbesDIm86TgDTF4T4DfLVG0M/YWyF6wuApYi+EZl82QUSmzwfDnt0irFO1oV83NzapcFsSFBYXy61Q1Ve4QW/cAAKHClWHX7v41hQVXjpkSOrY9mQNbn3gVqNc3xDhJWQAAC2KEYPTY0XJElB4njp0wiz/owtcOrwtKWQAg6JWAyItUnfntUhoAQAjwY1Gm3TCNVwNKCZz1972+T+3cuFOOUivlAbBYQfjS9C/xikCB4Iz/pz1/8v3zgPxIWwDs8KMRMYr+sohXBUoIZ/uu/+0yfywiRroNSwCIwooBIK0xAKQ1BoC0xgCQ1hgA0hoDQFpjAEhrDABpjQEgrRmRSDEDQNpiAEhrDABpjQEgrTEApDUGgLTGAJDWGADSGgNAWmMASGsMAGmNASCtMQCkNQaAtMYAkNYYANIaA0BaYwBIawwAaY0BIK0xAKQ1BoC0xgCQ1hgA0hoDQFpjAEhrDABpjQEgrTEApDUGgLTGAJDWGADSGgNAWmMASGsMAGmNASCtMQCkNQaAtMYAkNYYANIaA0BaYwCy0KWTL1WXTrpUZvHtPbBX7f1gr8yIAchCt99wuzmcPP360+YgBiArofgxnKD4MYgByEoofgwnKH4MYgCyEoofwwmKH4MYgKyE4sdwguLHIAYgK6H4MZyg+DGIAchKKH4MJyh+DGIAshKKH8MJih+DGICshOLHcILixyAGICuh+DGcoPgxiAHISih+DCcofgxiAAKZUjJF5X8hX2ZntHS0qJ5jPTIbHvGeQ+ehTtXxaYdZ/BhOUPwYFLIAFIwtUDfOuFE1NDbIUTjgRWV4cdnVl1xtFp2bjoMdqqW9RbVEW9SO93ao99vfl0eTg78XfH08l4siF7k+DzyH4gnFMosPxY9BIQpA1V9XqQfmPaAKxhSo1RtXq/rGenl05NxYeaN5Fk1USF5Mv3u6fAwGhV99dbWqrqo2/15SBcWPQSEIAP6Rl8xeor5e+XU5OuOOJ+4YkZfsIohL5ixJuvAtQQOAvw88j1QWvgXFj0EjHAC0Fjjrxyu2nuM9auETC1PSQniFMz5GKgUJAAq/pqpGZumB4segEQ4Aig3DCYp/4dqFw7K4RBBx1k01vwFI1/OwQ/Fj0AgHAOpuqTMXvk7QBqEdSqelc5eavXY6+AkAzvo4+/tx9PhRlT8mX2beofgxKAQBgPof1pu7G04adjSoR196VGaph7MtzrpedR7sNHd4cHWyFP9FsZo4YaK5SzOU1wCgHXzqrqdklhgKvl42CF7b9Zq55WmH54G/Ryya4z0XC4ofg0ISACyE6++rN4vIyYoNK9SrO1+VWerg677ywCueFpp4Hy12p+yFHw8KGQvpqkuqzO/HawBQ/PiziSB4uBq6tYRoKzGcoPgxKCQBAOxtowgSXc7nPTzPtQD9QJFguAkaPgSh8X8alRsUPr73RLwWP+B7wnCC4segEAUA3AoBO0M3rbjJUxG48Xr2D1r8fjz63UfNG11O0PbUPFxzVsvjBMWP4QTFj0EhCwC49eS4AqRiZ8jt60A61x52ex7fIx+d+X0eKH4MJyh+DAphAKDOZWcIZ2ScmZPh9jUAVxuvZ92g3K564Pd5oPgxnKD4MSikAQC3tgD/gBhBbX9oe8L2B7ssdS/UqXRDoWI4Qe9f81CNzLzD58Nwgr83DApxANCj48yIbT0n9z5zr6dF5lBYcG+4b4PMnOEKgytNuj11t+z+JNiyDBJEFD+GExQ/BoU4AIB9bWyPOu0MYVEc5OUSXtoO7LjgJly6uQUAhYrhB4ofwwk+HwaFPADgdncULzle+sulMvPOSwC87t8nyy0AQa5yKH4MJyh+DAp5ANCqPHnXk469ut/tQYtbqGC4AuC2AxTkSoTix3CC4segEAcAawC3ffqgN8YYAAbAEsoAoPifXPSkeQVwkswi1UsLFKTwgmAARlYoA4AbVLhR5cTvjaGhvAQgmYD54fZCwCDPA8WP4QTFj0EhDIDbS5PxorQ7Hr9DZsF5CUCQ7ccg3BbBKFQMP1D8GE7w+TAoZAHAWR9nfye4KYSWINmXQYBb64EtVtyBTcXXSsTthp/fIHppH1H8GBSiAOAfLNHNKez4oPiDLHrjcSs8QJFgpBPO1BhO8BMebqq7SWbe4ASCE0ki+J4wKCQBQPEn2u4EFL/fxWAiXnaCIOhOk1de2jGv3zsKHwFwg+LHoBAEwMslG29EqW+sl1nq4C4ztlndoBUKcrfZgu8vURuF39/+s+0yc4YbYbghlojX4gcUPwaFIAA4++Es6MRvD+xHnYdXhFpQMNh9SlTMFrRWeDMMBgrX7eztpR1LtBuEt0AunbNUZt7ge8GgEQ6A244PFr1+Xwnph9ergB3Oxnhe6M07P+2UR/rbGLxeaUpkijm389K+ICiPfOcRmSWGALy440XzaoTnPrl4srl+SHT1jAfFj0EjHAD8w+GyHW8fHG8+x8scvJxxk4ECwkgXLwGAV+teNd9DPBxQ/Bg0wgGwoAAxLKne8XHjpxXyC9+HlwDgyoF2MBXw94f7JU5tFYofg0ISAEAB1M2rM8+CifrddMBCFC1IohtSQXkNAKQqiFh34KpqP6nYofgxKEQBABQi/uG8FkyqoWAwUslPAMDLgtgJzvx1G+rMdQq+D4x4UPwYFLIAhAGuRLhHELQI7VCQCICfVg4nARRuos2BeLAwx5XT+lr4HBjxoPgxiAFwhF0WbC+iLcJVySss3tF/46zf+F5j4EU8goitTbevja+H/5/C0Pskie4LoPgxiAHwBGdlFCJ+ijXWKEOhCM1tUfz6aYc8kjoIIn7KHLZZEQrAlQVneitoFBwDQFpjAEhrDABpjQEgrTEApDUGgLTGAJDWGADSGgNAWmMASGsMAGmNASCtMQCkNQaAtMYAkNYYANIaA0BaYwBIawwAaY0BIK0xAKQ1BoC0hgC0KqVKZRDpps0oKYk0xmKxq+WASCuGYexgAEhbpwNQXBeLqQfkmEgrhqFWGBdcELn1889jz8oxkVZycozbjLKySEVfX2yfHBNpJTfXmGbIr0rWAYdlHTBOpkRakP7/SHt7dPzpABRvlnXAzTIl0oL0/y+3t3fMMgMQiUQWKxX7V5kSacL4QTQaXWMGoEz09Z34SKZEWsjNHX1hqzADACVsg0gTxun2R6ZqIADcDiVd5OQYt/35z9HnlBgIAHA3iDTQFo12lKnThgSAd4Upu0n7s0Lanzp12qAAlJWVjT95sq+VVwHKRtj7HzUqt6y1tfWwHJoGBQB4FaDs1b/1KZMBZwUAIpFIk9wX+BuZEmUJ410p/gqZDBI3ACUlJVWx2OfbZUqUFQwj55r29vZGNUTcAIDsCK2RtcA9MiXKaNL7P9beHl0s07M4BgDYClHmi9/6WBIGoEycPNnXJFeCcXJIlFHkzI9dnwrZ9WlVDhIGAPh+AcpUeL1/a2u0SaaOXAMAfJkEZZqcnDMvd0jEUwCAIaBMkZPjrfjBcwCAIaCwy8nxXvzgKwCANcHJk6qRC2MKk/4Fr6py6/mH8h0AKBN9fX2buUVK4WC8m5ubO6tVKJ8CBcBSwptlNMLkzO94k8uLpAIA/S+biK3h1YCGl/GuFP/ieC9v8CPpAFgikchiw1B1EoZxckiUFlL0R2IxVSd3d+Wkm7yUBQDKzPcTnFgsT/BWxZ84TanVZhjquVGjRq+RVv+wHKdESgNghy1TuRrMkjDcLIdEgUjRv2wYxmY/W5t+pC0AljLR19c3yzBiVfLlqiQU4xSRAyn2I7KebIzFjEbZ2dksZ/tWlUZpD8BQuI9w6pSqkCCUyZevUqJ/zpZJM22GYbQqU6wR83POUU1+9/GT9f8F2Tn2rS/CjAAAAABJRU5ErkJggg=="}]};
 const MAX_RECENT = 5;
 function pickerSupport(win) {
 if (typeof win.showDirectoryPicker !== 'function') return 'missing';
@@ -7923,6 +7953,14 @@ if (mark) markInPreview(mark.pattern, mark.whole, mark.nth);
 let previewUrl = null;
 let previewUrls = [];
 let previewSeq = 0;
+const bumpPreview = () => ++previewSeq;
+const isPreview = (seq) => seq === previewSeq;
+const setPreviewUrl = (url) => (previewUrl = url);
+function dropPreviewUrls() {
+for (const u of previewUrls) URL.revokeObjectURL(u);
+previewUrls = [];
+}
+const shownView = () => navShown?.view;
 function dropPreview() {
 globalThis.CSS?.highlights?.delete(HIT_HIGHLIGHT);
 if (previewUrl) URL.revokeObjectURL(previewUrl);
@@ -9319,306 +9357,12 @@ CSS.highlights.set(HIT_HIGHLIGHT, new Highlight(range));
 node.parentElement?.scrollIntoView({ block: 'center' });
 return true;
 }
-const KNOW_DEPTH = 10;
-const KNOW_BATCH = 40;
-let knowRead = null;
-let knowLast = { area: null, name: '', text: '', mode: 'sub' };
-let knowRun = null;
-async function readKnowledge(w) {
-if (!st.engine) {
-if (!st.engineStart) throw new Error('der Lua-Kern ist noch nicht gestartet');
-st.engine = await st.engineStart;
-}
-const keep = async (paths) => list((await door('knowledge', { op: 'shown', paths })).paths);
-const areas = [];
-for (const a of list((await door('knowledge', { op: 'layout' })).areas)) {
-const dir = await childFolder(w.handle, a.dir);
-let entries = [];
-let error = null;
+async function showKnowledge(opts = {}) {
 try {
-if (dir) entries = await listTree(dir, KNOW_DEPTH, { prefix: a.dir, keep });
+const view = await lazyView('knowledge', () => ({ h, nt, num, list, $, st, door, say, size, errText, goStart, grantAccess, closeLog, navCommit, dropPreview, bumpPreview, isPreview, setPreviewUrl, dropPreviewUrls, shownView, renderSidebar, renderStatus, childFile, childFolder, listTree, SEARCH_MODES, searchHow, SEARCH_MAX_BYTES, SEARCH_MAX_SHOWN, fileKind, copyControls, copyText, saveCopy, MAX_IMAGE_BYTES, MAX_PREVIEW_TEXT, busy, docNodes, showPaneLinks, mdSwitch, markInPreview }));
+await view.show(opts);
 } catch (e) {
-error = errText(e);
-}
-areas.push({ name: a.name, dir: a.dir, found: Boolean(dir), entries, error });
-}
-return { work: w, areas };
-}
-async function showKnowledge({ area = null, again = false, ask = true } = {}) {
-const w = st.work;
-if (!w) return goStart();
-if (w.permission !== 'granted') {
-if (!ask) return goStart();
-w.permission = await grantAccess(w.handle, 'read');
-if (w.permission !== 'granted') {
-say(w.permission === 'gone' ? `${w.name}: der Ordner ist nicht mehr da` : `${w.name}: kein Zugriff erlaubt`);
-return;
-}
-}
-if (knowRun) knowRun.cancelled = true;
-closeLog(true);
-navCommit('knowledge');
-dropPreview();
-previewSeq++;
-if (area) knowLast = { ...knowLast, area };
-if (again || !knowRead || knowRead.work !== w) {
-$('log').replaceChildren(h('div', { class: 'knowledge', id: 'knowledge' }, h('h1', {}, 'Wissen des Arbeits-Repos'), h('p', { class: 'hint', role: 'status' }, 'Die Ordner werden gelesen …')));
-try {
-const read = await readKnowledge(w);
-if (st.work !== w) return;
-knowRead = read;
-} catch (e) {
-say('Wissen nicht gelesen: ' + errText(e));
-return goStart();
-}
-if (navShown?.view !== 'knowledge') return;
-}
-const k = knowRead;
-const cur = k.areas.find((a) => a.name === knowLast.area) ?? k.areas.find((a) => a.found) ?? k.areas[0];
-knowLast.area = cur?.name ?? null;
-const files = (a) => a.entries.filter((e) => e.kind === 'file').length;
-const tab = (a) =>
-h('button', { type: 'button', class: 'tab', id: `know-tab-${a.name}`, role: 'tab', 'aria-selected': String(a === cur), onclick: () => showKnowledge({ area: a.name }) }, `${a.name} (${num(files(a))})`);
-const form = h(
-'form',
-{ id: 'know-form', 'aria-label': 'Im Bereich suchen', onsubmit: (ev) => (ev.preventDefault(), runKnowledge()) },
-h(
-'div',
-{ class: 'search-fields' },
-h('div', { class: 'search-field' }, h('label', { for: 'know-name' }, 'Dateiname'), h('input', { type: 'text', id: 'know-name', value: knowLast.name, autocomplete: 'off', spellcheck: 'false', translate: 'no' })),
-h('div', { class: 'search-field' }, h('label', { for: 'know-text' }, 'Volltext (Markdown und Text)'), h('input', { type: 'search', id: 'know-text', value: knowLast.text, autocomplete: 'off', spellcheck: 'false', enterkeyhint: 'search' })),
-h('div', { class: 'search-field' }, h('label', { for: 'know-mode' }, 'Vergleich'), h('select', { id: 'know-mode' }, SEARCH_MODES.map(([v, label]) => h('option', { value: v, selected: v === knowLast.mode }, label)))),
-),
-h(
-'div',
-{ class: 'buttons' },
-h('button', { type: 'submit', id: 'know-run', class: 'primary' }, 'Suchen'),
-h('button', { type: 'button', id: 'know-cancel', hidden: true, onclick: () => knowRun && (knowRun.cancelled = true) }, 'Abbrechen'),
-h('button', { type: 'button', id: 'know-all', onclick: () => ((knowLast = { ...knowLast, name: '', text: '' }), showKnowledge()) }, 'Alle Dateien'),
-h('button', { type: 'button', id: 'know-reload', onclick: () => showKnowledge({ again: true }) }, 'Neu lesen'),
-),
-);
-let body;
-if (!cur || !cur.found) body = h('p', { class: 'hint' }, 'Kein Ordner ', nt(`${cur?.dir ?? ''}/`), ' in ', nt(w.name), '.');
-else if (cur.error) body = h('p', { class: 'hint' }, nt(`${cur.dir}/`), ` nicht gelesen: ${cur.error}`);
-else body = h('div', { class: 'assets-body' }, h('div', { id: 'know-list' }), h('section', { class: 'assets-preview', id: 'asset-preview', 'aria-live': 'polite' }, h('p', { class: 'hint' }, 'Eine Datei anklicken.')));
-$('log').replaceChildren(
-h(
-'div',
-{ class: 'knowledge', id: 'knowledge' },
-h('h1', {}, 'Wissen des Arbeits-Repos'),
-h('p', { class: 'hint' }, 'Vorlagen, Wordings, Begriffe und Notizen aus ', nt(w.name), ', nur lesend; wie ', nt(':Cases wordings'), ' und ', nt(':Cases terminology'), ' in Neovim. ', nt('Notes/Credentials'), ' liest die Seite nie.'),
-h('div', { class: 'tabs', role: 'tablist' }, k.areas.map(tab)),
-h('search', {}, form),
-h('p', { id: 'know-status', class: 'hint', role: 'status' }),
-body,
-),
-);
-renderSidebar();
-renderStatus();
-if (cur?.found && !cur.error) {
-if (knowLast.name || knowLast.text) runKnowledge();
-else $('know-list').replaceChildren(knowTree(cur.entries));
-}
-}
-function knowTree(entries, flat = false) {
-const ul = h('ul', { class: 'tree', id: 'know-tree' });
-for (const e of entries) {
-if (e.kind === 'directory') {
-if (!flat) ul.append(h('li', { class: 'dir', style: `--depth:${e.depth}` }, h('span', { translate: 'no' }, `${e.name}/`)));
-continue;
-}
-const button = h('button', { type: 'button', class: 'link', translate: 'no', onclick: () => knowPreview(e, button) }, flat ? e.path : e.name);
-ul.append(h('li', { class: 'file', style: `--depth:${flat ? 0 : e.depth}`, dataset: { path: e.path } }, button));
-}
-return ul;
-}
-async function runKnowledge() {
-const cur = knowRead?.areas.find((a) => a.name === knowLast.area);
-const box = $('know-list');
-if (!cur || !box) return;
-if (knowRun) knowRun.cancelled = true;
-const s = { area: cur.name, name: $('know-name').value.trim(), text: $('know-text').value, mode: $('know-mode').value };
-knowLast = s;
-const status = $('know-status');
-const how = searchHow(s.mode);
-let files = cur.entries.filter((e) => e.kind === 'file');
-try {
-if (s.name) {
-const named = new Set(list((await door('knowledge', { op: 'names', pattern: s.name, paths: files.map((e) => e.path), ...how })).paths));
-files = files.filter((e) => named.has(e.path));
-}
-} catch (e) {
-status.textContent = 'Nicht gesucht: ' + errText(e);
-return;
-}
-if (!s.text) {
-status.textContent = s.name ? `${num(files.length)} ${files.length === 1 ? 'Datei passt' : 'Dateien passen'}.` : '';
-box.replaceChildren(!s.name ? knowTree(cur.entries) : files.length ? knowTree(files, true) : h('p', { class: 'hint' }, 'Keine Datei passt.'));
-return;
-}
-const run = { cancelled: false };
-knowRun = run;
-$('know-run').disabled = true;
-$('know-cancel').hidden = false;
-const hits = h('ul', { class: 'search-hits', id: 'know-hits' });
-box.replaceChildren(hits);
-const n = { total: 0, files: 0, shown: 0, done: 0, skipped: 0, todo: 0 };
-const report = () => {
-const left = n.skipped ? `, ${num(n.skipped)} Dateien über ${size(SEARCH_MAX_BYTES)} ausgelassen` : '';
-status.textContent = `${num(n.done)} von ${num(n.todo)} Dateien durchsucht: ${num(n.total)} Treffer in ${num(n.files)} Dateien${left}`;
-};
-try {
-const readable = new Set(list((await door('knowledge', { op: 'readable', paths: files.map((e) => e.path) })).paths));
-const todo = files.filter((e) => readable.has(e.path));
-const byPath = new Map(todo.map((e) => [e.path, e]));
-n.todo = todo.length;
-report();
-for (let i = 0; i < todo.length; i += KNOW_BATCH) {
-if (run.cancelled || !hits.isConnected) break;
-const params = [];
-const blobs = [];
-for (const e of todo.slice(i, i + KNOW_BATCH)) {
-try {
-const file = await e.handle.getFile();
-if (file.size > SEARCH_MAX_BYTES) {
-n.skipped++;
-continue;
-}
-params.push({ id: e.path, path: e.path, text: blobs.push(new Uint8Array(await file.arrayBuffer())) });
-} catch {
-}
-}
-if (params.length) {
-const r = await door('knowledge', { op: 'grep', pattern: s.text, files: params, ...how }, blobs);
-n.total += r.total;
-n.files += r.files;
-const seen = new Map();
-for (const x of list(r.hits)) {
-const nth = seen.get(x.path) ?? 0;
-seen.set(x.path, nth + 1);
-if (n.shown >= SEARCH_MAX_SHOWN) break;
-n.shown++;
-const e = byPath.get(x.path);
-const button = h('button', { type: 'button', class: 'link', translate: 'no', onclick: () => knowPreview(e, button, { pattern: s.text, mode: s.mode, nth }) }, `${x.path}:${x.line}`);
-hits.append(h('li', {}, button, ' ', h('span', { class: 'search-line', translate: 'no' }, x.text)));
-}
-}
-n.done = Math.min(todo.length, i + KNOW_BATCH);
-report();
-}
-} catch (e) {
-status.textContent = 'Suche abgebrochen: ' + errText(e);
-} finally {
-if (knowRun === run) {
-knowRun = null;
-if ($('know-run')) $('know-run').disabled = false;
-if ($('know-cancel')) $('know-cancel').hidden = true;
-}
-}
-if (run.cancelled) status.textContent += ' (abgebrochen)';
-else if (!n.total && hits.isConnected) box.replaceChildren(h('p', { class: 'hint' }, 'Kein Treffer.'));
-else if (n.total > n.shown && hits.isConnected) hits.append(h('li', { class: 'hint small' }, `… und ${num(n.total - n.shown)} weitere Treffer`));
-}
-async function knowPreview(e, button = null, mark = null) {
-const pane = $('asset-preview');
-if (!pane || !e) return;
-const seq = ++previewSeq;
-dropPreview();
-for (const b of document.querySelectorAll('#knowledge .link[aria-current]')) b.removeAttribute('aria-current');
-button?.setAttribute('aria-current', 'true');
-let file;
-try {
-file = await e.handle.getFile();
-} catch (err) {
-if (seq === previewSeq) pane.replaceChildren(h('p', { class: 'hint' }, nt(e.path), `: nicht lesbar (${errText(err)})`));
-return;
-}
-if (seq !== previewSeq) return;
-const { kind, mime } = fileKind(e.name);
-const actions = h('div', { class: 'asset-actions' });
-const copyable = /\.(md|txt)$/i.test(e.name);
-if (copyable) actions.append(copyControls('know-copy', (format) => copyKnowledge(e, format)));
-if (kind === 'pdf') {
-actions.append(
-h(
-'button',
-{
-type: 'button',
-id: 'as-tab',
-onclick: () => {
-const url = URL.createObjectURL(new Blob([file], { type: mime }));
-window.open(url, '_blank', 'noopener');
-setTimeout(() => URL.revokeObjectURL(url), 300_000);
-},
-},
-'In neuem Tab öffnen',
-),
-);
-}
-actions.append(h('button', { type: 'button', id: 'as-copy', onclick: () => saveCopy(file, e.name) }, 'Kopie speichern (zum Öffnen mit der System-App)'));
-const out = [h('h2', { translate: 'no' }, e.path), h('p', { class: 'hint' }, size(file.size)), actions];
-if (copyable) {
-out.push(
-h(
-'p',
-{ class: 'hint small' },
-'Kopiert im gewählten Format; ',
-nt('<<customer>>'),
-st.folder ? [' wird zum Kontakt von Fall ', nt(st.folder.caseName), '.'] : ' bleibt stehen, solange kein Fall offen ist.',
-),
-);
-}
-const area = knowRead?.areas.find((a) => e.path === a.dir || e.path.startsWith(`${a.dir}/`));
-if (kind === 'image') {
-if (file.size > MAX_IMAGE_BYTES) out.push(h('p', { class: 'hint' }, `Größer als ${size(MAX_IMAGE_BYTES)}: nur als Kopie.`));
-else {
-previewUrl = URL.createObjectURL(new Blob([file], { type: mime }));
-out.push(h('img', { class: 'asset-image', src: previewUrl, alt: e.name, draggable: 'false' }));
-}
-} else if (kind === 'text' && /\.(md|markdown)$/i.test(e.name) && file.size <= MAX_PREVIEW_TEXT) {
-const bytes = new Uint8Array(await file.arrayBuffer());
-const text = new TextDecoder().decode(bytes);
-const view = await busy(() => door('doc_view', { name: e.name, blob: 1 }, [bytes]), () => {});
-if (seq !== previewSeq) return;
-const target = h('div', { class: 'doc-body', id: 'doc-body' });
-const draw = (rendered) => {
-for (const u of previewUrls) URL.revokeObjectURL(u);
-previewUrls = [];
-if (rendered && view) target.replaceChildren(...docNodes(view, { entry: e, entries: area?.entries ?? [] }));
-else target.replaceChildren(h('pre', { class: 'asset-text', translate: 'no' }, text));
-if (target.isConnected) showPaneLinks(pane, e.path);
-};
-if (view) out.push(mdSwitch('md-rendered', draw));
-out.push(target);
-draw(Boolean(view) && st.settings.mdRendered);
-} else if (kind === 'text') {
-const text = await file.slice(0, MAX_PREVIEW_TEXT).text();
-if (seq !== previewSeq) return;
-out.push(h('pre', { class: 'asset-text', translate: 'no' }, text));
-if (file.size > MAX_PREVIEW_TEXT) out.push(h('p', { class: 'hint' }, `Die ersten ${size(MAX_PREVIEW_TEXT)} von ${size(file.size)}.`));
-} else if (kind === 'pdf') {
-out.push(h('p', { class: 'hint' }, 'PDF: im neuen Tab (Viewer von Chrome) oder als Kopie.'));
-} else {
-out.push(h('p', { class: 'hint' }, 'Keine Vorschau für diese Art: Kopie speichern.'));
-}
-pane.replaceChildren(...out);
-showPaneLinks(pane, e.path);
-if (mark && mark.mode !== 're') markInPreview(mark.pattern, mark.mode === 'exact', mark.nth);
-}
-async function copyKnowledge(e, format) {
-try {
-const blobs = [new Uint8Array(await (await e.handle.getFile()).arrayBuffer())];
-const f = st.folder;
-const side = f ? await childFile(f.handle, '.case.json').catch(() => null) : null;
-const meta = side ? blobs.push(new Uint8Array(await (await side.getFile()).arrayBuffer())) : null;
-const r = await door('knowledge', { op: 'copy', path: e.path, text: 1, meta }, blobs);
-const how = await copyText(r.text, format);
-if (r.left) say(`${e.name}: kopiert ${how}, <<customer>> steht noch drin (${f ? 'kein Kontakt in .case.json' : 'kein Fall offen'})`);
-else if (r.filled) say(`${e.name}: kopiert ${how}, mit dem Kontakt von Fall ${f.caseName}`);
-else say(`${e.name}: kopiert ${how}`);
-} catch (err) {
-say(`${e.name}: nicht kopiert (${errText(err)})`);
+say(`Wissen: ${errText(e)}`);
 }
 }
 async function loadWorklogHandle() {
