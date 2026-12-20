@@ -696,7 +696,10 @@ test('searching across the cases: fields as :Cases find, quiet ones as :Cases st
   for (const w of writes) for (const s of ['needle', 'Needle', 'Invented AG', 'invented']) expect(w.json).not.toContain(s);
 });
 
-test('the references of the cases: one row per target, filtered by kind, place, case and text; a place opens its file', async ({ page }) => {
+test('the references of the cases: one row per target, filtered by kind, place, case and text; a click opens the page, a right click the menu; a place opens its file', async ({ page, context }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  // a new tab only navigates: the test answers it itself, nothing leaves the machine
+  await context.route(/^https?:/, (r) => r.fulfill({ contentType: 'text/html', body: 'ok' }));
   await spyOnIndexedDb(page);
   const doc = (v: string) => `https://docs.tricentis.com/tosca-${v}/en-us/content/settings.htm`;
   const tree = {
@@ -740,6 +743,42 @@ test('the references of the cases: one row per target, filtered by kind, place, 
   await page.locator('#refs-text').fill('');
   await page.locator('#refs-kase').selectOption('');
   await page.locator('#refs-kind').selectOption('docs');
+
+  // a click on the title goes to the page in a new tab (navigation; the page itself asks for nothing), the row stays folded
+  const first = rows.first();
+  const url = (await first.locator('.ref-url').textContent()) ?? '';
+  expect(url).toContain('docs.tricentis.com/tosca-');
+  const [popup] = await Promise.all([context.waitForEvent('page'), first.locator('a.ref-title').click()]);
+  expect(popup.url()).toBe(url);
+  await popup.close();
+  await expect(first.locator('details')).not.toHaveAttribute('open', '');
+
+  // a right click: the menu of the row; copy the address and the Markdown link; Escape closes it
+  const menu = page.locator('#context-menu');
+  await first.locator('a.ref-title').click({ button: 'right' });
+  await expect(menu.getByRole('menuitem')).toHaveText(['In neuem Tab öffnen', 'Adresse kopieren', 'Als Markdown-Link kopieren', 'Im Fall zeigen', 'Andere Fälle mit dieser Referenz']);
+  await menu.getByRole('menuitem', { name: 'Adresse kopieren' }).click();
+  await expect(menu).toHaveCount(0);
+  expect(await clipText(page)).toBe(url);
+  await first.locator('a.ref-title').click({ button: 'right' });
+  await menu.getByRole('menuitem', { name: 'Als Markdown-Link kopieren' }).click();
+  expect(await clipText(page)).toBe(`[Settings](${url})`);
+  // the keyboard: Shift+F10 on the row, the arrows move, Escape closes and gives the focus back
+  await first.locator('summary').focus();
+  await page.keyboard.press('Shift+F10');
+  await expect(menu).toBeVisible();
+  await expect(menu.getByRole('menuitem').first()).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await expect(menu.getByRole('menuitem', { name: 'Adresse kopieren' })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(menu).toHaveCount(0);
+  await expect(first.locator('summary')).toBeFocused();
+  // the cases of a target: its places unfold
+  await first.locator('a.ref-title').click({ button: 'right' });
+  await menu.getByRole('menuitem', { name: 'Andere Fälle mit dieser Referenz' }).click();
+  await expect(first.locator('details')).toHaveAttribute('open', '');
+  await first.locator('summary').click();
+  await expect(first.locator('details')).not.toHaveAttribute('open', '');
 
   // a row unfolds to its places: case, file, line, the purpose of Links.md; a click opens the file in its case
   await rows.first().locator('summary').click();

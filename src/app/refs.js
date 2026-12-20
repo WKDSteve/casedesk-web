@@ -48,6 +48,52 @@ function refsTitle(g) {
   }
 }
 
+const refsWeb = (u) => /^https?:\/\//i.test(u);
+
+/** The right-click menu of a row (also Shift+F10): open in a new tab, copy, show in the case. Navigation only, no request. */
+function refsMenu(ev, g, first, open) {
+  ev.preventDefault();
+  ev.stopPropagation();
+  document.getElementById('context-menu')?.remove();
+  const web = refsWeb(g.url);
+  const copy = (text, what) => navigator.clipboard.writeText(text).then(() => say(`${what} kopiert`), () => say('Nicht kopiert: der Browser verweigert die Zwischenablage'));
+  const esc = (s) => s.replace(/[[\]\\]/g, '\\$&');
+  const items = [
+    ['In neuem Tab öffnen', () => window.open(g.url, '_blank', 'noopener,noreferrer'), !web],
+    ['Adresse kopieren', () => copy(g.url, 'Adresse')],
+    ['Als Markdown-Link kopieren', () => copy(`[${esc(refsTitle(g))}](${g.url.replace(/[()]/g, encodeURIComponent)})`, 'Markdown-Link')],
+    ['Im Fall zeigen', first, !first],
+    [g.cases > 1 ? 'Andere Fälle mit dieser Referenz' : 'Stellen zeigen', open],
+  ];
+  const panel = h('div', { class: 'menu-panel context-menu', role: 'menu', id: 'context-menu', 'aria-label': 'Kontextmenü' }, items.map(([label, run, off]) => h('button', { type: 'button', class: 'menu-item', role: 'menuitem', disabled: off, onclick: run }, label)));
+  const wrap = h('div', { class: 'menu context-wrap' }, panel);
+  document.body.append(wrap);
+  const r = ev.target.getBoundingClientRect();
+  const x = ev.clientX || r.left + 8;
+  const y = ev.clientY || r.bottom;
+  panel.style.left = `${Math.max(4, Math.min(x, innerWidth - panel.offsetWidth - 4))}px`;
+  panel.style.top = `${Math.max(4, Math.min(y, innerHeight - panel.offsetHeight - 4))}px`;
+  const close = () => {
+    wrap.remove();
+    document.removeEventListener('keydown', onKey, true);
+  };
+  const onKey = (e) => {
+    const b = [...panel.querySelectorAll('button:not([disabled])')];
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      close();
+      ev.target.focus?.();
+    } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      b[(b.indexOf(document.activeElement) + (e.key === 'ArrowDown' ? 1 : b.length - 1)) % b.length]?.focus();
+    }
+  };
+  document.addEventListener('keydown', onKey, true);
+  panel.addEventListener('click', close, true);
+  setTimeout(() => document.addEventListener('click', close, { once: true }), 0);
+  panel.querySelector('button:not([disabled])')?.focus();
+}
+
 function refsDraw(doc) {
   const out = $('refs-rows');
   if (!out) return;
@@ -62,42 +108,42 @@ function refsDraw(doc) {
   for (const g of groups) {
     if (f.kind && g.kind !== f.kind) continue;
     if (text && !`${refsTitle(g)} ${g.url}`.toLowerCase().includes(text)) continue;
-    const at = list(g.refs).map((n) => all[n - 1]).filter((r) => r && (!f.place || r.place.kind === f.place) && (!f.kase || r.place.case === f.kase));
+    const at = list(g.refs)
+      .map((n) => all[n - 1])
+      .filter((r) => r && (!f.place || r.place.kind === f.place) && (!f.kase || r.place.case === f.kase))
+      .map((r) => ({ r, c: searchCases().find((x) => refsCase(x) === r.place.case) }));
     if (!at.length) continue;
-    rows.push(
+    const spot = at.find((s) => s.c);
+    const details = h(
+      'details',
+      { class: 'ref' },
       h(
-        'li',
+        'summary',
         {},
-        h(
-          'details',
-          { class: 'ref' },
-          h(
-            'summary',
+        // a click on the title goes to the page (a new tab, no request of this page); the rest of the row unfolds it
+        refsWeb(g.url) ? h('a', { class: 'ref-title', href: g.url, target: '_blank', rel: 'noopener noreferrer', translate: 'no' }, refsTitle(g)) : h('span', { class: 'ref-title', translate: 'no' }, refsTitle(g)),
+        ' ',
+        h('span', { class: `ref-kind kind-${g.kind}` }, REFS_KINDS[g.kind] ?? g.kind),
+        h('span', { class: 'dim' }, ` · ${num(g.cases)} ${g.cases === 1 ? 'Fall' : 'Fälle'} · ${num(g.count)} ${g.count === 1 ? 'Stelle' : 'Stellen'}`, list(g.versions).length ? ` · Versionen ${list(g.versions).join(', ')}` : ''),
+      ),
+      h('p', { class: 'ref-url small', translate: 'no' }, g.url),
+      h(
+        'ul',
+        { class: 'ref-places' },
+        at.map(({ r, c }) => {
+          const where = `${r.place.case} · ${r.place.path}:${r.line}`;
+          return h(
+            'li',
             {},
-            h('span', { class: 'ref-title', translate: 'no' }, refsTitle(g)),
-            ' ',
-            h('span', { class: `ref-kind kind-${g.kind}` }, REFS_KINDS[g.kind] ?? g.kind),
-            h('span', { class: 'dim' }, ` · ${num(g.cases)} ${g.cases === 1 ? 'Fall' : 'Fälle'} · ${num(g.count)} ${g.count === 1 ? 'Stelle' : 'Stellen'}`, list(g.versions).length ? ` · Versionen ${list(g.versions).join(', ')}` : ''),
-          ),
-          h('p', { class: 'ref-url small', translate: 'no' }, g.url),
-          h(
-            'ul',
-            { class: 'ref-places' },
-            at.map((r) => {
-              const c = searchCases().find((x) => refsCase(x) === r.place.case);
-              const where = `${r.place.case} · ${r.place.path}:${r.line}`;
-              return h(
-                'li',
-                {},
-                c ? h('button', { type: 'button', class: 'link', translate: 'no', onclick: () => openSearchHit(c, r.place.path) }, where) : nt(where),
-                ` ${REFS_PLACES[r.place.kind] ?? r.place.kind}`,
-                r.place.purpose ? h('span', { class: 'dim' }, ` – ${r.place.purpose}`) : null,
-              );
-            }),
-          ),
-        ),
+            c ? h('button', { type: 'button', class: 'link', translate: 'no', onclick: () => openSearchHit(c, r.place.path) }, where) : nt(where),
+            ` ${REFS_PLACES[r.place.kind] ?? r.place.kind}`,
+            r.place.purpose ? h('span', { class: 'dim' }, ` – ${r.place.purpose}`) : null,
+          );
+        }),
       ),
     );
+    details.addEventListener('contextmenu', (ev) => refsMenu(ev, g, spot && (() => openSearchHit(spot.c, spot.r.place.path)), () => (details.open = true)));
+    rows.push(h('li', {}, details));
   }
   out.replaceChildren(...rows);
   $('refs-count').textContent = `${num(rows.length)} von ${num(groups.length)} Zielen`;

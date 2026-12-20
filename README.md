@@ -141,7 +141,12 @@ every case read (not `assets/`, whose logs carry mostly `localhost` and addresse
 the versions seen (pages that differ only in the version or the anchor are one row). The rows with the most cases come
 first. *Art*, *Fundort* (`Links.md`, Summary, Replies, Research, Activity, Notiz), *Fall* and a free text over title
 and URL filter together; the count says how many of all targets are left. A row unfolds to its places: case, file,
-line and, from `Links.md`, what the link is for; a click opens the file in its case. What the filters stand on stays
+line and, from `Links.md`, what the link is for; a click on a place opens the file in its case. A click on the title
+of a row opens the page in a new tab (a navigation of the browser; the page itself makes no request). A right click on a
+row (or Shift+F10 / the menu key on it) opens a menu: *In neuem Tab öffnen*, *Adresse kopieren*, *Als Markdown-Link
+kopieren*, *Im Fall zeigen* (the first place of the link) and *Andere Fälle mit dieser Referenz* (unfolds the places).
+The links are web addresses, so there is no "open with the default app" for them: a `file://` page cannot start a
+native app, and the web page opens in the browser. What the filters stand on stays
 in the page's memory (Back finds them as they were left); the links, kinds and groups are the core's
 (`casedesk.web.refs`). The view is packed apart in the page and unpacked the first time it opens.
 

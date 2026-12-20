@@ -35,7 +35,7 @@ export const APP_PART_IDS = ['worker', 'wasm', 'bundle'];
  * Arbeitszeit and Berichte (src/app/<id>.js and <id>.css). They keep the page under its budget; each is one more
  * part of casedesk.html.
  */
-export const LAZY_VIEWS = ['refs', 'numbers', 'time', 'reports'];
+export const LAZY_VIEWS = ['refs', 'numbers', 'time', 'reports', 'fingerprints'];
 /**
  * What the build puts into a lazy view beside its style, from the bundle: the view Berichte carries the check of the
  * time reports (casedesk.web.report_check), which no other page needs and the bundle leaves out.
