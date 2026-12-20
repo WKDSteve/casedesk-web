@@ -150,6 +150,15 @@ native app, and the web page opens in the browser. What the filters stand on sta
 in the page's memory (Back finds them as they were left); the links, kinds and groups are the core's
 (`casedesk.web.refs`). The view is packed apart in the page and unpacked the first time it opens.
 
+*Fall → Referenzen …* (and the tab *Referenzen* beside *Assets*, *Diagramme* and *Ganzer Fall*) shows the links of the open
+case alone, read when the view opens. The entries of `Links.md` come first under the headings they are listed under
+(*Tickets*, *Docs & references*, *SWARM*) with their purpose; below them the other links of Summary, Replies, Research and
+the Activity Stream, grouped by kind. A link that is in `Links.md` appears only there, with all its places. The filters by
+kind, place and text, the click on a title, the right-click menu and the places (file and line; a click opens the file in
+the case, the link marked) are those of the view over all cases. A case without `Links.md` says so and names
+`:Case links add`; the page never writes `Links.md`. Not yet: the hint on a docs link that points to another Tosca
+version than the customer's (`:Case links` in Neovim); it needs the core (task `casedesk-web/hinweis-doku-link-auf-andere-tosca-version-im-reiter`).
+
 ### The same error messages in other cases
 
 With a log open, *Katalog → Eintrag in anderen Fällen …* (the entry under the cursor) and *Log in anderen Fällen …*
@@ -276,7 +285,7 @@ channel and schema (`tasks-web.handoff`, `tasks-handoff/1`):
 | Menu | What |
 | --- | --- |
 | Datei | pick a case folder, the start page, the numbers, the work time, the SAP and CS cases, the folders used before, pick a log, reload, close, export the reading copy to `Research/` |
-| Fall | *Assets …* (every folder and file under `assets/`; Word, Excel, PowerPoint and Markdown shown in the page; add, create, mark and remove files), *Diagramme …* (the drawings of `Research/Diagrams/`), *Whiteboard …* (the boards of `Research/Whiteboard/`), *Activity Stream …* (one tile per entry, the plain text of the mapping on a switch), *Logs …*; *Tasks*: a new task of the case, a file named in a task, a checklist entry, the tasks of the case |
+| Fall | *Assets …* (every folder and file under `assets/`; Word, Excel, PowerPoint and Markdown shown in the page; add, create, mark and remove files), *Diagramme …* (the drawings of `Research/Diagrams/`), *Referenzen …* (the links of the case), *Whiteboard …* (the boards of `Research/Whiteboard/`), *Activity Stream …* (one tile per entry, the plain text of the mapping on a switch), *Logs …*; *Tasks*: a new task of the case, a file named in a task, a checklist entry, the tasks of the case |
 | Ansicht | time as written / UTC / relative to the first entry; repeats folded; page source labelled / all / clickable; unfold or fold all; side bar; the timeline; the original lines of a row; the keys |
 | Filter | add a filter (text, level, source, correlation id, direction: a substring, `/…/` a Lua pattern, `!` in front excludes), *only errors*, *errors and warnings*, drop the last, drop all; *Zeitraum …* (`gz`) and *Zeitraum aufheben* |
 | Katalog | pick the catalog of known messages (`WKDBook-Tricentis/Workflow/log-patterns.conf`, format: casedesk.nvim `docs/log-patterns.md`), stop using it, next/previous known message, its problems; *Als bekannt markieren …* writes the message under the cursor as a new entry (title, literal text or Lua pattern, explanation, severity, links), *Eintrag ändern …* changes the entry of the known message under the cursor |

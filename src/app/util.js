@@ -503,7 +503,7 @@ export function knownRefs(item) {
 // sync sends it on), so neither holds a case number, a path or a name of a file.
 
 /** The views that are an entry of the history. */
-export const NAV_VIEWS = ['start', 'area', 'search', 'refs', 'knowledge', 'numbers', 'time', 'reports', 'case', 'logs', 'assets', 'stream', 'boards'];
+export const NAV_VIEWS = ['start', 'area', 'search', 'refs', 'knowledge', 'numbers', 'time', 'reports', 'case', 'logs', 'assets', 'stream', 'boards', 'caserefs'];
 
 /** The sections of the assets view. */
 export const NAV_SECTIONS = ['assets', 'diagrams', 'all', 'trash'];
@@ -529,6 +529,7 @@ export const NAV_TITLES = {
   trash: 'Papierkorb',
   stream: 'Activity Stream',
   boards: 'Whiteboards',
+  caserefs: 'Referenzen des Falls',
 };
 
 const navText = (v, max = 4096) => (typeof v === 'string' && v !== '' && v.length <= max ? v : null);

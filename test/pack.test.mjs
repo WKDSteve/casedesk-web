@@ -97,6 +97,18 @@ describe('the pages', () => {
     }
   });
 
+  test('main.js uses no name that lives in a lazy view only (a section moved out leaves its helpers behind)', () => {
+    const main = readFileSync(join(root, 'src', 'app', 'main.js'), 'utf8');
+    const declared = (js) => new Set([...js.matchAll(/^(?:async\s+)?function\s+(\w+)|^const\s+(\w+)\s*=\s*(?:async\s*)?\(/gm)].map((m) => m[1] ?? m[2]));
+    const own = declared(main);
+    for (const id of LAZY_VIEWS) {
+      for (const n of declared(readFileSync(join(root, 'src', 'app', `${id}.js`), 'utf8'))) {
+        if (own.has(n) || n === 'VIEW') continue;
+        assert.equal(new RegExp(`(?:^|[^.\\w$'])${n}\\(`, 'm').test(main.replace(/^\s*(?:\/\/|\*|\/\*).*$/gm, '')), false, `main.js uses ${n}, which only ${id}.js declares`);
+      }
+    }
+  });
+
   test('no element of the page takes the id of a part: getElementById would find it instead of the part', () => {
     const sources = APP_SCRIPTS.map((p) => readFileSync(join(root, ...p), 'utf8')).concat(LAZY_VIEWS.map((id) => readFileSync(join(root, 'src', 'app', `${id}.js`), 'utf8')));
     const ids = new Set(sources.flatMap((js) => [...js.matchAll(/\bid: '([\w-]+)'/g)].map((m) => m[1])));

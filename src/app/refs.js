@@ -4,7 +4,7 @@
 // page loads nothing, it only unpacks what it carries. The build wraps it into `window.casedeskView = (ctx) => ...`:
 // the names of the comment `global` below (but REFS_CSS) come from main.js in `ctx`, `VIEW` is what it gives back. The page counts nothing itself: kinds, places, groups, counts are the core's; it only
 // shows the rows the filters leave and sorts them by the number of cases.
-/* global REFS_CSS, h, nt, num, list, $, st, door, say, searchCases, caseKey, listTree, openSearchHit, SEARCH_MAX_BYTES */
+/* global REFS_CSS, h, nt, num, list, $, st, door, say, searchCases, caseKey, listTree, openSearchHit, openCaseFile, SEARCH_MAX_BYTES */
 
 const REFS_KINDS = { docs: 'Doku', kb: 'KB', jira: 'Jira', sap: 'SAP', ticket: 'Ticket', microsoft: 'Microsoft', other: 'Sonstige' };
 const REFS_PLACES = { links: 'Links.md', summary: 'Summary', replies: 'Replies', research: 'Research', stream: 'Activity', note: 'Notiz' };
@@ -13,14 +13,17 @@ const refsFilter = { kind: '', place: '', kase: '', text: '' };
 /** A case as the view names it (`SAP/1268054`), and as the door gets it. */
 const refsCase = (c) => `${c.area}/${c.short ?? c.name}`;
 
-/** The texts of every case, read one case after the other (no `assets/`), and the door's answer over all of them. */
-async function refsRead(status) {
-  const cases = searchCases();
+/** The view on show: `own` the open case alone (Fall → Referenzen), else every case of the work repo; and its answer. */
+let refsNow = { own: false, doc: null };
+
+/** The texts of every case (or of the open one), read one case after the other (no `assets/`), and the door's answer. */
+async function refsRead(status, own) {
+  const cases = own ? [st.folder.case ?? { area: '', name: st.folder.name }] : searchCases();
   const files = [];
   const blobs = [];
   for (const [i, c] of cases.entries()) {
     status.textContent = `${num(i)} von ${num(cases.length)} Fällen gelesen …`;
-    const handle = st.cases?.handles.get(caseKey(c));
+    const handle = own ? st.folder.handle : st.cases?.handles.get(caseKey(c));
     const entries = handle ? (await listTree(handle).catch(() => [])).filter((e) => e.kind === 'file' && !e.path.startsWith('assets/')) : [];
     if (!entries.length) continue;
     const keep = new Set(list((await door('search', { op: 'readable', paths: entries.map((e) => e.path), assets: false })).paths));
@@ -34,7 +37,9 @@ async function refsRead(status) {
       }
     }
   }
-  return door('refs', { files }, blobs);
+  const doc = await door('refs', { files }, blobs);
+  doc.hasLinks = files.some((f) => f.path === 'Links.md');
+  return doc;
 }
 
 /** A row's title: its link text, else the path of the page. */
@@ -97,23 +102,33 @@ function refsMenu(ev, g, first, open) {
 function refsDraw(doc) {
   const out = $('refs-rows');
   if (!out) return;
-  const f = refsFilter;
+  const own = refsNow.own;
+  // the open case alone has no filter by case
+  const f = own ? { ...refsFilter, kase: '' } : refsFilter;
   const text = f.text.trim().toLowerCase();
   const all = list(doc.refs);
   const groups = list(doc.groups)
     .map((g, i) => ({ g, i }))
-    .sort((a, b) => b.g.cases - a.g.cases || a.i - b.i)
+    .sort((a, b) => (own ? Math.min(...list(a.g.refs)) - Math.min(...list(b.g.refs)) : b.g.cases - a.g.cases || a.i - b.i))
     .map(({ g }) => g);
   const rows = [];
+  // the open case: the entries of Links.md first under their headings, with their purpose; the other links below by kind
+  const heads = new Map();
+  const head = (key, title) => {
+    if (!heads.has(key)) heads.set(key, { title, rows: [] });
+    return heads.get(key).rows;
+  };
   for (const g of groups) {
     if (f.kind && g.kind !== f.kind) continue;
     if (text && !`${refsTitle(g)} ${g.url}`.toLowerCase().includes(text)) continue;
     const at = list(g.refs)
       .map((n) => all[n - 1])
       .filter((r) => r && (!f.place || r.place.kind === f.place) && (!f.kase || r.place.case === f.kase))
-      .map((r) => ({ r, c: searchCases().find((x) => refsCase(x) === r.place.case) }));
+      .map((r) => ({ r, c: own ? st.folder : searchCases().find((x) => refsCase(x) === r.place.case) }));
     if (!at.length) continue;
     const spot = at.find((s) => s.c);
+    const open = (s) => (own ? openCaseFile(s.r.place.path, { pattern: s.r.url, mode: 'plain', nth: 0 }) : openSearchHit(s.c, s.r.place.path));
+    const listed = own ? list(g.refs).map((n) => all[n - 1]).find((r) => r?.place.kind === 'links') : null;
     const details = h(
       'details',
       { class: 'ref' },
@@ -125,33 +140,40 @@ function refsDraw(doc) {
         ' ',
         h('span', { class: `ref-kind kind-${g.kind}` }, REFS_KINDS[g.kind] ?? g.kind),
         h('span', { class: 'dim' }, ` · ${num(g.cases)} ${g.cases === 1 ? 'Fall' : 'Fälle'} · ${num(g.count)} ${g.count === 1 ? 'Stelle' : 'Stellen'}`, list(g.versions).length ? ` · Versionen ${list(g.versions).join(', ')}` : ''),
+        listed?.place.purpose ? h('span', { class: 'ref-purpose' }, ` – ${listed.place.purpose}`) : null,
       ),
       h('p', { class: 'ref-url small', translate: 'no' }, g.url),
       h(
         'ul',
         { class: 'ref-places' },
-        at.map(({ r, c }) => {
-          const where = `${r.place.case} · ${r.place.path}:${r.line}`;
+        at.map((s) => {
+          const { r, c } = s;
+          const where = `${own ? '' : `${r.place.case} · `}${r.place.path}:${r.line}`;
           return h(
             'li',
             {},
-            c ? h('button', { type: 'button', class: 'link', translate: 'no', onclick: () => openSearchHit(c, r.place.path) }, where) : nt(where),
+            c ? h('button', { type: 'button', class: 'link', translate: 'no', onclick: () => open(s) }, where) : nt(where),
             ` ${REFS_PLACES[r.place.kind] ?? r.place.kind}`,
             r.place.purpose ? h('span', { class: 'dim' }, ` – ${r.place.purpose}`) : null,
           );
         }),
       ),
     );
-    details.addEventListener('contextmenu', (ev) => refsMenu(ev, g, spot && (() => openSearchHit(spot.c, spot.r.place.path)), () => (details.open = true)));
-    rows.push(h('li', {}, details));
+    details.addEventListener('contextmenu', (ev) => refsMenu(ev, g, spot && (() => open(spot)), () => (details.open = true)));
+    const li = h('li', {}, details);
+    if (!own) rows.push(li);
+    else if (listed) head(`0${listed.place.group ?? ''}`, listed.place.group ?? 'Links.md').push(li);
+    else head(`1${Object.keys(REFS_KINDS).indexOf(g.kind)}`, REFS_KINDS[g.kind] ?? g.kind).push(li);
   }
+  for (const [, { title, rows: items }] of [...heads].sort(([a], [b]) => (a[0] !== b[0] || a[0] === '0' ? (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0) : a < b ? -1 : 1))) rows.push(h('li', { class: 'refs-head' }, h('h2', {}, title)), ...items);
   out.replaceChildren(...rows);
-  $('refs-count').textContent = `${num(rows.length)} von ${num(groups.length)} Zielen`;
+  const shown = rows.filter((li) => !li.classList.contains('refs-head')).length;
+  $('refs-count').textContent = `${num(shown)} von ${num(groups.length)} Zielen`;
 }
 
-/** The view, drawn into `#log`; the door's answer is kept for the cases it was read from. */
-async function refsShow() {
-  const status = h('p', { class: 'hint', role: 'status', id: 'refs-count' }, 'Die Fälle werden gelesen …');
+/** The view, drawn into `#log`; the door's answer is kept for the cases it was read from. `own`: the open case alone. */
+async function refsShow(own = false) {
+  const status = h('p', { class: 'hint', role: 'status', id: 'refs-count' }, own ? 'Der Fall wird gelesen …' : 'Die Fälle werden gelesen …');
   const choice = (key, label, values, words) =>
     h(
       'label',
@@ -163,7 +185,7 @@ async function refsShow() {
           id: `refs-${key}`,
           onchange: (ev) => {
             refsFilter[key] = ev.target.value;
-            refsDraw(st.refs.doc);
+            refsDraw(refsNow.doc);
           },
         },
         h('option', { value: '' }, 'alle'),
@@ -171,22 +193,30 @@ async function refsShow() {
       ),
     );
   const form = h('div', { class: 'refs-filters', id: 'refs-filters' });
-  $('log').replaceChildren(h('div', { class: 'refs', id: 'refs-view' }, h('h1', {}, 'Referenzen der Fälle'), form, status, h('ul', { class: 'refs-rows', id: 'refs-rows' })));
-  if (st.refs?.cases !== st.cases) {
-    try {
-      st.refs = { cases: st.cases, doc: await refsRead(status) };
-    } catch (e) {
-      status.textContent = 'Nicht gelesen.';
-      return say(`Referenzen: ${e.message}`);
-    }
+  const note = h('p', { class: 'hint', id: 'refs-nolinks', hidden: true });
+  $('log').replaceChildren(h('div', { class: 'refs', id: 'refs-view' }, h('h1', {}, own ? 'Referenzen dieses Falls' : 'Referenzen der Fälle'), form, status, note, h('ul', { class: 'refs-rows', id: 'refs-rows' })));
+  try {
+    // the open case is read each time (it may have changed); the cases of the work repo once per list of cases
+    if (own || st.refs?.cases !== st.cases) {
+      const doc = await refsRead(status, own);
+      if (!own) st.refs = { cases: st.cases, doc };
+      refsNow = { own, doc };
+    } else refsNow = { own, doc: st.refs.doc };
+  } catch (e) {
+    status.textContent = 'Nicht gelesen.';
+    return say(`Referenzen: ${e.message}`);
   }
-  const doc = st.refs.doc;
+  const doc = refsNow.doc;
   if (!$('refs-rows')) return;
+  if (own && !doc.hasLinks) {
+    note.hidden = false;
+    note.append('Dieser Fall hat keine ', nt('Links.md'), '. In Neovim legt ', nt(':Case links add'), ' sie an; die Seite schreibt sie nicht.');
+  }
   const kases = [...new Set(list(doc.refs).map((r) => r.place.case))].sort();
   form.replaceChildren(
     choice('kind', 'Art', list(doc.kinds).map((k) => [k, doc.counts.kinds[k] ?? 0]), REFS_KINDS),
     choice('place', 'Fundort', list(doc.places).map((p) => [p, doc.counts.places[p] ?? 0]), REFS_PLACES),
-    choice('kase', 'Fall', kases.map((k) => [k, null]), {}),
+    own ? null : choice('kase', 'Fall', kases.map((k) => [k, null]), {}),
     h(
       'label',
       {},

@@ -1864,3 +1864,95 @@ test('the overview of a case without State.md, Task.md, support info or links: o
   await expect(page.locator('#logs tbody tr')).toHaveCount(5);
   await clean(page, watch);
 });
+
+/** Invented cases for the references of one case: Links.md with groups and purposes, a link repeated elsewhere, a case without it. */
+function caseRefsWork() {
+  const doc = 'https://docs.tricentis.com/tosca-2026.1/en-us/content/settings.htm';
+  return {
+    [`${SAP}/Open/1268054/.case.json`]: JSON.stringify({ title: 'Invented one' }),
+    [`${SAP}/Open/1268054/Links.md`]: ['# Links', '', '## Tickets', '', '- [Ticket](https://example-org.atlassian.net/browse/ABC-1) — the ticket of the customer', '', '## Docs & references', '', `- [Settings](${doc}) — what the setting does`, ''].join('\n'),
+    [`${SAP}/Open/1268054/Summary.md`]: `Read ${doc} and https://support-hub.tricentis.com/kb?id=kb_article_view&sysparm_article=KB0000042\n`,
+    [`${SAP}/Open/1268054/Replies/01_Reply.md`]: 'see [the page](https://learn.microsoft.com/page)\n',
+    [`${SAP}/Open/1268054/assets/agent.log`]: 'GET https://example.test/from-assets\n',
+    [`${SAP}/Closed/1100000/.case.json`]: JSON.stringify({ title: 'Invented two' }),
+    [`${SAP}/Closed/1100000/Summary.md`]: 'only https://learn.microsoft.com/two\n',
+  };
+}
+
+test('the references of the open case: Links.md first with its groups and purposes, the rest by kind; a place opens its file', async ({ page }) => {
+  await spyOnIndexedDb(page);
+  await fakeCase(page, { name: 'WKDBook-Tricentis', tree: caseRefsWork() });
+  const watch = await watchPage(page, 'casedesk.html');
+  await page.goto(pageUrl('casedesk.html'));
+  await expect(page.locator('body')).toHaveAttribute('data-state', 'ready', { timeout: 30_000 });
+  await page.locator('#pick-work').click();
+  await expect(page.locator('#recent-cases > li')).toHaveCount(2);
+  await page.locator('#cases-SAP').click();
+  await page.locator('.caselist').getByRole('button', { name: '1268054', exact: true }).click();
+  await expect(page.locator('#overview')).toHaveAttribute('aria-busy', 'false');
+
+  // Fall → Referenzen …: this case alone; the entries of Links.md under their headings with the purpose, the rest by kind
+  await page.locator('#menubutton-case').click();
+  await page.getByRole('menuitem', { name: 'Referenzen …' }).click();
+  await expect(page.locator('#refs-view').getByRole('heading', { level: 1 })).toHaveText('Referenzen dieses Falls');
+  expect(new URL(page.url()).hash).toBe('#view=caserefs');
+  await expect(page.locator('#refs-count')).toHaveText('4 von 4 Zielen');
+  await expect(page.locator('#refs-rows .refs-head')).toHaveText(['Tickets', 'Docs & references', 'KB', 'Microsoft']);
+  await expect(page.locator('#refs-kase')).toHaveCount(0);
+  await expect(page.locator('#refs-nolinks')).toBeHidden();
+  await expect(page.locator('#refs-view')).not.toContainText('from-assets');
+  const rows = page.locator('#refs-rows > li:not(.refs-head)');
+  await expect(rows.nth(1).locator('summary')).toContainText('Settings');
+  await expect(rows.nth(1).locator('summary')).toContainText('what the setting does');
+  // a link of Links.md that is written in Summary.md too stays one row, with both places
+  await rows.nth(1).locator('summary').click({ position: { x: 600, y: 5 } });
+  const places = rows.nth(1).locator('.ref-places li');
+  await expect(places).toHaveCount(2);
+  await expect(places.first()).toContainText('Links.md:');
+  await expect(places.last()).toContainText('Summary.md:1');
+  // the filters work as over all cases
+  await page.locator('#refs-kind').selectOption('kb');
+  await expect(page.locator('#refs-count')).toHaveText('1 von 4 Zielen');
+  await page.locator('#refs-kind').selectOption('');
+  await page.locator('#refs-text').fill('learn.microsoft');
+  await expect(page.locator('#refs-count')).toHaveText('1 von 4 Zielen');
+  await page.locator('#refs-text').fill('');
+
+  // a place opens its file in this case; Back brings the view again
+  await rows.nth(1).locator('summary').click({ position: { x: 600, y: 5 } });
+  await places.last().getByRole('button').click();
+  await expect(page.locator('#asset-preview h2')).toHaveText('Summary.md');
+  await page.goBack();
+  await expect(page).toHaveURL(/#view=caserefs$/);
+  await expect(page.locator('#refs-rows .refs-head')).toHaveCount(4);
+
+  // the tab beside Assets leads here too
+  await page.locator('#menubutton-case').click();
+  await page.getByRole('menuitem', { name: 'Assets …' }).click();
+  await expect(page.locator('#tab-refs')).toBeVisible();
+  await page.locator('#tab-refs').click();
+  await expect(page.locator('#refs-view').getByRole('heading', { level: 1 })).toHaveText('Referenzen dieses Falls');
+
+  const writes = await clean(page, watch);
+  for (const w of writes) for (const s of ['atlassian', 'microsoft', 'Invented', 'settings']) expect(w.json).not.toContain(s);
+});
+
+test('the references of an open case without Links.md: the view says so and names the command', async ({ page }) => {
+  await spyOnIndexedDb(page);
+  await fakeCase(page, { name: 'WKDBook-Tricentis', tree: caseRefsWork() });
+  const watch = await watchPage(page, 'casedesk.html');
+  await page.goto(pageUrl('casedesk.html'));
+  await expect(page.locator('body')).toHaveAttribute('data-state', 'ready', { timeout: 30_000 });
+  await page.locator('#pick-work').click();
+  await expect(page.locator('#recent-cases > li')).toHaveCount(2);
+  await page.locator('#cases-SAP').click();
+  await page.locator('.caselist').getByRole('button', { name: '1100000', exact: true }).click();
+  await expect(page.locator('#overview')).toHaveAttribute('aria-busy', 'false');
+  await page.locator('#menubutton-case').click();
+  await page.getByRole('menuitem', { name: 'Referenzen …' }).click();
+  await expect(page.locator('#refs-nolinks')).toContainText(':Case links add');
+  await expect(page.locator('#refs-nolinks')).toContainText('die Seite schreibt sie nicht');
+  await expect(page.locator('#refs-rows .refs-head')).toHaveText(['Microsoft']);
+  const writes = await clean(page, watch);
+  for (const w of writes) for (const s of ['microsoft', 'Invented']) expect(w.json).not.toContain(s);
+});

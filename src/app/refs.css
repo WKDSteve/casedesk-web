@@ -50,3 +50,12 @@
 .ref-places li {
   padding: 2px 0 2px 16px;
 }
+
+.refs-head h2 {
+  font-size: 16px;
+  margin: 16px 0 4px;
+}
+
+.ref-purpose {
+  color: var(--dim);
+}
