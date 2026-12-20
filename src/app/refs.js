@@ -21,23 +21,36 @@ async function refsRead(status, own) {
   const cases = own ? [st.folder.case ?? { area: '', name: st.folder.name }] : searchCases();
   const files = [];
   const blobs = [];
+  let tosca;
   for (const [i, c] of cases.entries()) {
     status.textContent = `${num(i)} von ${num(cases.length)} Fällen gelesen …`;
     const handle = own ? st.folder.handle : st.cases?.handles.get(caseKey(c));
     const entries = handle ? (await listTree(handle).catch(() => [])).filter((e) => e.kind === 'file' && !e.path.startsWith('assets/')) : [];
     if (!entries.length) continue;
+    // the version the customer runs: the sidecar of the open case says it (no text file for the door), the core compares
+    const side = own ? entries.find((e) => e.path === '.case.json') : null;
+    if (side) {
+      try {
+        const file = await side.handle.getFile();
+        if (file.size <= SEARCH_MAX_BYTES) tosca = JSON.parse(await file.text()).tosca_version;
+      } catch {
+        // a sidecar that is no JSON names no version
+      }
+    }
     const keep = new Set(list((await door('search', { op: 'readable', paths: entries.map((e) => e.path), assets: false })).paths));
     for (const e of entries) {
       if (!keep.has(e.path)) continue;
       try {
         const file = await e.handle.getFile();
-        if (file.size <= SEARCH_MAX_BYTES) files.push({ path: e.path, case: refsCase(c), blob: blobs.push(new Uint8Array(await file.arrayBuffer())) });
+        if (file.size > SEARCH_MAX_BYTES) continue;
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        files.push({ path: e.path, case: refsCase(c), blob: blobs.push(bytes) });
       } catch {
         // a file that went away has no links
       }
     }
   }
-  const doc = await door('refs', { files }, blobs);
+  const doc = await door('refs', { files, tosca_version: typeof tosca === 'string' ? tosca : undefined }, blobs);
   doc.hasLinks = files.some((f) => f.path === 'Links.md');
   return doc;
 }
@@ -211,6 +224,19 @@ async function refsShow(own = false) {
   if (own && !doc.hasLinks) {
     note.hidden = false;
     note.append('Dieser Fall hat keine ', nt('Links.md'), '. In Neovim legt ', nt(':Case links add'), ' sie an; die Seite schreibt sie nicht.');
+  }
+  const links = own ? doc.doc_links : null;
+  const wrong = links ? list(links.mismatches) : [];
+  if (wrong.length) {
+    // the doc links on another Tosca version than the customer's: the core found them, the page names them
+    note.after(
+      h(
+        'div',
+        { class: 'hint warn', id: 'refs-doclinks' },
+        h('p', {}, `${num(wrong.length)} ${wrong.length === 1 ? 'Doku-Link' : 'Doku-Links'} auf andere Tosca-Version (Kunde: ${links.customer_version}, Quelle: ${links.customer_source})`),
+        h('ul', {}, wrong.map((m) => h('li', {}, h('a', { href: m.url, target: '_blank', rel: 'noopener noreferrer', translate: 'no' }, m.url), h('span', { class: 'dim' }, ` – ${m.found_version} in `), nt(m.file)))),
+      ),
+    );
   }
   const kases = [...new Set(list(doc.refs).map((r) => r.place.case))].sort();
   form.replaceChildren(

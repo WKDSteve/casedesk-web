@@ -1919,7 +1919,8 @@ end
 --- the texts handed in, with its kind and place, the groups over them (a group's `refs` are 1-based positions in
 --- `refs`) and the counts per kind and place. Each file is `{ path, blob, case? }`: `path` from the case folder,
 --- the text a blob read as a log is read (a file that is no text counts as empty), `case` a name the page chose.
----@param p table  `{ files = { { path, blob, case? } }, snow_url_format? }`
+---@param p table  `{ files = { { path, blob, case? } }, snow_url_format?, tosca_version? }` (`doc_links` of the answer: the
+--- doc links on another Tosca version than `tosca_version`, `casedesk.web.doclinks`)
 ---@param blobs string[]
 ---@return table
 local function refs_of(p, blobs)
@@ -1981,6 +1982,9 @@ local function refs_of(p, blobs)
     counts = r.counts,
     kinds = refs.KINDS,
     places = refs.PLACES,
+    doc_links = require("casedesk.web.doclinks").check(files, {
+      tosca_version = type(p.tosca_version) == "string" and p.tosca_version or nil,
+    }),
   }
 end
 

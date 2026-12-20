@@ -1879,6 +1879,31 @@ function caseRefsWork() {
   };
 }
 
+test('the references of the open case name the docs links on another Tosca version than the customer\'s', async ({ page }) => {
+  const work = {
+    [`${SAP}/Open/1268054/.case.json`]: JSON.stringify({ title: 'Invented one', tosca_version: '25.1.7' }),
+    [`${SAP}/Open/1268054/Replies/01_Reply.md`]: 'Read https://docs.tricentis.com/tosca-2026.1/en-us/content/a.htm and https://docs.tricentis.com/tosca-2025.1/en-us/content/b.htm\n',
+  };
+  await spyOnIndexedDb(page);
+  await fakeCase(page, { name: 'WKDBook-Tricentis', tree: work });
+  const watch = await watchPage(page, 'casedesk.html');
+  await page.goto(pageUrl('casedesk.html'));
+  await expect(page.locator('body')).toHaveAttribute('data-state', 'ready', { timeout: 30_000 });
+  await page.locator('#pick-work').click();
+  await expect(page.locator('#recent-cases > li')).toHaveCount(1);
+  await page.locator('#cases-SAP').click();
+  await page.locator('.caselist').getByRole('button', { name: '1268054', exact: true }).click();
+  await expect(page.locator('#overview')).toHaveAttribute('aria-busy', 'false');
+  await page.locator('#menubutton-case').click();
+  await page.getByRole('menuitem', { name: 'Referenzen …' }).click();
+  const notice = page.locator('#refs-doclinks');
+  await expect(notice.locator('p')).toHaveText('1 Doku-Link auf andere Tosca-Version (Kunde: 2025.1, Quelle: .case.json)');
+  await expect(notice.locator('li')).toHaveCount(1);
+  await expect(notice.locator('li a')).toHaveAttribute('href', 'https://docs.tricentis.com/tosca-2026.1/en-us/content/a.htm');
+  await expect(notice.locator('li')).toContainText('Replies/01_Reply.md');
+  await clean(page, watch);
+});
+
 test('the references of the open case: Links.md first with its groups and purposes, the rest by kind; a place opens its file', async ({ page }) => {
   await spyOnIndexedDb(page);
   await fakeCase(page, { name: 'WKDBook-Tricentis', tree: caseRefsWork() });
@@ -1901,6 +1926,8 @@ test('the references of the open case: Links.md first with its groups and purpos
   await expect(page.locator('#refs-kase')).toHaveCount(0);
   await expect(page.locator('#refs-nolinks')).toBeHidden();
   await expect(page.locator('#refs-view')).not.toContainText('from-assets');
+  // no Tosca version known for this case: no notice
+  await expect(page.locator('#refs-doclinks')).toHaveCount(0);
   const rows = page.locator('#refs-rows > li:not(.refs-head)');
   await expect(rows.nth(1).locator('summary')).toContainText('Settings');
   await expect(rows.nth(1).locator('summary')).toContainText('what the setting does');

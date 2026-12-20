@@ -156,8 +156,11 @@ case alone, read when the view opens. The entries of `Links.md` come first under
 the Activity Stream, grouped by kind. A link that is in `Links.md` appears only there, with all its places. The filters by
 kind, place and text, the click on a title, the right-click menu and the places (file and line; a click opens the file in
 the case, the link marked) are those of the view over all cases. A case without `Links.md` says so and names
-`:Case links add`; the page never writes `Links.md`. Not yet: the hint on a docs link that points to another Tosca
-version than the customer's (`:Case links` in Neovim); it needs the core (task `casedesk-web/hinweis-doku-link-auf-andere-tosca-version-im-reiter`).
+`:Case links add`; the page never writes `Links.md`. A docs link in the Activity Streams or the replies that points to
+another Tosca version than the customer's (the `tosca_version` of `.case.json`; the check of `:Case links` in Neovim, run
+by the core) is named in a notice above the list, with the link and the file: "N Doku-Links auf andere Tosca-Version
+(Kunde: X, Quelle: …)". Without a `tosca_version` the core falls back to the newest Activity Stream; with none known
+there is no notice.
 
 ### The same error messages in other cases
 
