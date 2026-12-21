@@ -361,6 +361,13 @@ their text and `.case.json` come from casedesk.nvim (`casedesk.new_case`, with i
 checklist), the WorkNote template and the wordings from the work repo. A number that is a case in any state of the area
 is refused, and no file is ever written over one that is there. It needs the work repo (start page).
 
+### A link into the case
+
+*Fall → Link hinzufügen …* does `:Case links add`: link, what it is for (required), an optional link text and the group
+(by default the one of its kind: tickets, docs, SWARM). *Prüfen …* shows the `Links.md` as it would be, *Schreiben*
+writes it. A link that is already listed is refused, a case without `Links.md` gets casedesk.nvim's scaffold, and a file
+that changed since it was read is not overwritten.
+
 ### Writing into the case
 
 The page writes into the case folder (or, for a new case, into the work repo) only when you ask it to, and only new files. Chrome asks once per folder for the

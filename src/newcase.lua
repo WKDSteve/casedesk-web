@@ -1,12 +1,13 @@
--- The new case of the page: `:Case new` without Neovim. The modules of casedesk.nvim that build a case
--- (blueprint, templates, checklist, plan) run here as they are, from the sources the build packs with this file,
--- in an environment of their own: what they read of a disk they get from what the page hands in, what they would
--- write raises. Loaded once by the door `plugin` (src/casedesk_web.lua), which calls the function it returns.
+-- What the page writes into a case: `:Case new` and `:Case links add` without Neovim. The modules of casedesk.nvim
+-- that do it (blueprint, templates, checklist, plan, caselinks) run here as they are, from the sources the build packs
+-- with this file, in an environment of their own: what they read of a disk they get from what the page hands in, what
+-- they write is kept and handed back for the page to write. Loaded once by the door `plugin` (src/casedesk_web.lua), which calls the function it returns.
 local sources
 local loaded = {}
 local files = {} -- virtual path -> text, what the page read
 local dirs = {} -- virtual directory -> list of {name, kind}
 local notes = {}
+local written = {} -- virtual path -> what a module of casedesk.nvim wrote, taken by the page to write it
 
 local function add_file(path, text)
   files[path] = text
@@ -118,14 +119,47 @@ local function read(path)
   return nil, "not there: " .. tostring(path)
 end
 
-local function no_write()
-  error("nothing is written from here")
+-- Nothing reaches a disk here: what a module writes is kept, as lib.nvim.fs.write.to_file would write it (a newline
+-- at the end), and read back by the modules that look at it again.
+local function keep(path, text)
+  text = tostring(text)
+  if text:sub(-1) ~= "\n" then
+    text = text .. "\n"
+  end
+  written[path] = text
+  add_file(path, text)
+  return true
+end
+
+local function sidecar(m)
+  return type(m) == "table" and m or {}
+end
+
+local function text_of(m, field)
+  local v = sidecar(m)[field]
+  return (type(v) == "string" or type(v) == "number") and tostring(v) or ""
 end
 
 local stubs = {
   ["lib.nvim.fs.read"] = read,
-  ["lib.nvim.fs.write.to_file"] = no_write,
-  ["lib.nvim.fs.mkdirp"] = no_write,
+  ["lib.nvim.fs.write.to_file"] = keep,
+  ["lib.nvim.fs.mkdirp"] = function()
+    return true
+  end,
+  -- the scaffold of a missing Links.md (`casedesk.caselinks.ensure`)
+  ["casedesk.apply"] = {
+    run = function(actions)
+      for _, a in ipairs(actions) do
+        if a.kind == "write" then
+          keep(a.path, table.concat(a.lines, "\n"))
+        end
+      end
+      return {}
+    end,
+    errors = function()
+      return true, {}
+    end,
+  },
   ["lib.nvim.fs.collect_recursive"] = {
     files = function()
       return {}
@@ -141,7 +175,17 @@ local stubs = {
   },
   ["casedesk.meta"] = {
     title = function(m)
-      return m and type(m.title) == "string" and m.title or ""
+      return text_of(m, "title")
+    end,
+    text = text_of,
+    links = function(m)
+      local out = {}
+      for _, url in ipairs(type(sidecar(m).links) == "table" and m.links or {}) do
+        if type(url) == "string" and vim.trim(url) ~= "" then
+          out[#out + 1] = vim.trim(url)
+        end
+      end
+      return out
     end,
   },
 }
@@ -184,7 +228,7 @@ local function relative(path)
 end
 
 local function opt(v)
-  if v == vim.NIL or type(v) ~= "string" then
+  if v == vim.NIL or type(v) ~= "string" or v == "" then
     return nil
   end
   return v
@@ -306,8 +350,49 @@ local function plan(p)
   }
 end
 
+--- `:Case links add`: the Links.md of the open case with the link in it.
+local function links_add(p)
+  local caselinks = env.require("casedesk.caselinks")
+  files, dirs, written = {}, {}, {}
+  for name, text in pairs(sources.templates) do
+    add_file("casedesk/templates/" .. name, text)
+  end
+  local dir = config().repo_root .. "/case"
+  local entry = { short = opt(p.short) or "", dir = dir }
+  local path = caselinks.path_of(entry)
+  if opt(p.links) then
+    add_file(path, p.links)
+  end
+  local m = {}
+  if opt(p.sidecar) then
+    local ok, decoded = pcall(vim.json.decode, p.sidecar)
+    m = ok and type(decoded) == "table" and decoded or {}
+  end
+  local result, err = caselinks.add(entry, m, {
+    url = opt(p.url) or "",
+    purpose = opt(p.purpose) or "",
+    label = opt(p.label),
+    section = opt(p.section),
+  })
+  if not result then
+    return { error = err }
+  end
+  return {
+    name = path:sub(#dir + 2),
+    text = written[path],
+    section = result.section,
+    created = opt(p.links) == nil,
+  }
+end
+
 return function(p, blobs)
   sources = sources or vim.json.decode(blobs[p.sources])
+  if p.op == "links_add" then
+    return links_add(p)
+  end
+  if p.op == "sections" then
+    return { sections = env.require("casedesk.caselinks").section_keys() }
+  end
   if p.op == "info" then
     return info(p)
   end

@@ -415,6 +415,7 @@ function caseMenu() {
     note('Fall'),
     item('Assets …', () => showAssets('assets'), { disabled: !f, title: 'Alle Ordner und Dateien unter assets/ ansehen' }),
     item('Diagramme …', () => showAssets('diagrams'), { disabled: !f, title: 'Die Zeichnungen unter Research/Diagrams/' }),
+    item('Link hinzufügen …', () => showUpkeep('addLink'), { disabled: !f?.handle, title: 'Einen Link mit Zweck in die Links.md eintragen wie :Case links add' }),
     item('Referenzen …', () => showRefs(true), { disabled: !f, title: 'Die Links dieses Falls: Links.md mit Zweck, dazu die aus Summary, Replies, Research und Activity Stream' }),
     item('Whiteboard …', () => showBoards(), { disabled: !f, title: `Die Tafeln unter Research/${WHITEBOARD_DIR}/ (Format von tasks-desktop)` }),
     item('Activity Stream …', () => showStream(), {
@@ -2469,17 +2470,21 @@ function lazyView(id, ctx) {
   return view;
 }
 
-/** Datei → Neuer Fall … (src/app/newcase.js, packed apart): the form of `:Case new`. */
+/** What the page writes into cases (src/app/newcase.js, packed apart): `action` of its VIEW. */
+async function showUpkeep(action) {
+  try {
+    const view = await lazyView('newcase', () => ({ h, st, say, door, list, errText, dialog, dialogClean, requestClose, busy, grantAccess, childFolder, childFile, writeWhole, fieldErrors, clearFieldError, loadCases, openCase, searchCases, readFolderAgain }));
+    await view[action]();
+  } catch (e) {
+    say('Nicht geöffnet: ' + errText(e));
+  }
+}
+
+/** Datei → Neuer Fall …: the form of `:Case new`. */
 async function showNewCase() {
   if (!st.work) return goStart();
   if (!st.cases) await loadCases();
-  if (!st.cases) return;
-  try {
-    const view = await lazyView('newcase', () => ({ h, st, say, door, list, errText, dialog, dialogClean, requestClose, busy, grantAccess, childFolder, childFile, writeWhole, fieldErrors, clearFieldError, loadCases, openCase, searchCases }));
-    view.show();
-  } catch (e) {
-    say('Neuer Fall nicht geöffnet: ' + errText(e));
-  }
+  if (st.cases) await showUpkeep('show');
 }
 
 /** The view References (src/app/refs.js): every case of the work repo, or `own` the case open (Fall → Referenzen …). */

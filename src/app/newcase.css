@@ -5,7 +5,8 @@
   padding-inline-start: 1.2em;
 }
 
-#new-plan pre {
+#new-plan pre,
+#link-plan pre {
   white-space: pre-wrap;
   font-size: 0.85em;
 }

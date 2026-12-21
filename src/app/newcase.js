@@ -1,7 +1,7 @@
-// The new case (:Case new -form), packed apart (LAZY_VIEWS): a form, what would be written, then the writing into the
-// work repo. What a case consists of comes from casedesk.nvim (NEWCASE_SOURCES, run by NEWCASE_LUA behind the door
+// What the page writes into cases, packed apart (LAZY_VIEWS): the new case (:Case new -form) and a link into the open
+// case (:Case links add): a form, what would be written, then the writing. What is written comes from casedesk.nvim (NEWCASE_SOURCES, run by NEWCASE_LUA behind the door
 // `plugin`); this part only asks, shows and writes, and never over anything that is there.
-/* global NEWCASE_CSS, NEWCASE_LUA, NEWCASE_SOURCES, h, st, say, door, list, errText, dialog, dialogClean, requestClose, busy, grantAccess, childFolder, childFile, writeWhole, fieldErrors, clearFieldError, loadCases, openCase, searchCases */
+/* global NEWCASE_CSS, NEWCASE_LUA, NEWCASE_SOURCES, h, st, say, door, list, errText, dialog, dialogClean, requestClose, busy, grantAccess, childFolder, childFile, writeWhole, fieldErrors, clearFieldError, loadCases, openCase, searchCases, readFolderAgain */
 
 const newCall = (params) => {
   const enc = new TextEncoder();
@@ -202,7 +202,110 @@ async function showPlan(info, given) {
   );
 }
 
+/** The text of the file `name` in `dir`, null when there is none. */
+async function textOf(dir, name) {
+  const f = await childFile(dir, name);
+  return f ? (await f.getFile()).text() : null;
+}
+
+async function showLinkForm(values = {}) {
+  const folder = st.folder;
+  const { sections } = await newCall({ op: 'sections' });
+  const box = (id, attrs = {}) => h('input', { id: `link-${id}`, type: 'text', autocomplete: 'off', size: '48', translate: 'no', value: values[id] ?? '', ...attrs });
+  const url = box('url', { required: true, inputmode: 'url' });
+  const purpose = box('purpose', { required: true });
+  const label = box('label');
+  const section = h('select', { id: 'link-section' }, h('option', { value: '' }, 'nach Art des Links'), list(sections).map((s) => h('option', { value: s, translate: 'no' }, s)));
+  section.value = values.section ?? '';
+  for (const input of [url, purpose]) input.addEventListener('input', () => clearFieldError(input));
+  const form = h(
+    'form',
+    {
+      method: 'dialog',
+      novalidate: true,
+      id: 'link-form',
+      onsubmit: (ev) => {
+        ev.preventDefault();
+        busy(async () => {
+          const problems = [];
+          if (!url.value.trim()) problems.push([url, 'Link eingeben']);
+          if (!purpose.value.trim()) problems.push([purpose, 'Wofür ist der Link?']);
+          if (problems.length) return fieldErrors(problems);
+          await showLinkPlan(folder, { url: url.value, purpose: purpose.value, label: label.value, section: section.value });
+        });
+      },
+    },
+    h('label', {}, 'Link ', url),
+    h('label', {}, 'Wofür ', purpose),
+    h('label', {}, 'Linktext (optional) ', label),
+    h('label', {}, 'Gruppe ', section),
+    h('div', { class: 'buttons' }, h('button', { type: 'submit', class: 'primary' }, 'Prüfen …'), h('button', { type: 'button', onclick: requestClose }, 'Abbrechen')),
+  );
+  dialog('Link hinzufügen', h('div', {}, h('style', {}, NEWCASE_CSS), form), () => url.value !== '' || purpose.value !== '');
+  url.focus();
+}
+
+/** The Links.md as it would be, and the button that writes it, only over the file it was made from. */
+async function showLinkPlan(folder, given) {
+  const dir = folder.handle;
+  const links = await textOf(dir, 'Links.md');
+  const sidecar = await textOf(dir, '.case.json');
+  let short = folder.case?.short ?? '';
+  try {
+    short = String(JSON.parse(sidecar ?? '{}').case ?? short);
+  } catch {
+    // a broken sidecar: the number of the folder stays
+  }
+  const plan = await newCall({ op: 'links_add', ...given, short, links, sidecar });
+  const back = h('button', { type: 'button', id: 'link-back', onclick: () => busy(() => showLinkForm(given)) }, 'Zurück');
+  const make = h(
+    'button',
+    {
+      type: 'button',
+      class: 'primary',
+      id: 'link-write',
+      disabled: Boolean(plan.error),
+      onclick: async () => {
+        if ((await grantAccess(dir, 'readwrite')) !== 'granted') return say('Kein Schreibrecht für den Fallordner: Chrome hat es nicht erlaubt.');
+        make.disabled = true;
+        await busy(
+          async () => {
+            if ((await textOf(dir, plan.name)) !== links) throw new Error(`${plan.name} hat sich geändert: nichts geschrieben. Noch einmal prüfen.`);
+            await writeWhole(dir, plan.name, plan.text);
+            dialogClean();
+            document.getElementById('dialog').close();
+            if (st.folder === folder) st.folder = await readFolderAgain();
+            say(`Link in ${plan.name} unter „${plan.section}“ eingetragen.`);
+          },
+          (e) => {
+            say(errText(e));
+            make.disabled = false;
+          },
+        );
+      },
+    },
+    'Schreiben',
+  );
+  dialog(
+    'Link hinzufügen',
+    h(
+      'div',
+      { id: 'link-plan' },
+      h('style', {}, NEWCASE_CSS),
+      plan.error
+        ? h('p', { class: 'field-error', role: 'alert' }, plan.error)
+        : [h('p', {}, plan.created ? 'Neu angelegt wird ' : 'Geschrieben wird ', h('span', { translate: 'no' }, plan.name), ':'), h('pre', { translate: 'no' }, plan.text)],
+      h('div', { class: 'buttons' }, make, back),
+    ),
+    () => true,
+  );
+}
+
 const VIEW = {
+  async addLink() {
+    if (!st.folder?.handle) return say('Erst einen Fall öffnen.');
+    await showLinkForm();
+  },
   show() {
     if (!st.work) return say('Erst das Arbeits-Repo wählen (Startseite).');
     showForm();
