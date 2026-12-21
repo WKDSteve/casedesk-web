@@ -75,3 +75,12 @@ test('a Links.md that changed since it was read is not overwritten', async ({ pa
   await expect(page.locator('#status')).toContainText('hat sich geändert');
   expect((await files(page))['Links.md']).toBe('changed elsewhere\n');
 });
+
+test('a Links.md that is not UTF-8 is refused: writing it back would lose its letters', async ({ page }) => {
+  // "Gr(u-umlaut)n" in Windows-1252
+  const ansi = `base64:${Buffer.from([0x23, 0x20, 0x47, 0x72, 0xfc, 0x6e, 0x0a]).toString('base64')}`;
+  await open(page, { '.case.json': JSON.stringify({ case: '7' }), 'Links.md': ansi });
+  await fill(page, 'https://example.invalid/new');
+  await expect(page.locator('#status')).toContainText('kein UTF-8');
+  await expect(page.locator('#link-write')).toHaveCount(0);
+});

@@ -202,10 +202,16 @@ async function showPlan(info, given) {
   );
 }
 
-/** The text of the file `name` in `dir`, null when there is none. */
+/** The text of the file `name` in `dir`, null when there is none. Not UTF-8: refused, what is written back is UTF-8. */
 async function textOf(dir, name) {
   const f = await childFile(dir, name);
-  return f ? (await f.getFile()).text() : null;
+  if (!f) return null;
+  const bytes = await (await f.getFile()).arrayBuffer();
+  try {
+    return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
+  } catch {
+    throw new Error(`${name} ist kein UTF-8: nichts geschrieben. Bitte in Neovim ändern.`);
+  }
 }
 
 async function showLinkForm(values = {}) {
