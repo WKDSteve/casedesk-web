@@ -1790,6 +1790,19 @@ test('the whole case in a tab of its own: replies, notes and research beside the
   await clean(page, watch);
 });
 
+test('the SLA line of the overview: a Low case is ohne Uhr without clocks, a case set to Sev 0 says so', async ({ page }) => {
+  for (const [name, meta, want] of [
+    ['123457', { priority: '4 - Low' }, /^SLA: ohne Uhr$/],
+    ['123458', { priority: '2 - High', escalation: { severity: 'sev0', since: '2026-11-25T08:00:00Z' } }, /^SLA \(Sev 0\): Ball .*Erstreaktion/],
+  ] as const) {
+    await fakeCase(page, { name, tree: { '.case.json': JSON.stringify({ case: name, created: '2026-11-25T08:00:00Z', ...meta }) } });
+    await page.goto(pageUrl('casedesk.html'));
+    await expect(page.locator('body')).toHaveAttribute('data-state', 'ready', { timeout: 30_000 });
+    await page.locator('#pick').click();
+    await expect(page.locator('#overview-sla')).toHaveText(want);
+  }
+});
+
 test('the overview on top of a case: the card, the clocks, the versions, State.md and Task.md in brief, the sessions', async ({ page }) => {
   await spyOnIndexedDb(page);
   const snow = 'https://support-hub.tricentis.com/now/x_ttng2_sapresolve_case/0123456789abcdef0123456789abcdef';
