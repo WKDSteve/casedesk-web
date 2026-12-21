@@ -235,7 +235,7 @@ const SLA_FILE = JSON.stringify({
 });
 /**
  * Invented cases for door `sla_report` in UTC, the way sla.html reads them from every state's folder: r1 replied in
- * time, r2 200 s late (P1, 1 h around the clock), r3 of 2025 without a reply, r4 a sidecar that is no JSON.
+ * time, r2 200 s late (P1, 2 business hours), r3 of 2025 without a reply, r4 a sidecar that is no JSON.
  */
 const REPORT = (() => {
   const T0 = Date.UTC(2026, 0, 5, 8) / 1000;
@@ -243,7 +243,7 @@ const REPORT = (() => {
   const stream = (s) => ['Activity', '', '1 total activities.', '', 'Field changes', iso(s).slice(0, 19).replace('T', ' '), 'Assigned to', 'Jane Agent was Empty', ''].join('\n');
   const cases = [
     { id: 'r1', sidecar: { year: '2026', priority: '1 - Very High', last_reply_sent: iso(T0 + 1800) }, stream_text: stream(T0) },
-    { id: 'r2', sidecar: { year: '2026', priority: '1 - Very High', last_reply_sent: iso(T0 + 3600 + 200) }, stream_text: stream(T0) },
+    { id: 'r2', sidecar: { year: '2026', priority: '1 - Very High', last_reply_sent: iso(T0 + 7200 + 200) }, stream_text: stream(T0) },
     { id: 'r3', sidecar: { year: 2025, priority: '2 - High' }, stream_text: stream(T0 - 20 * 86400) },
     { id: 'r4', sidecar: '{ not json', stream_text: stream(T0) },
   ];
@@ -791,7 +791,7 @@ describe('the door in wasmoon', () => {
     assert.deepEqual([...new Set(y2025.months.map((m) => m.month))], ['2025-12']);
     assert.equal(ok('sla_report', { ...params, year: '1999' }, blobs).groups.length, 0);
     // the same cases as door `sla` takes them, and its own values count here too
-    const own = ok('sla_report', { ...params, year: '2026', overrides: { 1: { first_response: 7200 } } }, blobs);
+    const own = ok('sla_report', { ...params, year: '2026', overrides: { 1: { first_response: 3 * 3600 } } }, blobs);
     assert.deepEqual(own.groups.map((g) => [g.met, g.missed]), [
       [2, 0],
       [2, 0],
@@ -978,12 +978,14 @@ describe('the door in wasmoon', () => {
 
   test('sla_levels: the shipped values as Neovim writes them, typed values, own values, a file of Neovim', () => {
     const shipped = ok('sla_levels', { op: 'list' }).levels;
-    assert.deepEqual(shipped.map((l) => l.digit), ['1', '2', '3', '4']);
-    assert.equal(shipped.find((l) => l.digit === '3').text, '4h 3d/2w 6w', 'the shortest exact spelling, as Neovim');
-    assert.equal(shipped.find((l) => l.digit === '2').text, '2h 6h 3bd', 'a fix in business hours reads as bd');
+    assert.deepEqual(shipped.map((l) => l.digit), ['0', '1', '2', '3', '4']);
+    assert.equal(shipped.find((l) => l.digit === '3').text, '12h 1d -', 'the shortest exact spelling, as Neovim');
+    assert.equal(shipped.find((l) => l.digit === '2').text, '6h 12h -', 'the playbook names no fix target');
+    const fix = ok('sla_levels', { op: 'list', overrides: { 2: { fix: 108000 } } }).levels;
+    assert.equal(fix.find((l) => l.digit === '2').text, '6h 12h 3bd', 'a fix in business hours reads as bd');
     assert.ok(shipped.every((l) => l.changed === false));
     const own = ok('sla_levels', { op: 'list', overrides: { 2: { first_response: 3600, fix: 'x' } } }).levels;
-    assert.equal(own.find((l) => l.digit === '2').text, '1h 6h 3bd');
+    assert.equal(own.find((l) => l.digit === '2').text, '1h 12h -');
     assert.equal(own.find((l) => l.digit === '2').changed, true);
     assert.deepEqual(ok('sla_levels', { op: 'parse', text: '2h 1d/3bd 2w' }).level, { first_response: 7200, cadence: [86400, 108000], fix: 1209600 });
     const bad = call('sla_levels', { op: 'parse', text: '4h' });
@@ -1005,6 +1007,40 @@ describe('the door in wasmoon', () => {
     const p2 = (doc) => doc.rows.filter((r) => r.digit === '2' && !r.error).map((r) => r.fix.state);
     assert.ok(p2(after).includes('over'), JSON.stringify(p2(after)));
     assert.notDeepEqual(p2(before), p2(after));
+  });
+
+  test('sla and sla_levels: SAP by the Escalation Playbook: Low without a clock, Sev 0 by hand and its level', () => {
+    const list = ok('sla_levels', { op: 'list' }).levels;
+    assert.deepEqual(list.map((l) => [l.digit, l.label, l.text]), [
+      ['0', 'Sev 0', '1h 1h -'],
+      ['1', 'Very High', '2h 4h -'],
+      ['2', 'High', '6h 12h -'],
+      ['3', 'Medium', '12h 1d -'],
+      ['4', 'Low', '- - -'],
+    ]);
+    const T0 = Date.UTC(2026, 0, 5, 8) / 1000;
+    const sidecar = (priority, extra = {}) => ({ priority, created: '2026-01-05T08:00:00Z', ...extra });
+    const stream = ['Activity', '', '1 total activities.', '', 'Field changes', '2026-01-05 08:00:00', 'Assigned to', 'Jane Agent was Empty', ''].join('\n');
+    const escalated = { escalation: { severity: 'sev0', since: '2026-01-05T08:00:00Z' } };
+    const { params, blobs } = slaDoor({ now: T0 + 60, zone: [{ at: 0, offset: 0 }], cases: [
+      { id: 'low', sidecar: sidecar('4 - Low'), stream_text: stream },
+      { id: 'sev', sidecar: sidecar('2 - High', escalated), stream_text: stream },
+      { id: 'plain', sidecar: sidecar('2 - High'), stream_text: stream },
+    ] });
+    const rows = Object.fromEntries(ok('sla', params, blobs).rows.map((r) => [r.id, r]));
+    assert.equal(rows.low.no_clock, true);
+    assert.equal(rows.low.digit, '4');
+    assert.equal(rows.plain.no_clock ?? false, false);
+    assert.equal(rows.sev.sev0, true);
+    assert.equal(rows.plain.sev0 ?? false, false);
+    assert.ok(rows.sev.first.remaining < rows.plain.first.remaining, 'Sev 0 tightens the clock');
+    // the own values of Sev 0 are taken and counted
+    const own = { 0: { first_response: 600 } };
+    assert.equal(ok('sla_levels', { op: 'list', overrides: own }).levels[0].changed, true);
+    const tight = ok('sla', { ...params, overrides: own }, blobs).rows.find((r) => r.id === 'sev');
+    assert.equal(tight.first.remaining, 540);
+    // no other profile has Sev 0
+    assert.ok(ok('sla_levels', { op: 'list', profile: 'gold' }).levels.every((l) => l.digit !== '0'));
   });
 
   test('sla_levels and sla: the SLA profiles Gold and Platinum besides SAP, a clock typed as -, the window', () => {
@@ -1029,8 +1065,17 @@ describe('the door in wasmoon', () => {
     const fixes = (doc) => doc.rows.filter((r) => r.digit === '2' && !r.error).map((r) => r.fix.state);
     const sap = ok('sla', params, blobs);
     const asGold = ok('sla', { ...params, profile: 'gold' }, blobs);
-    assert.notDeepEqual(fixes(sap), fixes(asGold));
+    // neither SAP (Escalation Playbook) nor Gold names a fix target; the first response differs (6 h, 16 h)
+    assert.ok(fixes(sap).every((s) => s === 'none'), JSON.stringify(fixes(sap)));
     assert.ok(fixes(asGold).every((s) => s === 'none'), JSON.stringify(fixes(asGold)));
+    const firsts = (doc) => doc.rows.filter((r) => r.digit === '2' && !r.error).map((r) => r.first.remaining);
+    assert.notDeepEqual(firsts(sap), firsts(asGold));
+    // an own fix on a level that ships without one counts, instead of turning the row into an error
+    for (const profile of ['sap', 'gold']) {
+      const own = ok('sla', { ...params, profile, overrides: { 2: { fix: 120 } } }, blobs);
+      const p2 = own.rows.filter((r) => r.digit === '2');
+      assert.ok(p2.length > 0 && p2.every((r) => !r.error && r.fix.state !== 'none'), `${profile}: ${JSON.stringify(own.rows)}`);
+    }
     assert.equal(call('sla', { ...params, profile: 'bronze' }, blobs).code, 'bad_request');
     assert.equal(call('sla', { ...params, window: '10x5' }, blobs).code, 'bad_request');
     ok('sla', { ...params, profile: 'gold', window: '24x7', overrides: { 2: { fix: 120 } } }, blobs);

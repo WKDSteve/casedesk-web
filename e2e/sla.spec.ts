@@ -8,12 +8,12 @@ import { expect, test } from '@playwright/test';
 import { LuaFactory } from 'wasmoon';
 import { bundle, slaRequests } from '../build/bundle.mjs';
 import { WebEngine } from '../src/engine.js';
-import { alarmNote, alarmSummary, alarmTitle, atText, ballText, cellText, formatAt, formatDuration, permilleText, slaAlarms } from '../src/sla/util.js';
+import { alarmNote, alarmSummary, alarmTitle, atText, cellText, formatAt, formatDuration, permilleText, prText, rowBall, slaAlarms } from '../src/sla/util.js';
 import { slaDoor, slaTree } from '../test/sla-fixtures.mjs';
 import { fakeCase, idbWrites, OWN_DB, pageUrl, spyOnIndexedDb, violations, watchPage } from './page';
 
 type Cell = { glyph: string; state: string; until_at?: number; remaining?: number; product_defect?: boolean };
-type Row = { id: string; digit?: string; company: string; ball: { kind: string; until_at?: number }; first: Cell; update: Cell; fix: Cell; last_customer_at?: number; last_reply_sent?: number; error?: string };
+type Row = { id: string; digit?: string; company: string; no_clock?: boolean; sev0?: boolean; ball: { kind: string; until_at?: number; hl: string }; first: Cell; update: Cell; fix: Cell; last_customer_at?: number; last_reply_sent?: number; error?: string };
 
 // the fixture's zone is that of Vienna (CET/CEST); the page reads its zone from the browser
 test.use({ timezoneId: 'Europe/Vienna' });
@@ -53,7 +53,7 @@ async function expected(request: Record<string, unknown>, extra: Record<string, 
     return rows.map((row) =>
       row.error
         ? ['–', row.id]
-        : [row.digit ? `P${row.digit}` : 'P?', row.id, row.company, ballText(row.ball), ...[row.first, row.update, row.fix].map((c) => `${c.glyph} ${cellText(c)}`), atText(row.last_customer_at), atText(row.last_reply_sent)],
+        : [prText(row), row.id, row.company, rowBall(row).text, ...[row.first, row.update, row.fix].map((c) => `${c.glyph} ${cellText(c)}`), atText(row.last_customer_at), atText(row.last_reply_sent)],
     );
   } finally {
     engine.close();
@@ -181,13 +181,13 @@ test('own SLA values typed as in Neovim, the warning threshold, an sla-dashboard
     await expect.poll(async () => JSON.stringify((await shown(page)).map((r) => (r[0] === '–' ? r.slice(0, 2) : r)))).toBe(JSON.stringify(want));
   };
   await page.locator('#sla-settings summary').click();
-  await expect(page.locator('#sla-level-2')).toHaveValue('2h 6h 3bd');
+  await expect(page.locator('#sla-level-2')).toHaveValue('6h 12h -');
 
   // P2 with a fix of two minutes: as the core reckons with the same own values
-  await page.locator('#sla-level-2').fill('2h 6h 2m');
+  await page.locator('#sla-level-2').fill('6h 12h 2m');
   await page.locator('#sla-level-2').dispatchEvent('change');
   await expect(page.locator('#sla-level-2-changed')).toHaveText('geändert');
-  await same({ overrides: { 2: { first_response: 7200, cadence: [21600], fix: 120 } }, warn_at: 0.25 });
+  await same({ overrides: { 2: { first_response: 21600, cadence: [43200], fix: 120 } }, warn_at: 0.25 });
   // a line the core cannot read: its reason at the field, nothing changes
   await page.locator('#sla-level-3').fill('4h');
   await page.locator('#sla-level-3').dispatchEvent('change');
@@ -195,7 +195,7 @@ test('own SLA values typed as in Neovim, the warning threshold, an sla-dashboard
   await expect(page.locator('#sla-level-3')).toHaveAttribute('aria-invalid', 'true');
   // back to the values of casedesk.nvim; then a threshold of 50 %
   await page.locator('#sla-reset-2').click();
-  await expect(page.locator('#sla-level-2')).toHaveValue('2h 6h 3bd');
+  await expect(page.locator('#sla-level-2')).toHaveValue('6h 12h -');
   await page.locator('#sla-warn').fill('50');
   await page.locator('#sla-warn').dispatchEvent('change');
   await same({ warn_at: 0.5 });
@@ -565,9 +565,9 @@ const countRow = (g: Count) => [String(g.met), String(g.missed), permilleText(g.
 test('the tab Report: the cases of every state counted as :Cases sla report counts them, per year; the keys of the tabs', async ({ page }) => {
   await page.clock.setFixedTime(new Date((SUMMER.now as number) * 1000));
   await spyOnIndexedDb(page);
-  const stream = (FIXTURE.cases as { stream_text?: string }[])[0].stream_text;
-  // closed, of 2025: replied two days late (P2: 2 h around the clock), so a miss with its delay
-  const closed = { id: '200098', sidecar: { priority: '2 - High', year: '2025', company: 'Theta', title: 'Closed late', created: '2026-03-27T16:00:00Z', last_reply_sent: '2026-03-29T18:00:00Z' }, stream_text: stream };
+  // closed, of 2025: assigned on a Monday morning, replied two days later (P2: 6 business hours), so a miss with its delay
+  const late = ['Activity', '', '1 total activities.', '', 'Field changes', '2026-03-02 09:00:00', 'Assigned to', 'Jane Agent was Empty', ''].join('\n');
+  const closed = { id: '200098', sidecar: { priority: '2 - High', year: '2025', company: 'Theta', title: 'Closed late', created: '2026-03-02T08:00:00Z', last_reply_sent: '2026-03-04T12:00:00Z' }, stream_text: late };
   const all = { ...SUMMER, cases: [...(SUMMER.cases as Record<string, unknown>[]), closed] };
   // a folder of the area that starts with `_` holds no state; its cases do not count
   const tree = { ...slaTree(SUMMER), ...slaTree({ cases: [closed] }, 'Closed'), ...slaTree({ cases: [{ ...closed, id: '200097' }] }, '_archive') };
@@ -752,4 +752,33 @@ test('the tab SLA-Zeiten: an SLA file with a byte order mark takes one change af
   await expect.poll(text).toBe(SLA_TIMES.replace('| 1 h | 1 h |', '| 45 min | 2 h |'));
   await expect(page.locator('#sla-status')).not.toContainText('inzwischen geändert');
   expect((await bytes()).slice(0, 3), 'the mark kept').toEqual([0xef, 0xbb, 0xbf]);
+});
+
+test('a Low case stands as ohne Uhr, a case set to Sev 0 as such; the S0 row of the SLA values', async ({ page }) => {
+  const now = SUMMER.now as number;
+  const stream = (FIXTURE.cases as { stream_text?: string }[])[0].stream_text;
+  const created = '2026-03-27T16:00:00Z';
+  const request = {
+    ...SUMMER,
+    cases: [
+      { id: '300001', sidecar: { priority: '4 - Low', created, company: 'Alpha' }, stream_text: stream },
+      { id: '300002', sidecar: { priority: '2 - High', created, company: 'Beta', escalation: { severity: 'sev0', since: created } }, stream_text: stream },
+      { id: '300003', sidecar: { created, company: 'Gamma' } },
+    ],
+  };
+  await page.clock.setFixedTime(new Date(now * 1000));
+  await fakeCase(page, { name: 'Cases', tree: slaTree(request), writable: true });
+  await page.goto(pageUrl('sla.html'));
+  await expect(page.locator('body')).toHaveAttribute('data-state', 'ready', { timeout: 30_000 });
+  await page.locator('#sla-pick').click();
+  const low = page.locator('#sla-table tbody tr[data-id="300001"]');
+  await expect(low.locator('td').nth(0)).toHaveText('P4');
+  await expect(low.locator('td').nth(3)).toHaveText('ohne Uhr');
+  await expect(page.locator('#sla-table tbody tr[data-id="300002"] td').nth(0)).toHaveText('P2 Sev 0');
+  await expect(page.locator('#sla-table tbody tr[data-id="300003"] td').nth(3)).toHaveText('keine Priorität');
+  await page.locator('#sla-settings summary').click();
+  await expect(page.locator('label[for="sla-level-0"]')).toContainText('S0 Sev 0');
+  await expect(page.locator('#sla-level-0')).toHaveValue('1h 1h -');
+  await page.locator('#sla-profile-gold').check();
+  await expect(page.locator('#sla-level-0')).toHaveCount(0);
 });

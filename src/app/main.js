@@ -1020,13 +1020,15 @@ function overviewParts(info, fileAnswer, row, siPath, siNote, hasMeta) {
   // the clocks in one line, as a row of sla.html
   if (row?.error) content.append(h('p', { class: 'sla-line hl-over', id: 'overview-sla' }, `SLA: nicht lesbar: ${row.error}`));
   else if (row) {
+    const ball = rowBall(row);
     content.append(
       h(
         'p',
         { class: 'sla-line', id: 'overview-sla' },
-        'SLA: ',
-        h('span', { class: `hl-${row.ball.hl}` }, `Ball ${ballText(row.ball)}`),
-        [clockPart('Erstreaktion', row.first), clockPart('Rückmeldung', row.update), clockPart('Korrektur', row.fix)].filter(Boolean).flatMap((x) => [' · ', x]),
+        `SLA${row.sev0 ? ' (Sev 0)' : ''}: `,
+        h('span', { class: `hl-${ball.hl}` }, row.no_clock ? ball.text : `Ball ${ball.text}`),
+        // no clock at all: three dashes would say nothing
+        (row.no_clock ? [] : [clockPart('Erstreaktion', row.first), clockPart('Rückmeldung', row.update), clockPart('Korrektur', row.fix)]).filter(Boolean).flatMap((x) => [' · ', x]),
       ),
     );
   } else if (hasMeta) content.append(h('p', { class: 'sla-line hint', id: 'overview-sla' }, 'SLA: keine Uhr für diesen Fall (keine Priorität oder nicht offen).'));

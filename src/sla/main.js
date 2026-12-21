@@ -416,10 +416,10 @@ function table() {
         : h(
             'tr',
             { 'data-id': r.id, class: r.id === sla.flagged ? 'flagged' : undefined },
-            h('td', { class: r.digit ? 'pr' : 'pr dim' }, r.digit ? `P${r.digit}` : 'P?'),
+            h('td', { class: r.digit ? 'pr' : 'pr dim' }, prText(r)),
             h('td', { translate: 'no', title: r.title || undefined }, caseButton(r)),
             h('td', { class: 'company', translate: 'no' }, r.company),
-            h('td', { class: `hl-${r.ball.hl}` }, ballText(r.ball)),
+            h('td', { class: `hl-${rowBall(r).hl}` }, rowBall(r).text),
             cell(r.first),
             cell(r.update),
             cell(r.fix),
@@ -617,7 +617,7 @@ async function setLevel(digit, input) {
     sla.settings = withOwnSlaLevels(sla.settings, { ...ownSlaLevels(sla.settings), [digit]: r.level });
     saveSettings();
     await redraw();
-    say(`P${digit}: eigene SLA-Werte übernommen`);
+    say(`${levelTag(digit)}: eigene SLA-Werte übernommen`);
   } catch (e) {
     fieldError(input, reason(e));
   }
@@ -628,7 +628,7 @@ async function resetLevel(digit) {
   sla.settings = withOwnSlaLevels(sla.settings, rest);
   saveSettings();
   await redraw();
-  say(`P${digit}: die SLA-Werte von casedesk.nvim`);
+  say(`${levelTag(digit)}: die SLA-Werte von casedesk.nvim`);
 }
 
 /** Count by another SLA profile, or in another window (as `:Cases sla profile` and `:Cases sla window`). */
@@ -697,7 +697,7 @@ function levelsBlock() {
     return h(
       'div',
       { class: 'level-row' },
-      h('label', { for: input.id }, `P${l.digit} `, h('span', { class: 'dim', translate: 'no' }, l.label)),
+      h('label', { for: input.id }, `${levelTag(l.digit)} `, h('span', { class: 'dim', translate: 'no' }, l.label)),
       input,
       l.changed ? h('span', { class: 'hl-warn', id: `sla-level-${l.digit}-changed` }, 'geändert') : null,
       l.changed ? h('button', { type: 'button', id: `sla-reset-${l.digit}`, onclick: () => resetLevel(l.digit) }, 'Zurücksetzen') : null,

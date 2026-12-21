@@ -11,12 +11,21 @@ export const SLA_DEFAULTS = { priorities: ['1', '2', '3', '4'], hideWaiting: fal
 
 /**
  * The SLA profiles of casedesk.nvim (`casedesk.sla.defaults`, docs/SLA.md "Profile") the cases can count by, in the
- * order offered: Gold (the normal support), Platinum, SAP (SAP's SLAs towards Tricentis).
+ * order offered: Gold (the normal support), Platinum, SAP (the case SLA of the Escalation Playbook).
  */
 export const SLA_PROFILES = { gold: 'Gold', platinum: 'Platinum', sap: 'SAP' };
 
 /** The windows a whole profile can count in (as `:Cases sla window`); '' leaves each priority its own. */
 export const SLA_WINDOWS = { '': 'je Priorität', business: 'Bürozeit', '24x7': '24x7' };
+
+/** The name of a level of the SLA numbers: `P2`, and `S0` for Sev 0 (a severity, no priority). */
+export const levelTag = (digit) => (digit === '0' ? 'S0' : `P${digit}`);
+
+/** The column Pr of a row: the priority (`P?` for none), and Sev 0 where the case is set to it. */
+export const prText = (r) => (r.digit ? `P${r.digit}${r.sev0 ? ' Sev 0' : ''}` : 'P?');
+
+/** The column Ball of a row: `ohne Uhr` for a level without any clock (SAP's Low), else whose turn it is. */
+export const rowBall = (r) => (r.no_clock ? { text: 'ohne Uhr', hl: 'dim' } : { text: ballText(r.ball), hl: r.ball.hl });
 
 /** The three clocks of a row, as the columns name them. */
 export const SLA_CLOCKS = { first: 'Erstreaktion', update: 'Rückmeldung', fix: 'Korrektur' };
@@ -100,7 +109,8 @@ const slaSeconds = (v) => Number.isInteger(v) && v >= 1 && v <= MAX_SLA_SECONDS;
 export function readSlaLevels(raw) {
   const out = {};
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return out;
-  for (const d of ['1', '2', '3', '4']) {
+  // '0': SAP's Sev 0, which tightens the clocks of a case set to it
+  for (const d of ['0', '1', '2', '3', '4']) {
     const v = raw[d];
     if (typeof v !== 'object' || v === null) continue;
     const clean = {};

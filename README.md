@@ -543,6 +543,11 @@ The same table as `:Cases sla dashboard` in Neovim: per open case its priority, 
 and when the customer wrote last (*Kunde*) and the last reply went out (*Gesendet*); each clock with `✓` met, `●` on track, `▲` under the warning threshold, `✖` overdue or `⏸` stopped, the time left and a bar of
 what is left of its budget (`PF`: the update at the pace of a product defect).
 
+An SAP case counts first response and update in business hours and has no fix target (*Korrektur* shows `-` unless an
+own value is typed). A *Low* case has no clock at all: its column *Ball* says *ohne Uhr* (a case without a priority says
+*keine Priorität*). A case set to Sev 0 (`:Case escalate sev0`) shows *Sev 0* after its priority and counts with the
+tighter times from the moment it was set; its numbers are the line *S0* of the SLA values.
+
 1. Check the file against `SHA256SUMS` and open it in Chrome: `file:///C:/repos/casedesk-web/sla.html`.
 2. *Fall-Ordner wählen …* and pick the folder of the cases of one area (`…/Cases/SAP_Support/Cases`). The page reads
    below its folder of open cases (`Open`, a setting) each case's `.case.json` and newest
@@ -555,8 +560,8 @@ what is left of its budget (`PF`: the update at the pace of a product defect).
 
 *Einstellungen* (`s`) folds open above the table: the priorities shown (`1` to `4` switch them), the waiting cases
 hidden (`w`), the order (`o`: most urgent first, by priority, by company) and the name of the folder of open cases;
-below them the *SLA-Profil* the cases count by (`p`: Gold, the normal support and the default, Platinum, or SAP, SAP's
-SLAs towards Tricentis; as `:Cases sla profile` of casedesk.nvim, docs/SLA.md "Profile" there), the window of first
+below them the *SLA-Profil* the cases count by (`p`: Gold, the normal support and the default, Platinum, or SAP, the
+case SLA of the Escalation Playbook; as `:Cases sla profile` of casedesk.nvim, docs/SLA.md "Profile" there), the window of first
 response and update (`f`: each priority its own, business hours, 24x7; as `:Cases sla window`), and the SLA numbers of
 each priority of that profile, typed and shown as in Neovim (`4h 3d/2w 6w`: first response, update without/with a
 product defect, fix; `1bd` is a business day, `-` no such clock), with *geändert* and *Zurücksetzen*, the warning

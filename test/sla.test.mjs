@@ -3,7 +3,7 @@
 
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
-import { alarmNote, alarmStep, alarmSummary, alarmTitle, atText, ballText, cellBar, cellText, formatDuration, isCaseFolder, newestStream, ownSlaLevels, permilleText, quoteText, readSlaSettings, SLA_DEFAULTS, slaAlarms, withOwnSlaLevels, zoneTransitions } from '../src/sla/util.js';
+import { alarmNote, alarmStep, alarmSummary, alarmTitle, atText, ballText, cellBar, cellText, formatDuration, isCaseFolder, levelTag, newestStream, ownSlaLevels, permilleText, prText, quoteText, rowBall, readSlaSettings, SLA_DEFAULTS, slaAlarms, withOwnSlaLevels, zoneTransitions } from '../src/sla/util.js';
 
 describe('sla.html, the parts without the page', () => {
   test('the settings: field by field, anything else the default', () => {
@@ -90,6 +90,17 @@ describe('sla.html, the parts without the page', () => {
     assert.equal(ballText({ kind: 'development' }), 'Entwicklung');
     assert.equal(ballText({ kind: 'none' }), 'keine Priorität');
     assert.match(ballText({ kind: 'pending', until_at: 1774854000 }), /^vereinbart bis \d\d\.\d\d\.$/);
+  });
+
+  test('a level, the column Pr and the column Ball: Sev 0 named, a level without any clock ohne Uhr', () => {
+    assert.deepEqual(['0', '2'].map(levelTag), ['S0', 'P2']);
+    assert.equal(prText({ digit: '2' }), 'P2');
+    assert.equal(prText({ digit: '2', sev0: true }), 'P2 Sev 0');
+    assert.equal(prText({}), 'P?');
+    assert.deepEqual(rowBall({ no_clock: true, ball: { kind: 'us', hl: 'ok' } }), { text: 'ohne Uhr', hl: 'dim' });
+    assert.deepEqual(rowBall({ ball: { kind: 'us', hl: 'ok' } }), { text: 'Wir', hl: 'ok' });
+    // own values of Sev 0 are kept like any level's
+    assert.deepEqual(readSlaSettings({ levels: { 0: { first_response: 600 } } }).levels, { 0: { first_response: 600 } });
   });
 
   test('the alarms: the clocks at ▲ and ✖, the title of the tab, the texts of a notification', () => {

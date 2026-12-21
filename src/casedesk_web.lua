@@ -1500,6 +1500,11 @@ local function sla_levels(overrides, profile)
         changed[digit] = true
       end
     end
+    -- a level that ships without a fix (SAP, Gold, Platinum) has no window for one either: an own fix counts in the
+    -- level's own, else the core reads a nil window and every row of that priority is an error
+    if copy.fix and not copy.fix_window then
+      copy.fix_window = copy.window
+    end
     levels[digit] = copy
   end
   return levels, shipped.business_hours, changed
@@ -1523,7 +1528,8 @@ local function sla_levels_call(p, blobs)
   if p.op == "list" then
     local levels, hours, changed = sla_levels(p.overrides, p.profile)
     out.levels = {}
-    for _, digit in ipairs({ "1", "2", "3", "4" }) do
+    -- "0": SAP's Sev 0 (no other profile has it)
+    for _, digit in ipairs({ "0", "1", "2", "3", "4" }) do
       local level = levels[digit]
       if level then
         out.levels[#out.levels + 1] = {
