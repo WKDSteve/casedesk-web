@@ -40,6 +40,8 @@ export const VIEW_MODULES = [
 export const NEWCASE_MODULES = [
   'config/DEFAULTS', 'new_case', 'blueprint', 'plan', 'templates', 'checklist', 'hints', 'wordings', 'render',
   'caselinks', 'links', 'worknote',
+  // the upkeep of the open case (State.md, SWAT stand, tags, route, SLA log)
+  'state_file', 'swats', 'tags', 'meta', 'fs_entry', 'sla/actions',
 ].map((m) => `lua/casedesk/${m}.lua`);
 export const NEWCASE_LIB_MODULES = ['lua/lib/lua/strings/patterns.lua'];
 export const TEMPLATE_DIR = 'lua/casedesk/templates/';

@@ -156,7 +156,7 @@ case alone, read when the view opens. The entries of `Links.md` come first under
 the Activity Stream, grouped by kind. A link that is in `Links.md` appears only there, with all its places. The filters by
 kind, place and text, the click on a title, the right-click menu and the places (file and line; a click opens the file in
 the case, the link marked) are those of the view over all cases. A case without `Links.md` says so and names
-`:Case links add`; the page never writes `Links.md`. A docs link in the Activity Streams or the replies that points to
+`:Case links add`; this view never writes `Links.md` (*Link hinzufügen …* does). A docs link in the Activity Streams or the replies that points to
 another Tosca version than the customer's (the `tosca_version` of `.case.json`; the check of `:Case links` in Neovim, run
 by the core) is named in a notice above the list, with the link and the file: "N Doku-Links auf andere Tosca-Version
 (Kunde: X, Quelle: …)". Without a `tosca_version` the core falls back to the newest Activity Stream; with none known
@@ -368,9 +368,23 @@ is refused, and no file is ever written over one that is there. It needs the wor
 writes it. A link that is already listed is refused, a case without `Links.md` gets casedesk.nvim's scaffold, and a file
 that changed since it was read is not overwritten.
 
+### Keeping the case up
+
+The menu *Fall* also writes what `:Case state`, `:Case swat state`, `:Case tag`, `:Case route` and `:Case sla log` write,
+with the same functions of casedesk.nvim. Each asks what it needs, *Prüfen …* (or, for State.md, the menu itself) shows
+the whole file as it would be, and only *Schreiben* writes it. A file that changed since it was read is not overwritten.
+
+- *State.md aktualisieren …*: the two blocks of casedesk (*Noch nicht geliefert*, *Angehängt*) from the files under
+  `assets/`; your own tables stay. A case without `State.md` gets the scaffold.
+- *SWAT-Stand setzen …*: a ticket of `SWAT/Technicals.md` or a new number, and its stand, dated today.
+- *Tags setzen …*: root causes from casedesk's vocabulary (`-` clears); another word is refused.
+- *Route setzen …*: the department the case went to.
+- *SLA-Aktion eintragen …*: what was done in ServiceNow, when (empty: now; `-20m`, `14:30`, `2026-11-24 14:30`), for
+  *Pending* until when. It goes into `sla_log` of `.case.json`; the clocks are shown by `sla.html`.
+
 ### Writing into the case
 
-The page writes into the case folder (or, for a new case, into the work repo) only when you ask it to, and only new files. Chrome asks once per folder for the
+The page writes into the case folder (or, for a new case, into the work repo) only when you ask it to; apart from the files of the menu *Fall* above, only new files. Chrome asks once per folder for the
 right to write (a click on *Schreiben erlauben* when the page needs it); without it the page reads as before.
 
 - **Add files**: *Dateien hinzufügen* in the asset view, or drag files onto it; they land in the folder chosen beside the

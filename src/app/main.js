@@ -416,6 +416,7 @@ function caseMenu() {
     item('Assets …', () => showAssets('assets'), { disabled: !f, title: 'Alle Ordner und Dateien unter assets/ ansehen' }),
     item('Diagramme …', () => showAssets('diagrams'), { disabled: !f, title: 'Die Zeichnungen unter Research/Diagrams/' }),
     item('Link hinzufügen …', () => showUpkeep('addLink'), { disabled: !f?.handle, title: 'Einen Link mit Zweck in die Links.md eintragen wie :Case links add' }),
+    ...[['State.md aktualisieren …', 'state', 'wie :Case state'], ['SWAT-Stand setzen …', 'swat', 'wie :Case swat state'], ['Tags setzen …', 'tags', 'wie :Case tag'], ['Route setzen …', 'route', 'wie :Case route'], ['SLA-Aktion eintragen …', 'sla', 'wie :Case sla log']].map(([label, action, title]) => item(label, () => showUpkeep(action), { disabled: !f?.handle, title })),
     item('Referenzen …', () => showRefs(true), { disabled: !f, title: 'Die Links dieses Falls: Links.md mit Zweck, dazu die aus Summary, Replies, Research und Activity Stream' }),
     item('Whiteboard …', () => showBoards(), { disabled: !f, title: `Die Tafeln unter Research/${WHITEBOARD_DIR}/ (Format von tasks-desktop)` }),
     item('Activity Stream …', () => showStream(), {

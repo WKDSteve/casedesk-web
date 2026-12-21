@@ -5,6 +5,7 @@
 local sources
 local loaded = {}
 local files = {} -- virtual path -> text, what the page read
+local mtimes = {} -- virtual path -> seconds, where the page said when a file changed
 local dirs = {} -- virtual directory -> list of {name, kind}
 local notes = {}
 local written = {} -- virtual path -> what a module of casedesk.nvim wrote, taken by the page to write it
@@ -32,7 +33,7 @@ end
 
 local function stat(path)
   if files[path] then
-    return { type = "file", mtime = { sec = 0, nsec = 0 } }
+    return { type = "file", mtime = { sec = mtimes[path] or 0, nsec = 0 } }
   end
   if dirs[path] then
     return { type = "directory", mtime = { sec = 0, nsec = 0 } }
@@ -131,18 +132,55 @@ local function keep(path, text)
   return true
 end
 
-local function sidecar(m)
-  return type(m) == "table" and m or {}
-end
-
-local function text_of(m, field)
-  local v = sidecar(m)[field]
-  return (type(v) == "string" or type(v) == "number") and tostring(v) or ""
+local function json_read(path)
+  local text, err = read(path)
+  if not text then
+    return nil, "read failed: " .. tostring(err)
+  end
+  local ok, value = pcall(vim.json.decode, text)
+  if not ok then
+    return nil, tostring(value)
+  end
+  return value
 end
 
 local stubs = {
   ["lib.nvim.fs.read"] = read,
   ["lib.nvim.fs.write.to_file"] = keep,
+  -- what casedesk.meta reads and writes a sidecar with (lib.nvim.fs.json writes the same text and a newline)
+  ["lib.nvim.fs.json"] = {
+    read = json_read,
+    write = function(path, tbl)
+      return keep(path, vim.json.encode(tbl))
+    end,
+  },
+  ["lib.nvim.cross.fs.mutate"] = {
+    retry = function(fn)
+      return fn()
+    end,
+  },
+  ["lib.nvim.normalize"] = {
+    to_string_list = function(list, opts)
+      local out = {}
+      for _, v in ipairs(list) do
+        if type(v) == "string" then
+          v = opts and opts.trim and vim.trim(v) or v
+          if v ~= "" then
+            out[#out + 1] = v
+          end
+        end
+      end
+      return out
+    end,
+  },
+  ["lib.lua.null"] = {
+    is_null = function(v)
+      return v == vim.NIL
+    end,
+  },
+  -- only the list of all SWAT tickets and the tags of other cases use these; neither is here
+  ["casedesk.pto"] = {},
+  ["casedesk.registry"] = {},
   ["lib.nvim.fs.mkdirp"] = function()
     return true
   end,
@@ -171,21 +209,6 @@ local stubs = {
         notes[#notes + 1] = tostring(msg)
       end
       return { info = function() end, warn = note, error = note }
-    end,
-  },
-  ["casedesk.meta"] = {
-    title = function(m)
-      return text_of(m, "title")
-    end,
-    text = text_of,
-    links = function(m)
-      local out = {}
-      for _, url in ipairs(type(sidecar(m).links) == "table" and m.links or {}) do
-        if type(url) == "string" and vim.trim(url) ~= "" then
-          out[#out + 1] = vim.trim(url)
-        end
-      end
-      return out
     end,
   },
 }
@@ -385,19 +408,224 @@ local function links_add(p)
   }
 end
 
+--- The virtual folder of the open case.
+local function case_dir()
+  files, dirs, mtimes, written, notes = {}, {}, {}, {}, {}
+  return config().repo_root .. "/case"
+end
+
+--- `.case.json` as the page read it; nil where there is none.
+local function open_sidecar(p)
+  local dir = case_dir()
+  if opt(p.sidecar) then
+    add_file(dir .. "/" .. config().meta_filename, p.sidecar)
+  end
+  return dir
+end
+
+--- The sidecar as `meta.read` gives it, or the reason it is not readable.
+local function read_sidecar(dir)
+  return env.require("casedesk.meta").read(dir)
+end
+
+local function sidecar_answer(dir)
+  local path = dir .. "/" .. config().meta_filename
+  return { name = config().meta_filename, text = written[path] }
+end
+
+--- `meta.patch`: the sidecar with `fields` set, every other field as it is.
+local function patch_sidecar(dir, p, fields)
+  local ok, err = env.require("casedesk.meta").patch(dir, opt(p.short) or "", fields)
+  if not ok then
+    return { error = tostring(err) }
+  end
+  return sidecar_answer(dir)
+end
+
+--- `:Case state`: State.md brought up to date with the files under assets/.
+local function state_md(p)
+  local state_file = env.require("casedesk.state_file")
+  local dir = case_dir()
+  for _, a in ipairs(type(p.assets) == "table" and p.assets or {}) do
+    local path = dir .. "/" .. config().assets_dirname .. "/" .. a.path
+    add_file(path, "")
+    mtimes[path] = tonumber(a.mtime) or 0
+  end
+  local before = opt(p.text)
+  local text = before or table.concat(state_file.skeleton(opt(p.short) or ""), "\n")
+  local after = state_file.update(text, state_file.attachments(dir))
+  return {
+    name = state_file.FILENAME,
+    text = after,
+    created = before == nil,
+    unchanged = after == before,
+    open = #state_file.open_requests(after),
+  }
+end
+
+--- The file the SWAT stand of a case lives in (the `swat` node of the blueprint, as `ui/swats.lua` finds it).
+local function swat_path()
+  local node = env.require("casedesk.blueprint").node_for(nil, "swat")
+  return node and node.path or "SWAT/Technicals.md"
+end
+
+local function swat_info(p)
+  local swats = env.require("casedesk.swats")
+  local tickets = {}
+  for _, t in ipairs(swats.parse(opt(p.text))) do
+    tickets[#tickets + 1] = { ticket = t.ticket, state = t.state, date = t.date }
+  end
+  return { path = swat_path(), tickets = tickets, states = swats.STATES }
+end
+
+--- `:Case swat state`: the stand of one ticket, dated `today`.
+local function swat_set(p)
+  local swats = env.require("casedesk.swats")
+  local ticket = vim.trim(opt(p.ticket) or ""):upper()
+  if not ticket:match("^%u+%-%d+$") then
+    return { error = ("keine Ticketnummer: %s (SWAT-1234)"):format(ticket) }
+  end
+  if not swats.is_state(p.state) then
+    return { error = "Stand fehlt" }
+  end
+  return {
+    name = swat_path(),
+    text = swats.set(opt(p.text) or "", ticket, p.state, p.today),
+    ticket = ticket,
+  }
+end
+
+local function tags_info(p)
+  local tags = env.require("casedesk.tags")
+  local dir = open_sidecar(p)
+  local m, err = read_sidecar(dir)
+  if err then
+    return { error = tostring(err) }
+  end
+  local current = tags.of(m)
+  local proposed = current
+  if #proposed == 0 then
+    proposed = tags.suggest(env.require("casedesk.meta").title(m) .. "\n" .. (opt(p.summary) or ""))
+  end
+  return {
+    vocabulary = config().root_cause_tags,
+    current = current,
+    default = table.concat(proposed, ", "),
+  }
+end
+
+--- `:Case tag`: the root causes of the case; `-` clears them.
+local function tags_set(p)
+  local tags = env.require("casedesk.tags")
+  local input = vim.trim(opt(p.input) or "")
+  if input == "" then
+    return { error = "Tags eingeben (- löscht sie)" }
+  end
+  local wanted = input == "-" and {} or tags.parse(input)
+  local unknown = tags.unknown(wanted)
+  if #unknown > 0 then
+    return {
+      error = ("unbekannt: %s; erlaubt sind: %s"):format(
+        table.concat(unknown, ", "),
+        table.concat(config().root_cause_tags, ", ")
+      ),
+    }
+  end
+  local out = patch_sidecar(open_sidecar(p), p, { tags = wanted })
+  out.tags = wanted
+  return out
+end
+
+local function route_info(p)
+  local dir = open_sidecar(p)
+  local m, err = read_sidecar(dir)
+  if err then
+    return { error = tostring(err) }
+  end
+  return {
+    targets = config().routing_targets,
+    current = env.require("casedesk.meta").text(m, "routed_to"),
+  }
+end
+
+--- `:Case route`: the department the case was handed to.
+local function route_set(p)
+  local known = false
+  for _, t in ipairs(config().routing_targets) do
+    known = known or t == p.target
+  end
+  if not known then
+    return { error = "Abteilung wählen" }
+  end
+  return patch_sidecar(open_sidecar(p), p, { routed_to = p.target })
+end
+
+local function sla_info()
+  local actions = env.require("casedesk.sla.actions")
+  local list = {}
+  for _, s in ipairs(actions.ACTIONS) do
+    list[#list + 1] = { id = s.id, label = s.label, needs_until = s.needs_until == true }
+  end
+  return { actions = list }
+end
+
+--- `:Case sla log`: one action written into `sla_log`, in the zone of the browser.
+local function sla_log(p)
+  local calendar = env.require("casedesk.sla.calendar")
+  local actions = env.require("casedesk.sla.actions")
+  return calendar.with(calendar.from_transitions(p.zone, p.now), function()
+    local spec = actions.spec(p.action)
+    if not spec then
+      return { error = "Aktion wählen" }
+    end
+    local at, until_at, err
+    if spec.needs_until then
+      at = p.now
+      until_at, err = actions.parse_until(opt(p.when), p.now)
+    else
+      at, err = actions.parse_when(opt(p.when), p.now)
+    end
+    if err then
+      return { error = err, at = "when" }
+    end
+    local dir = open_sidecar(p)
+    local ok, why = actions.record(
+      { dir = dir, short = opt(p.short) or "" },
+      p.action,
+      { at = at, until_at = until_at }
+    )
+    if not ok then
+      return { error = tostring(why) }
+    end
+    local out = sidecar_answer(dir)
+    out.done = actions.describe(p.action, until_at)
+    return out
+  end)
+end
+
+local ops = {
+  links_add = links_add,
+  sections = function()
+    return { sections = env.require("casedesk.caselinks").section_keys() }
+  end,
+  info = info,
+  plan = plan,
+  state_md = state_md,
+  swat_info = swat_info,
+  swat_set = swat_set,
+  tags_info = tags_info,
+  tags_set = tags_set,
+  route_info = route_info,
+  route_set = route_set,
+  sla_info = sla_info,
+  sla_log = sla_log,
+}
+
 return function(p, blobs)
   sources = sources or vim.json.decode(blobs[p.sources])
-  if p.op == "links_add" then
-    return links_add(p)
+  local op = ops[p.op]
+  if not op then
+    error({ code = "bad_request", message = "newcase: op " .. tostring(p.op) })
   end
-  if p.op == "sections" then
-    return { sections = env.require("casedesk.caselinks").section_keys() }
-  end
-  if p.op == "info" then
-    return info(p)
-  end
-  if p.op == "plan" then
-    return plan(p)
-  end
-  error({ code = "bad_request", message = "newcase: op " .. tostring(p.op) })
+  return op(p)
 end

@@ -263,25 +263,56 @@ async function showLinkPlan(folder, given) {
     // a broken sidecar: the number of the folder stays
   }
   const plan = await newCall({ op: 'links_add', ...given, short, links, sidecar });
-  const back = h('button', { type: 'button', id: 'link-back', onclick: () => busy(() => showLinkForm(given)) }, 'Zurück');
+  showWrite('Link hinzufügen', folder, {
+    id: 'link',
+    name: plan.name,
+    before: links,
+    text: plan.text,
+    error: plan.error,
+    intro: plan.created ? 'Neu angelegt wird ' : 'Geschrieben wird ',
+    done: `Link in ${plan.name} unter „${plan.section}“ eingetragen.`,
+    back: () => showLinkForm(given),
+  });
+}
+
+/** The folder and name of `path` below the case folder; `create` makes the folders on the way. */
+async function fileAt(dir, path, create) {
+  const parts = path.split('/');
+  let at = dir;
+  for (const part of parts.slice(0, -1)) {
+    at = create ? await at.getDirectoryHandle(part, { create: true }) : await childFolder(at, part);
+    if (!at) return [null, parts.at(-1)];
+  }
+  return [at, parts.at(-1)];
+}
+
+async function caseText(dir, path) {
+  const [at, name] = await fileAt(dir, path, false);
+  return at ? textOf(at, name) : null;
+}
+
+/** What would be written, and the button that writes it, only over the file it was made from (`before`, null: none). */
+function showWrite(title, folder, { id, name, before, text, error, intro, done, back }) {
+  const dir = folder.handle;
   const make = h(
     'button',
     {
       type: 'button',
       class: 'primary',
-      id: 'link-write',
-      disabled: Boolean(plan.error),
+      id: `${id}-write`,
+      disabled: Boolean(error),
       onclick: async () => {
         if ((await grantAccess(dir, 'readwrite')) !== 'granted') return say('Kein Schreibrecht für den Fallordner: Chrome hat es nicht erlaubt.');
         make.disabled = true;
         await busy(
           async () => {
-            if ((await textOf(dir, plan.name)) !== links) throw new Error(`${plan.name} hat sich geändert: nichts geschrieben. Noch einmal prüfen.`);
-            await writeWhole(dir, plan.name, plan.text);
+            if ((await caseText(dir, name)) !== before) throw new Error(`${name} hat sich geändert: nichts geschrieben. Noch einmal prüfen.`);
+            const [at, file] = await fileAt(dir, name, true);
+            await writeWhole(at, file, text);
             dialogClean();
             document.getElementById('dialog').close();
             if (st.folder === folder) st.folder = await readFolderAgain();
-            say(`Link in ${plan.name} unter „${plan.section}“ eingetragen.`);
+            say(done);
           },
           (e) => {
             say(errText(e));
@@ -293,21 +324,244 @@ async function showLinkPlan(folder, given) {
     'Schreiben',
   );
   dialog(
-    'Link hinzufügen',
+    title,
     h(
       'div',
-      { id: 'link-plan' },
+      { id: `${id}-plan` },
       h('style', {}, NEWCASE_CSS),
-      plan.error
-        ? h('p', { class: 'field-error', role: 'alert' }, plan.error)
-        : [h('p', {}, plan.created ? 'Neu angelegt wird ' : 'Geschrieben wird ', h('span', { translate: 'no' }, plan.name), ':'), h('pre', { translate: 'no' }, plan.text)],
-      h('div', { class: 'buttons' }, make, back),
+      error
+        ? h('p', { class: 'field-error', role: 'alert' }, error)
+        : [h('p', {}, intro, h('span', { translate: 'no' }, name), ':'), h('pre', { translate: 'no' }, text)],
+      h('div', { class: 'buttons' }, make, back && h('button', { type: 'button', id: `${id}-back`, onclick: () => busy(back) }, 'Zurück')),
     ),
     () => true,
   );
 }
 
+/** The number of the open case, as its sidecar says it, else its folder. */
+function shortOf(folder, sidecar) {
+  try {
+    return String(JSON.parse(sidecar ?? '{}').case ?? folder.case?.short ?? '');
+  } catch {
+    return folder.case?.short ?? '';
+  }
+}
+
+/** Every file below `assets/` with the second it last changed, as `State.md` lists them. */
+async function assetsOf(dir) {
+  const root = await childFolder(dir, 'assets');
+  const out = [];
+  const walk = async (at, rel, depth) => {
+    for await (const entry of at.values()) {
+      const path = rel ? `${rel}/${entry.name}` : entry.name;
+      if (entry.kind === 'directory') {
+        if (depth < 5) await walk(entry, path, depth + 1);
+      } else out.push({ path, mtime: Math.floor((await entry.getFile()).lastModified / 1000) });
+    }
+  };
+  if (root) await walk(root, '', 0);
+  return out;
+}
+
+async function showState(folder) {
+  const before = await textOf(folder.handle, 'State.md');
+  const sidecar = await textOf(folder.handle, '.case.json');
+  const plan = await newCall({ op: 'state_md', short: shortOf(folder, sidecar), text: before, assets: await assetsOf(folder.handle) });
+  if (plan.unchanged && !plan.created) return say(`${plan.name} ist schon aktuell.`);
+  showWrite('State.md aktualisieren', folder, {
+    id: 'state',
+    name: plan.name,
+    before,
+    text: plan.text,
+    intro: plan.created ? 'Neu angelegt wird ' : 'Geschrieben wird ',
+    done: `${plan.name} geschrieben${plan.open ? `, ${plan.open} angefordert und nicht geliefert` : ''}.`,
+  });
+}
+
+/** A form dialog of the upkeep: `check` answers the fields that are wrong, else `next` shows what would be written. */
+function upkeepForm(title, id, fields, check, next) {
+  const form = h(
+    'form',
+    {
+      method: 'dialog',
+      novalidate: true,
+      id: `${id}-form`,
+      onsubmit: (ev) => {
+        ev.preventDefault();
+        busy(async () => {
+          const problems = check();
+          if (problems.length) return fieldErrors(problems);
+          await next();
+        });
+      },
+    },
+    fields.flatMap(([label, input, hint]) => [h('label', {}, `${label} `, input), ...(hint ? [hint] : [])]),
+    h('div', { class: 'buttons' }, h('button', { type: 'submit', class: 'primary' }, 'Prüfen …'), h('button', { type: 'button', onclick: requestClose }, 'Abbrechen')),
+  );
+  dialog(title, h('div', {}, h('style', {}, NEWCASE_CSS), form), () => fields.some(([, input]) => input.tagName === 'INPUT' && input.value !== input.defaultValue));
+  for (const [, input] of fields) input.addEventListener('input', () => clearFieldError(input));
+  fields[0][1].focus();
+}
+
+const selectOf = (id, options, value) => {
+  const el = h('select', { id }, options.map(([v, label]) => h('option', { value: v }, label)));
+  if (value !== undefined) el.value = value;
+  return el;
+};
+const textInput = (id, value, attrs = {}) => h('input', { id, type: 'text', autocomplete: 'off', size: '40', translate: 'no', value, ...attrs });
+
+async function showSwat(folder, values = {}) {
+  const info = await newCall({ op: 'swat_info', text: null });
+  const before = await caseText(folder.handle, info.path);
+  const known = before === null ? info : await newCall({ op: 'swat_info', text: before });
+  const tickets = list(known.tickets);
+  const NEW = '';
+  const pick = selectOf('swat-pick', [...tickets.map((t) => [t.ticket, `${t.ticket} (${t.state}, ${t.date})`]), [NEW, 'Neues Ticket …']], values.pick);
+  const ticket = textInput('swat-ticket', values.ticket ?? 'SWAT-');
+  const state = selectOf('swat-state', list(info.states).map((s) => [s.state, s.label]), values.state);
+  const sync = () => (ticket.disabled = pick.value !== NEW);
+  pick.addEventListener('change', sync);
+  sync();
+  upkeepForm(
+    'SWAT-Stand setzen',
+    'swat',
+    [...(tickets.length ? [['Ticket', pick]] : []), ['Ticketnummer', ticket], ['Stand', state]],
+    () => (ticket.disabled || /^\s*[A-Za-z]+-\d+\s*$/.test(ticket.value) ? [] : [[ticket, 'Eine Ticketnummer wie SWAT-1234']]),
+    async () => {
+      const chosen = tickets.length && pick.value !== NEW ? pick.value : ticket.value;
+      const given = { pick: pick.value, ticket: ticket.value, state: state.value };
+      // the day of this computer, as `:Case swat state` dates it
+      const today = new Intl.DateTimeFormat('sv-SE').format(new Date());
+      const text = await caseText(folder.handle, info.path);
+      const plan = await newCall({ op: 'swat_set', text, ticket: chosen, state: state.value, today });
+      showWrite('SWAT-Stand setzen', folder, {
+        id: 'swat',
+        name: info.path,
+        before: text,
+        text: plan.text,
+        error: plan.error,
+        intro: text === null ? 'Neu angelegt wird ' : 'Geschrieben wird ',
+        done: `${plan.ticket}: Stand in ${info.path} gesetzt.`,
+        back: () => showSwat(folder, given),
+      });
+    },
+  );
+}
+
+/** The sidecar and number of the open case. */
+async function sidecarOf(folder) {
+  const sidecar = await textOf(folder.handle, '.case.json');
+  return { sidecar, short: shortOf(folder, sidecar) };
+}
+
+function showSidecarWrite(title, folder, id, plan, before, done, back) {
+  showWrite(title, folder, {
+    id,
+    name: plan.name ?? '.case.json',
+    before,
+    text: plan.text,
+    error: plan.error,
+    intro: before === null ? 'Neu angelegt wird ' : 'Geschrieben wird ',
+    done,
+    back,
+  });
+}
+
+async function showTags(folder, typed) {
+  const { sidecar } = await sidecarOf(folder);
+  const info = await newCall({ op: 'tags_info', sidecar, summary: await textOf(folder.handle, 'Summary.md') });
+  if (info.error) throw new Error(info.error);
+  const input = textInput('tags-input', typed ?? info.default);
+  upkeepForm(
+    'Tags setzen',
+    'tags',
+    [[`Ursachen, mit Komma (${list(info.vocabulary).join(', ')}; - löscht)`, input]],
+    () => (input.value.trim() ? [] : [[input, 'Tags eingeben (- löscht sie)']]),
+    async () => {
+      const current = await sidecarOf(folder);
+      const plan = await newCall({ op: 'tags_set', ...current, input: input.value });
+      const tags = list(plan.tags);
+      const done = tags.length ? `Tags: ${tags.join(', ')}` : 'Tags gelöscht.';
+      showSidecarWrite('Tags setzen', folder, 'tags', plan, current.sidecar, done, () => showTags(folder, input.value));
+    },
+  );
+}
+
+async function showRoute(folder, chosen) {
+  const { sidecar } = await sidecarOf(folder);
+  const info = await newCall({ op: 'route_info', sidecar });
+  if (info.error) throw new Error(info.error);
+  const target = selectOf('route-target', list(info.targets).map((t) => [t, t]), chosen ?? (list(info.targets).includes(info.current) ? info.current : undefined));
+  upkeepForm(
+    'Route setzen',
+    'route',
+    [['Weitergegeben an', target]],
+    () => [],
+    async () => {
+      const current = await sidecarOf(folder);
+      const plan = await newCall({ op: 'route_set', ...current, target: target.value });
+      showSidecarWrite('Route setzen', folder, 'route', plan, current.sidecar, `Weitergegeben an ${target.value}.`, () => showRoute(folder, target.value));
+    },
+  );
+}
+
+/** The zone of this computer as `casedesk.sla.calendar.from_transitions` takes it, two years each way. */
+function zoneOf(now) {
+  const offset = (at) => -new Date(at * 1000).getTimezoneOffset() * 60;
+  const year = 366 * 86400;
+  const out = [{ at: now - 2 * year, offset: offset(now - 2 * year) }];
+  for (let at = now - 2 * year; at < now + 2 * year; at += 86400) {
+    if (offset(at + 86400) === out.at(-1).offset) continue;
+    let lo = at;
+    let hi = at + 86400;
+    while (hi - lo > 1) {
+      const mid = Math.floor((lo + hi) / 2);
+      if (offset(mid) === out.at(-1).offset) lo = mid;
+      else hi = mid;
+    }
+    out.push({ at: hi, offset: offset(hi) });
+  }
+  return out;
+}
+
+async function showSlaLog(folder, values = {}) {
+  const { actions } = await newCall({ op: 'sla_info' });
+  const action = selectOf('sla-action', list(actions).map((a) => [a.id, a.label]), values.action);
+  const when = textInput('sla-when', values.when ?? '', { 'aria-describedby': 'sla-hint' });
+  const hint = h('p', { id: 'sla-hint' });
+  const needs = () => list(actions).find((a) => a.id === action.value)?.needs_until;
+  const sync = () => {
+    hint.textContent = needs() ? 'Bis wann stehen die Uhren? +3d, +1w, 2026-11-28' : 'leer: jetzt; -20m, -2h, 14:30, 2026-11-24 14:30';
+  };
+  action.addEventListener('change', sync);
+  sync();
+  upkeepForm(
+    'SLA-Aktion eintragen',
+    'sla',
+    [['Was wurde in ServiceNow gemacht?', action], ['Wann', when, hint]],
+    () => (needs() && !when.value.trim() ? [[when, 'Bis wann? (+3d, +1w, 2026-11-28)']] : []),
+    async () => {
+      const current = await sidecarOf(folder);
+      const now = Math.floor(Date.now() / 1000);
+      const plan = await newCall({ op: 'sla_log', ...current, action: action.value, when: when.value, now, zone: zoneOf(now) });
+      if (plan.error && plan.at === 'when') return fieldErrors([[when, plan.error]]);
+      showSidecarWrite('SLA-Aktion eintragen', folder, 'sla', plan, current.sidecar, `${plan.done} eingetragen.`, () => showSlaLog(folder, { action: action.value, when: when.value }));
+    },
+  );
+}
+
+/** The open case, for an action that writes into its folder. */
+const inCase = (show) => async () => {
+  if (!st.folder?.handle) return say('Erst einen Fall öffnen.');
+  await show(st.folder);
+};
+
 const VIEW = {
+  state: inCase(showState),
+  swat: inCase((folder) => showSwat(folder)),
+  tags: inCase((folder) => showTags(folder)),
+  route: inCase((folder) => showRoute(folder)),
+  sla: inCase((folder) => showSlaLog(folder)),
   async addLink() {
     if (!st.folder?.handle) return say('Erst einen Fall öffnen.');
     await showLinkForm();
