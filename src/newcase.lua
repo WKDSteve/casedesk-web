@@ -417,7 +417,8 @@ end
 --- `.case.json` as the page read it; nil where there is none.
 local function open_sidecar(p)
   local dir = case_dir()
-  if opt(p.sidecar) then
+  -- an empty file is a file (meta refuses it as not JSON), only JSON null is none
+  if type(p.sidecar) == "string" then
     add_file(dir .. "/" .. config().meta_filename, p.sidecar)
   end
   return dir
@@ -451,7 +452,7 @@ local function state_md(p)
     add_file(path, "")
     mtimes[path] = tonumber(a.mtime) or 0
   end
-  local before = opt(p.text)
+  local before = type(p.text) == "string" and p.text or nil
   local text = before or table.concat(state_file.skeleton(opt(p.short) or ""), "\n")
   local after = state_file.update(text, state_file.attachments(dir))
   return {

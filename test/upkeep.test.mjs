@@ -89,6 +89,13 @@ test('SLA log: the entry casedesk.nvim writes, a reply moves last_reply_sent, a 
   assert.equal(call({ op: 'sla_log', sidecar: null, short: '7', action: 'reply', when: '23:00', now: NOW, zone: ZONE }).at, 'when');
 });
 
+test('an empty file is a file: State.md gets the blocks, not the scaffold; an empty .case.json is not written over', () => {
+  const r = call({ op: 'state_md', short: '7', text: '', assets: [] });
+  assert.equal(r.created, false);
+  assert.ok(!r.text.includes('## Getestet'), r.text);
+  assert.match(call({ op: 'route_set', sidecar: '', short: '7', target: 'PSO' }).error, /corrupt/);
+});
+
 const haveNvim = () => {
   try {
     execFileSync('nvim', ['--version'], { stdio: 'ignore' });
