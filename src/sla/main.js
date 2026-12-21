@@ -213,6 +213,8 @@ function ownLevels() {
 async function reckon(why = 'view') {
   if (!sla.read || !sla.engine) return;
   const my = ++sla.reckonSeq;
+  // a change of the view stays the new base also when a later reading overtakes its reckoning
+  if (why === 'view') sla.viewChanged = true;
   const read = sla.read;
   const nowS = Math.floor(Date.now() / 1000);
   // the same files are reckoned again every minute and with every change of the view
@@ -225,7 +227,8 @@ async function reckon(why = 'view') {
   sla.answer = answer;
   sla.levelList = levels;
   draw();
-  alarm(read, why);
+  alarm(read, sla.viewChanged ? 'view' : why);
+  sla.viewChanged = false;
 }
 
 /** The report of the cases read for it, for the year chosen (door `sla_report`, as `:Cases sla report [--year N]`). */

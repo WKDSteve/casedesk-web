@@ -451,6 +451,44 @@ test('notifications: one summary on the first reading, then once per clock that 
   for (const [, v] of await page.evaluate(() => Object.entries(localStorage))) for (const a of after) expect(v).not.toContain(a.id);
 });
 
+test('a filter switched back on and read again at once notifies nothing: the older reckoning is not the base', async ({ page }) => {
+  await page.clock.setFixedTime(new Date((SUMMER.now as number) * 1000));
+  await fakeNotifications(page, 'granted');
+  await page.addInitScript(() => window.localStorage.setItem('casedesk-web.sla', JSON.stringify({ notify: true, profile: 'sap' })));
+  // the next call `sla` reaches the worker 1.5 s late (once, when the test says so): the reading after it overtakes it
+  await page.addInitScript(() => {
+    const w = window as unknown as { __delaySla?: boolean };
+    const post = Worker.prototype.postMessage;
+    Worker.prototype.postMessage = function (this: Worker, msg: unknown, transfer?: unknown) {
+      const m = msg as { type?: string; method?: string };
+      if (w.__delaySla && m?.type === 'call' && m.method === 'sla') {
+        w.__delaySla = false;
+        setTimeout(() => post.call(this, msg, transfer as Transferable[]), 1500);
+        return;
+      }
+      return post.call(this, msg, transfer as Transferable[]);
+    } as typeof Worker.prototype.postMessage;
+  });
+  await fakeCase(page, { name: 'Cases', tree: slaTree(SUMMER), writable: true });
+  await page.goto(pageUrl('sla.html'));
+  await expect(page.locator('body')).toHaveAttribute('data-state', 'ready', { timeout: 30_000 });
+  await page.locator('#sla-pick').click();
+  const rows = page.locator('#sla-table tbody tr');
+  await expect(rows).toHaveCount((SUMMER.cases as unknown[]).length);
+  const all = await rowsOf(SUMMER);
+  const hidden = slaAlarms(all.filter((r) => r.digit === '2'));
+  expect(hidden.length, 'P2 has a clock at ▲ or ✖').toBeGreaterThan(0);
+  const before = (await notes(page)).length;
+  await page.keyboard.press('2');
+  await expect(rows).toHaveCount(all.filter((r) => r.digit !== '2').length);
+  await page.evaluate(() => ((window as unknown as { __delaySla: boolean }).__delaySla = true));
+  await page.keyboard.press('2');
+  await page.keyboard.press('r');
+  await expect(rows).toHaveCount(all.length);
+  await page.waitForTimeout(2000);
+  expect((await notes(page)).length).toBe(before);
+});
+
 test('the switch asks for the permission; refused or not there: the page says so, the title still counts', async ({ page }) => {
   await page.clock.setFixedTime(new Date((SUMMER.now as number) * 1000));
   await fakeNotifications(page, 'default');
