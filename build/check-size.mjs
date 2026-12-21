@@ -29,12 +29,14 @@ import { root } from './bundle.mjs';
  * plus 10 %.
  * sla.html measured again 2026-12-07 at 441,686 B: it carries the engine of the reading copy, which gained the search
  * across the cases, the overview of a case and the fingerprints across the cases; plus 10 %.
+ * casedesk.html: 840,000 B since 2026-12-21 (decided by the maintainer): the new case (`:Case new`) carries the blueprint,
+ * templates and checklist of casedesk.nvim in its own part (822,503 B measured); the room left is for the case upkeep.
  * casedesk.html measured again 2026-12-07 at 712,179 B, after the knowledge of the work repo, the overview of a case,
  * the fingerprints and the similar cases with their solutions (casedesk.web.similar), plus 10 %.
  * @type {Record<string, number>}
  */
 export const BUDGET = {
-  'casedesk.html': 784_000,
+  'casedesk.html': 840_000,
   'sla.html': 495_000,
   'engine-check.html': 442_000,
   'probe.html': 599_000,

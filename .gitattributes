@@ -12,3 +12,7 @@ SHA256SUMS -text
 *.md text eol=lf
 probe/*.src.html text eol=lf
 engine.lock text eol=lf
+# Generated pages hold base64 parts: a run of them can look like a lost escape to the commit hook.
+casedesk.html control-chars
+sla.html control-chars
+engine-check.html control-chars

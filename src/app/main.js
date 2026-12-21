@@ -385,7 +385,7 @@ const sep = () => h('div', { class: 'menu-sep', role: 'separator' });
 const note = (text) => h('div', { class: 'menu-note' }, text);
 
 function fileMenu() {
-  const out = [item('Fallordner wählen …', () => chooseFolder()), item('Startseite', () => goStart()), item('Zahlen …', () => showNumbers({}), { disabled: pickerSupport(window) !== 'ok' }), item('Arbeitszeit …', () => showTime({}), { disabled: pickerSupport(window) !== 'ok' }), item('Berichte …', () => showReports({}), { disabled: pickerSupport(window) !== 'ok', title: 'Monats- und Jahresberichte der Arbeitszeit aus casedesk.nvim' })];
+  const out = [item('Fallordner wählen …', () => chooseFolder()), item('Neuer Fall …', () => showNewCase(), { disabled: !st.work, title: 'Einen Fall im Arbeits-Repo anlegen wie :Case new' }), item('Startseite', () => goStart()), item('Zahlen …', () => showNumbers({}), { disabled: pickerSupport(window) !== 'ok' }), item('Arbeitszeit …', () => showTime({}), { disabled: pickerSupport(window) !== 'ok' }), item('Berichte …', () => showReports({}), { disabled: pickerSupport(window) !== 'ok', title: 'Monats- und Jahresberichte der Arbeitszeit aus casedesk.nvim' })];
   for (const a of list(st.cases?.areas)) out.push(item(`${a.name} Cases …`, () => showCaseList(a.name)));
   out.push(item('Suchen …', () => showSearch(), { disabled: !st.cases, title: 'Über alle Fälle: Felder, liegengebliebene, Volltext' }));
   out.push(item('Referenzen …', () => showRefs(), { disabled: !st.cases, title: 'Die Links aller Fälle nach Ziel, Art, Fundort und Fall' }));
@@ -2467,6 +2467,19 @@ function lazyView(id, ctx) {
     lazyViews.set(id, view);
   }
   return view;
+}
+
+/** Datei → Neuer Fall … (src/app/newcase.js, packed apart): the form of `:Case new`. */
+async function showNewCase() {
+  if (!st.work) return goStart();
+  if (!st.cases) await loadCases();
+  if (!st.cases) return;
+  try {
+    const view = await lazyView('newcase', () => ({ h, st, say, door, list, errText, dialog, dialogClean, requestClose, busy, grantAccess, childFolder, childFile, writeWhole, fieldErrors, clearFieldError, loadCases, openCase, searchCases }));
+    view.show();
+  } catch (e) {
+    say('Neuer Fall nicht geöffnet: ' + errText(e));
+  }
 }
 
 /** The view References (src/app/refs.js): every case of the work repo, or `own` the case open (Fall → Referenzen …). */

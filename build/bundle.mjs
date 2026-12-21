@@ -33,6 +33,19 @@ export const VIEW_MODULES = [
 ];
 
 
+/**
+ * What `:Case new` is made of in casedesk.nvim, run by src/newcase.lua in the part of the view `newcase` only (no other
+ * page carries it); a module they require that is not listed must be in the core bundle (test/newcase.test.mjs).
+ */
+export const NEWCASE_MODULES = [
+  'config/DEFAULTS', 'new_case', 'blueprint', 'plan', 'templates', 'checklist', 'hints', 'wordings', 'render',
+  'caselinks', 'links', 'worknote',
+].map((m) => `lua/casedesk/${m}.lua`);
+export const NEWCASE_LIB_MODULES = ['lua/lib/lua/strings/patterns.lua'];
+export const TEMPLATE_DIR = 'lua/casedesk/templates/';
+/** The templates of the default blueprint (test/newcase.test.mjs checks that none is missing). */
+export const NEWCASE_TEMPLATES = ['Diagrams', 'JQL', 'KB', 'Links', 'Notes', 'Reply', 'Research', 'SAP', 'SWAT', 'Summary', 'Task', 'Terminologie', 'WorkNote'];
+
 /** The fixture of the engine check: an invented BrowserStack device log of casedesk.nvim's tests. */
 export const FIXTURE = 'TESTS/fixtures/logview/browserstack-device.log';
 
@@ -131,10 +144,23 @@ export async function bundle(lock = readLock()) {
     if (modules[name]) throw new Error(`bundle: ${name} comes from a pinned repository and from this one`);
     modules[name] = readFileSync(file, 'utf8');
   }
+  const newSources = {};
+  const strip = (bytes) => {
+    const text = bytes.toString('utf8');
+    return core.stripComments(text, core.lex(text).comments);
+  };
+  for (const [dir, commit, paths] of [[casedeskDir, lock.casedesk_commit, NEWCASE_MODULES], [libDir, lock.lib_commit, NEWCASE_LIB_MODULES]]) {
+    for (const [path, bytes] of gitFiles(dir, commit, paths)) newSources[moduleName(path)] = strip(bytes);
+  }
+  const templates = {};
+  for (const [path, bytes] of gitFiles(casedeskDir, lock.casedesk_commit, NEWCASE_TEMPLATES.map((n) => `${TEMPLATE_DIR}${n}.md`))) {
+    templates[path.slice(TEMPLATE_DIR.length)] = bytes.toString('utf8');
+  }
+  const newCase = { lua: readFileSync(join(root, 'src', 'newcase.lua'), 'utf8'), sources: JSON.stringify({ modules: newSources, templates }) };
   const fixture = gitFiles(casedeskDir, lock.casedesk_commit, [FIXTURE]).get(FIXTURE).toString('utf8');
   const check = gitFiles(casedeskDir, lock.casedesk_commit, [REPORT_CHECK]).get(REPORT_CHECK).toString('utf8');
   const reportCheck = core.stripComments(check, core.lex(check).comments);
-  return { engine: { ...lock }, entry: b.entry, shim: b.shim, modules, report: b.report, viewRequires, fixture, reportCheck };
+  return { engine: { ...lock }, entry: b.entry, shim: b.shim, modules, report: b.report, viewRequires, fixture, reportCheck, newCase };
 }
 
 /**

@@ -2881,6 +2881,20 @@ local function clip_call(p, blobs)
   return out
 end
 
+--- A module a page packs apart (a lazy part) and hands over: loaded once from the blob `code`, then called.
+local plugins = {}
+local function plugin_call(p, blobs)
+  local name = tostring(p.name)
+  if not plugins[name] then
+    local chunk, err = load(blob(blobs, p.code, "code"), "@" .. name, "t")
+    if not chunk then
+      bad("code: " .. tostring(err))
+    end
+    plugins[name] = chunk()
+  end
+  return plugins[name](p, blobs)
+end
+
 --- The methods of the door. `params` is the decoded `params` of the request, `blobs` the texts handed in beside it.
 local METHODS = {
   hello = function()
@@ -2942,6 +2956,7 @@ local METHODS = {
   report = report_of,
   doc_view = doc_view,
   clip = clip_call,
+  plugin = plugin_call,
   zip = zip_call,
   file_rule = file_rule,
   ink = ink_call,

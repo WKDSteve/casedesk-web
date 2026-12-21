@@ -351,9 +351,19 @@ and unpacks a file with the browser's own `DecompressionStream`.
 A picture zooms: the buttons above it (also fit and 100 %), `+` `-` and `0` (fit), Ctrl and the mouse wheel, two fingers; drag or
 the arrow keys move it.
 
+### A new case
+
+*Datei → Neuer Fall …* asks what `:Case new -form` asks in Neovim: the number, the area and, all optional, title,
+company, name, SNOW link and SAP Resolve link (no Activity Stream). A number that starts with `cs` chooses the area CS,
+one that starts with `sap` chooses SAP; any other number leaves it open and you choose. *Prüfen …* shows the folder and
+every file with its text, *Anlegen* writes them (Chrome asks once for the right to write the work repo). The folders, files,
+their text and `.case.json` come from casedesk.nvim (`casedesk.new_case`, with its blueprint, templates and first-reply
+checklist), the WorkNote template and the wordings from the work repo. A number that is a case in any state of the area
+is refused, and no file is ever written over one that is there. It needs the work repo (start page).
+
 ### Writing into the case
 
-The page writes into the case folder only when you ask it to, and only new files. Chrome asks once per folder for the
+The page writes into the case folder (or, for a new case, into the work repo) only when you ask it to, and only new files. Chrome asks once per folder for the
 right to write (a click on *Schreiben erlauben* when the page needs it); without it the page reads as before.
 
 - **Add files**: *Dateien hinzufügen* in the asset view, or drag files onto it; they land in the folder chosen beside the

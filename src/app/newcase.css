@@ -1,0 +1,11 @@
+/* The view "Neuer Fall" (src/app/newcase.js): the list of what would be written. */
+#new-plan .new-files {
+  max-block-size: 55vh;
+  overflow: auto;
+  padding-inline-start: 1.2em;
+}
+
+#new-plan pre {
+  white-space: pre-wrap;
+  font-size: 0.85em;
+}

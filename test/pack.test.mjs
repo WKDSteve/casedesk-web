@@ -75,7 +75,7 @@ describe('the pages', () => {
     for (const id of LAZY_VIEWS) {
       const names = lazyNames(id, readFileSync(join(root, 'src', 'app', `${id}.js`), 'utf8'));
       assert.deepEqual(calls.get(id), names, id);
-      const source = lazySource(id, { REPORT_CHECK: 'return {}' });
+      const source = lazySource(id, { REPORT_CHECK: 'return {}', NEWCASE_LUA: 'return {}', NEWCASE_SOURCES: '{}' });
       assert.match(source, /^window\.casedeskView = \(ctx\) => \{\nconst \{ h, /, id);
       assert.ok(source.includes(`const ${id.toUpperCase()}_CSS = "/* The view `), `${id}: the style is inside`);
       // run with the names it asks for, it gives back its view
