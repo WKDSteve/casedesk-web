@@ -35,6 +35,10 @@ return {
       note = "every startup check is ok: environment, folder access, WebAssembly, worker, IndexedDB, CSP",
     },
     {
+      expect = "document.querySelectorAll('#rows td.state.fail').length === 0",
+      note = "no line says FAIL: the module worker, which cannot start from disk, says INFO",
+    },
+    {
       expect = [[document.querySelector('meta[http-equiv="Content-Security-Policy"]').content
         .includes("default-src 'none'")]],
       note = "the page forbids every request by its policy",

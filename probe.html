@@ -26,7 +26,7 @@
 <h1>casedesk-web probe</h1>
 <p class="note">Checks whether casedesk-web can run on this machine as a local file
 (<code translate="no">file://</code>), without a server. Use an <strong>empty test folder</strong>, never a real case folder.
-The page makes no network request (the CSP forbids it). Build: <code translate="no">818b4304e96f</code>.</p>
+The page makes no network request (the CSP forbids it). Build: <code translate="no">c569c77573c7</code>.</p>
 
 <button id="pick" type="button">1. Pick an empty test folder</button>
 <button id="regrant" type="button">2. Ask again for the stored folder</button>
@@ -4416,7 +4416,7 @@ ZxFXG1VL
 <script>
 "use strict";
 const T0 = performance.now();
-const BUILD = "818b4304e96f";
+const BUILD = "c569c77573c7";
 // The smallest useful module: (func (export "add") (param i32 i32) (result i32) local.get 0 local.get 1 i32.add).
 const WASM = new Uint8Array([
   0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, 0x01, 0x07, 0x01, 0x60, 0x02, 0x7f, 0x7f, 0x01,
@@ -4619,8 +4619,21 @@ async function startup() {
   });
   for (const type of ["classic", "module"]) {
     await check("worker-" + type, "Worker from a blob (" + type + ") with WebAssembly", async () => {
-      const r = await blobWorker(type);
-      return [r.ok && r.sum === 5 ? "ok" : "fail", r.ok ? "add(2, 3) = " + r.sum : r.error];
+      let state, detail;
+      try {
+        const r = await blobWorker(type);
+        state = r.ok && r.sum === 5 ? "ok" : "fail";
+        detail = r.ok ? "add(2, 3) = " + r.sum : r.error;
+      } catch (e) {
+        state = "fail";
+        detail = err(e);
+      }
+      // The app starts the classic worker (src/client.js). A module worker from a blob never starts on a page opened
+      // from disk: expected as long as the classic one runs.
+      if (state === "fail" && type === "module" && results.get("worker-classic").state === "ok") {
+        return ["info", "does not start, as expected for a page opened from disk; the app does not need it, it uses the classic worker (" + detail + ")"];
+      }
+      return [state, detail];
     });
   }
   await check("filler", "Embedded base64 block", async () => {

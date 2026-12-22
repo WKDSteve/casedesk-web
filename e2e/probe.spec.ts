@@ -21,6 +21,11 @@ test('the probe: startup checks, the test file, the marker over a reload, no req
   for (const id of ['env', 'fsa', 'wasm', 'worker-classic', 'filler', 'idb', 'csp']) {
     await expect(page.locator(`#row-${id} td.state`), id).toHaveClass(/\bok\b/);
   }
+  // a module worker from a blob does not start on a page from disk: expected, no failure
+  await expect(page.locator('#row-worker-module td.state')).toHaveClass(/\binfo\b/);
+  await expect(page.locator('#row-worker-module')).toContainText('the app does not need it');
+  await expect(page.locator('#rows td.state.fail')).toHaveCount(0);
+  await expect(page.locator('#out')).not.toContainText('- FAIL');
   await expect(page.locator('#row-marker')).toContainText('IndexedDB = none');
 
   await page.getByRole('button', { name: '1. Pick an empty test folder' }).click();
@@ -49,4 +54,20 @@ test('the probe: startup checks, the test file, the marker over a reload, no req
   const writes = await idbWrites(page);
   expect(writes.length).toBeGreaterThan(0);
   expect([...new Set(writes.map((w) => w.db))], 'databases written to').toEqual([OWN_DB]);
+});
+
+test('the probe: a classic worker that does not start is a FAIL, and the module worker then too', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.Worker = class {
+      constructor() {
+        throw new Error('no worker here');
+      }
+    } as unknown as typeof Worker;
+  });
+  await page.goto(pageUrl('probe.html'));
+  await startupDone(page);
+  for (const id of ['worker-classic', 'worker-module']) {
+    await expect(page.locator(`#row-${id} td.state`), id).toHaveClass(/\bfail\b/);
+    await expect(page.locator(`#row-${id}`)).toContainText('no worker here');
+  }
 });

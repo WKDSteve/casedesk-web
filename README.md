@@ -614,7 +614,9 @@ above, read and written by its `casedesk.sla.level_text`.
 
 1. Check the file (PowerShell): `(Get-FileHash probe.html).Hash.ToLower()` must match the line of `probe.html` in
    `SHA256SUMS`.
-2. Open `file:///C:/repos/casedesk-web/probe.html` in Chrome (adjust the path).
+2. Open `file:///C:/repos/casedesk-web/probe.html` in Chrome (adjust the path). No line may say `FAIL`. The module worker
+   says `INFO`: from a blob it does not start on a page opened from disk, and the pages do not need it, they use the
+   classic worker. A classic worker that does not start is a `FAIL`.
 3. Create an **empty** test folder. Never pick a real case folder.
 4. Press button 1 and pick the test folder. The page writes, reads back, renames and deletes one file in it, called
    `casedesk-web-probe.txt`, and keeps the folder in the browser's storage (IndexedDB `casedesk-web`, the database the

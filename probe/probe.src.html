@@ -249,8 +249,21 @@ async function startup() {
   });
   for (const type of ["classic", "module"]) {
     await check("worker-" + type, "Worker from a blob (" + type + ") with WebAssembly", async () => {
-      const r = await blobWorker(type);
-      return [r.ok && r.sum === 5 ? "ok" : "fail", r.ok ? "add(2, 3) = " + r.sum : r.error];
+      let state, detail;
+      try {
+        const r = await blobWorker(type);
+        state = r.ok && r.sum === 5 ? "ok" : "fail";
+        detail = r.ok ? "add(2, 3) = " + r.sum : r.error;
+      } catch (e) {
+        state = "fail";
+        detail = err(e);
+      }
+      // The app starts the classic worker (src/client.js). A module worker from a blob never starts on a page opened
+      // from disk: expected as long as the classic one runs.
+      if (state === "fail" && type === "module" && results.get("worker-classic").state === "ok") {
+        return ["info", "does not start, as expected for a page opened from disk; the app does not need it, it uses the classic worker (" + detail + ")"];
+      }
+      return [state, detail];
     });
   }
   await check("filler", "Embedded base64 block", async () => {
