@@ -335,6 +335,10 @@ describe('the entries of the browser history', () => {
     for (const raw of [null, 'start', {}, { view: 'start' }, { cd: 2, view: 'start' }, { cd: NAV_VERSION, view: 'settings' }]) assert.equal(readNavState(raw), null);
     // a view of a case without its folder, logs without a log, an area without a name
     assert.equal(readNavState({ cd: NAV_VERSION, view: 'case' }), null);
+    // the knowledge: the file on show, nothing of what was looked for, and none of it in the address
+    const know = readNavState({ cd: NAV_VERSION, view: 'knowledge', file: 'Workflow/a.md', name: 'x', text: 'y' });
+    assert.deepEqual(know, { cd: NAV_VERSION, view: 'knowledge', file: 'Workflow/a.md' });
+    assert.equal(viewHash(know), '#view=knowledge');
     assert.equal(readNavState({ cd: NAV_VERSION, view: 'logs', folder: 'f', logs: [] }), null);
     assert.equal(readNavState({ cd: NAV_VERSION, view: 'area', area: '' }), null);
   });

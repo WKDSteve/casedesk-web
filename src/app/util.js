@@ -582,7 +582,12 @@ export function readNavState(raw) {
   if (typeof raw !== 'object' || raw === null || raw.cd !== NAV_VERSION || !NAV_VIEWS.includes(raw.view)) return null;
   const s = { cd: NAV_VERSION, view: raw.view };
   // the search, the references and the knowledge name nothing of what was looked for: that stays in the page's memory
-  if (raw.view === 'start' || raw.view === 'search' || raw.view === 'refs' || raw.view === 'knowledge') return s;
+  if (raw.view === 'start' || raw.view === 'search' || raw.view === 'refs') return s;
+  if (raw.view === 'knowledge') {
+    // the file on show, by its path below the work repo
+    const file = navText(raw.file);
+    return file ? { ...s, file } : s;
+  }
   if (raw.view === 'area') {
     const area = navText(raw.area, 64);
     return area ? { ...s, area } : null;

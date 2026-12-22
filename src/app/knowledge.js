@@ -2,7 +2,7 @@
 // as `:Cases wordings`, `:Cases terminology` and `:Tricentis links` know them in Neovim. build/pack.mjs packs this file
 // apart (part `view-knowledge`, gzip) and main.js runs it the first time the view is wanted (`showKnowledge`). The names of
 // the comment `global` below (but KNOWLEDGE_CSS) come from main.js; `VIEW` is what it gives back.
-/* global KNOWLEDGE_CSS, h, nt, num, list, $, st, door, say, size, errText, goStart, grantAccess, closeLog, navCommit, dropPreview, bumpPreview, isPreview, setPreviewUrl, dropPreviewUrls, shownView, renderSidebar, renderStatus, childFile, childFolder, listTree, SEARCH_MODES, searchHow, SEARCH_MAX_BYTES, SEARCH_MAX_SHOWN, fileKind, copyControls, copyText, saveCopy, MAX_IMAGE_BYTES, MAX_PREVIEW_TEXT, busy, docNodes, showPaneLinks, mdSwitch, markInPreview */
+/* global KNOWLEDGE_CSS, h, nt, num, list, $, st, door, say, size, errText, goStart, grantAccess, closeLog, navCommit, dropPreview, bumpPreview, isPreview, setPreviewUrl, dropPreviewUrls, shownView, renderSidebar, renderStatus, childFile, childFolder, listTree, SEARCH_MODES, searchHow, SEARCH_MAX_BYTES, SEARCH_MAX_SHOWN, fileKind, copyControls, copyText, saveCopy, MAX_IMAGE_BYTES, MAX_PREVIEW_TEXT, busy, docNodes, showPaneLinks, mdSwitch, markInPreview, openFileWindow, openInOwnTab, readNavState, NAV_VERSION */
 //
 // The core (door `knowledge`, casedesk.web.knowledge) names the areas and says which entries of a folder the page may
 // list; a folder it leaves out is never opened, so `Notes/Credentials` is neither listed nor read. The view only reads;
@@ -46,13 +46,17 @@ async function readKnowledge(w) {
 
 /**
  * The view of the knowledge: a tab per area, its tree, a filter by name and a full text, the file in the preview.
- * `again` reads the folders anew; `ask` is false on a restore from the history (no click there to ask for access).
+ * `again` reads the folders anew; `ask` is false on a restore from the history (no click there to ask for access), and
+ * `file` is the file its entry had on show.
  */
-async function showKnowledge({ area = null, again = false, ask = true } = {}) {
+async function showKnowledge({ area = null, again = false, ask = true, file = null } = {}) {
   const w = st.work;
   if (!w) return goStart();
   if (w.permission !== 'granted') {
-    if (!ask) return goStart();
+    if (!ask) {
+      goStart();
+      return say(`Wissen: der Browser fragt erst wieder nach dem Zugriff auf ${w.name} (Wissen … öffnen)`);
+    }
     w.permission = await grantAccess(w.handle, 'read');
     if (w.permission !== 'granted') {
       say(w.permission === 'gone' ? `${w.name}: der Ordner ist nicht mehr da` : `${w.name}: kein Zugriff erlaubt`);
@@ -61,7 +65,8 @@ async function showKnowledge({ area = null, again = false, ask = true } = {}) {
   }
   if (knowRun) knowRun.cancelled = true;
   closeLog(true);
-  navCommit('knowledge');
+  // another area, or the folders read anew: the same view, no step of its own
+  navCommit('knowledge', file ? { file } : {}, { replace: shownView() === 'knowledge' });
   dropPreview();
   bumpPreview();
   if (area) knowLast = { ...knowLast, area };
@@ -80,6 +85,8 @@ async function showKnowledge({ area = null, again = false, ask = true } = {}) {
     if (shownView() !== 'knowledge') return;
   }
   const k = knowRead;
+  const wanted = file ? k.areas.flatMap((a) => a.entries.map((e) => ({ a, e }))).find((x) => x.e.kind === 'file' && x.e.path === file) : null;
+  if (wanted) knowLast.area = wanted.a.name;
   const cur = k.areas.find((a) => a.name === knowLast.area) ?? k.areas.find((a) => a.found) ?? k.areas[0];
   knowLast.area = cur?.name ?? null;
   const files = (a) => a.entries.filter((e) => e.kind === 'file').length;
@@ -126,6 +133,8 @@ async function showKnowledge({ area = null, again = false, ask = true } = {}) {
     if (knowLast.name || knowLast.text) runKnowledge();
     else $('know-list').replaceChildren(knowTree(cur.entries));
   }
+  if (wanted) await knowPreview(wanted.e, [...document.querySelectorAll('#know-tree li.file')].find((li) => li.dataset.path === file)?.querySelector('button') ?? null);
+  else if (file) say('Die Datei dieser Ansicht ist nicht mehr da.');
 }
 
 /** The entries as a tree (folders with their files), or `flat` the files alone with their whole path. */
@@ -236,10 +245,23 @@ async function runKnowledge() {
   else if (n.total > n.shown && hits.isConnected) hits.append(h('li', { class: 'hint small' }, `… und ${num(n.total - n.shown)} weitere Treffer`));
 }
 
+/** What a copy does with `<<customer>>`, under the file in the preview and in its window. */
+function copyNote() {
+  return h(
+    'p',
+    { class: 'hint small' },
+    'Kopiert im gewählten Format; ',
+    nt('<<customer>>'),
+    st.folder ? [' wird zum Kontakt von Fall ', nt(st.folder.caseName), '.'] : ' bleibt stehen, solange kein Fall offen ist.',
+  );
+}
+
 /** A file of the knowledge in the preview: Markdown drawn, text, a picture, a PDF to open; `mark` a hit to show. */
 async function knowPreview(e, button = null, mark = null) {
   const pane = $('asset-preview');
   if (!pane || !e) return;
+  // the entry of the view names the file on show, as the file view of a case does: a reload and a tab of its own find it
+  navCommit('knowledge', { file: e.path }, { replace: true });
   const seq = bumpPreview();
   dropPreview();
   for (const b of document.querySelectorAll('#knowledge .link[aria-current]')) b.removeAttribute('aria-current');
@@ -254,8 +276,15 @@ async function knowPreview(e, button = null, mark = null) {
   if (!isPreview(seq)) return;
   const { kind, mime } = fileKind(e.name);
   const actions = h('div', { class: 'asset-actions' });
+  const area = knowRead?.areas.find((a) => e.path === a.dir || e.path.startsWith(`${a.dir}/`));
   const copyable = /\.(md|txt)$/i.test(e.name);
   if (copyable) actions.append(copyControls('know-copy', (format) => copyKnowledge(e, format)));
+  if (kind === 'text' || kind === 'image') {
+    const opts = () => ({ entries: area?.entries ?? [], copy: copyable ? (format) => copyKnowledge(e, format) : null, note: copyable ? copyNote() : null });
+    actions.append(h('button', { type: 'button', id: 'as-window', onclick: () => openFileWindow(e, null, opts()) }, 'Im Fenster öffnen'));
+  }
+  const state = readNavState({ cd: NAV_VERSION, view: 'knowledge', file: e.path });
+  actions.append(h('button', { type: 'button', id: 'as-own-tab', title: 'Wissen mit dieser Datei in einem neuen Tab', onclick: () => openInOwnTab(state) }, 'In eigenem Tab öffnen'));
   if (kind === 'pdf') {
     actions.append(
       h(
@@ -275,18 +304,7 @@ async function knowPreview(e, button = null, mark = null) {
   }
   actions.append(h('button', { type: 'button', id: 'as-copy', onclick: () => saveCopy(file, e.name) }, 'Kopie speichern (zum Öffnen mit der System-App)'));
   const out = [h('h2', { translate: 'no' }, e.path), h('p', { class: 'hint' }, size(file.size)), actions];
-  if (copyable) {
-    out.push(
-      h(
-        'p',
-        { class: 'hint small' },
-        'Kopiert im gewählten Format; ',
-        nt('<<customer>>'),
-        st.folder ? [' wird zum Kontakt von Fall ', nt(st.folder.caseName), '.'] : ' bleibt stehen, solange kein Fall offen ist.',
-      ),
-    );
-  }
-  const area = knowRead?.areas.find((a) => e.path === a.dir || e.path.startsWith(`${a.dir}/`));
+  if (copyable) out.push(copyNote());
   if (kind === 'image') {
     if (file.size > MAX_IMAGE_BYTES) out.push(h('p', { class: 'hint' }, `Größer als ${size(MAX_IMAGE_BYTES)}: nur als Kopie.`));
     else {

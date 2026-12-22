@@ -1857,8 +1857,15 @@ async function followRef(ref, ctx, from) {
   return openWorkDoc(target, anchor);
 }
 
-/** A path below the work repo the page never reads: `Notes/Credentials`, as the knowledge leaves it out. */
-const isSecretPath = (path) => /^notes\/credentials(\/|$)/i.test(path);
+/**
+ * Whether the page never reads the path below the work repo: it lies in an area of the knowledge and the core does not
+ * let the page list it (`Notes/Credentials`, the folder or a file of that name).
+ */
+async function isSecretPath(path) {
+  const top = path.split('/')[0].toLowerCase();
+  const inArea = list((await door('knowledge', { op: 'layout' })).areas).some((a) => a.dir.toLowerCase() === top);
+  return inArea && !list((await door('knowledge', { op: 'shown', paths: [path] })).paths).length;
+}
 
 /** The handle of the file `path` below the work repo, or a reason why there is none. */
 async function workFile(path) {
@@ -1931,7 +1938,13 @@ function windowPictures() {
 
 /** A Markdown or text file of the work repo in a window over the view; its links lead on from there. */
 async function openWorkDoc(path, anchor = '') {
-  if (isSecretPath(path)) return say(`Link: ${path} liest die Seite nie`);
+  let secret = true;
+  try {
+    secret = await isSecretPath(path);
+  } catch (e) {
+    return say(`Link: ${path} nicht geöffnet (${errText(e)})`);
+  }
+  if (secret) return say(`Link: ${path} liest die Seite nie`);
   const got = await workFile(path);
   if (!got.handle) return say(`Link: ${got.why}`);
   let file;
@@ -1966,8 +1979,12 @@ async function openWorkDoc(path, anchor = '') {
   else body.focus?.();
 }
 
-/** A file of the case in a window over the view: Markdown drawn (its links lead on), a text, a picture. */
-async function openFileWindow(e, section) {
+/**
+ * A file of the case in a window over the view: Markdown drawn (its links lead on), a text, a picture. A file of the
+ * knowledge has no `section` but the `entries` of its area (its pictures), a `copy` of its own (null: none, as its
+ * preview offers none) and a `note` under it.
+ */
+async function openFileWindow(e, section, { entries = null, copy, note: under = null } = {}) {
   let file;
   try {
     file = await e.handle.getFile();
@@ -1978,7 +1995,9 @@ async function openFileWindow(e, section) {
   const body = h('div', { class: 'doc-body doc-window', id: 'file-window' });
   let url = null;
   let pictures = null;
-  if (kind === 'text' && file.size <= MAX_PREVIEW_TEXT) body.append(h('div', { class: 'asset-actions' }, copyControls('win-copy', (format) => copyFileText(e.name, async () => new Uint8Array(await file.arrayBuffer()), format))));
+  const copyWith = copy === undefined && kind === 'text' && file.size <= MAX_PREVIEW_TEXT ? (format) => copyFileText(e.name, async () => new Uint8Array(await file.arrayBuffer()), format) : copy;
+  if (copyWith) body.append(h('div', { class: 'asset-actions' }, copyControls('win-copy', copyWith)));
+  if (under) body.append(under);
   if (kind === 'text' && /\.(md|markdown)$/i.test(e.name) && file.size <= MAX_PREVIEW_TEXT) {
     const bytes = new Uint8Array(await file.arrayBuffer());
     // read before the door takes the bytes
@@ -1988,7 +2007,7 @@ async function openFileWindow(e, section) {
     pictures = windowPictures();
     const p = pictures;
     const draw = (rendered) =>
-      target.replaceChildren(...(rendered && view ? docNodes(view, { entry: e, section, pictures: p, drawn: p.next() }) : (p.next(), [h('pre', { class: 'asset-text', translate: 'no' }, text)])));
+      target.replaceChildren(...(rendered && view ? docNodes(view, { entry: e, section, entries, pictures: p, drawn: p.next() }) : (p.next(), [h('pre', { class: 'asset-text', translate: 'no' }, text)])));
     if (view) body.append(mdSwitch('win-md-rendered', draw));
     body.append(target);
     draw(st.settings.mdRendered);
@@ -2876,11 +2895,12 @@ function markInPreview(pattern, whole, nth) {
 
 /**
  * The view Wissen (src/app/knowledge.js, packed apart): the folders of the work repo beside the cases, read only.
- * `area` picks a tab, `again` reads the folders anew, `ask` is false on a restore from the history.
+ * `area` picks a tab, `file` shows a file of it, `again` reads the folders anew, `ask` is false on a restore from the
+ * history.
  */
 async function showKnowledge(opts = {}) {
   try {
-    const view = await lazyView('knowledge', () => ({ h, nt, num, list, $, st, door, say, size, errText, goStart, grantAccess, closeLog, navCommit, dropPreview, bumpPreview, isPreview, setPreviewUrl, dropPreviewUrls, shownView, renderSidebar, renderStatus, childFile, childFolder, listTree, SEARCH_MODES, searchHow, SEARCH_MAX_BYTES, SEARCH_MAX_SHOWN, fileKind, copyControls, copyText, saveCopy, MAX_IMAGE_BYTES, MAX_PREVIEW_TEXT, busy, docNodes, showPaneLinks, mdSwitch, markInPreview }));
+    const view = await lazyView('knowledge', () => ({ h, nt, num, list, $, st, door, say, size, errText, goStart, grantAccess, closeLog, navCommit, dropPreview, bumpPreview, isPreview, setPreviewUrl, dropPreviewUrls, shownView, renderSidebar, renderStatus, childFile, childFolder, listTree, SEARCH_MODES, searchHow, SEARCH_MAX_BYTES, SEARCH_MAX_SHOWN, fileKind, copyControls, copyText, saveCopy, MAX_IMAGE_BYTES, MAX_PREVIEW_TEXT, busy, docNodes, showPaneLinks, mdSwitch, markInPreview, openFileWindow, openInOwnTab, readNavState, NAV_VERSION }));
     await view.show(opts);
   } catch (e) {
     say(`Wissen: ${errText(e)}`);
@@ -6707,7 +6727,7 @@ async function restoreNow(state, my) {
     if (state.view === 'area') return st.cases ? showCaseList(state.area) : goStart();
     if (state.view === 'search') return st.cases ? showSearch() : goStart();
     if (state.view === 'refs') return st.cases ? showRefs() : goStart();
-    if (state.view === 'knowledge') return showKnowledge({ ask: false });
+    if (state.view === 'knowledge') return showKnowledge({ ask: false, file: state.file });
     if (state.view === 'numbers') return showNumbers({ kind: state.kind, anchor: state.anchor, until: state.until });
     if (state.view === 'time') return showTime({ kind: state.kind, anchor: state.anchor, until: state.until });
     if (state.view === 'reports') return showReports({ year: state.year, month: state.month });
