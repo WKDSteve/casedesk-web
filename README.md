@@ -36,7 +36,10 @@ the case folder you pick and nothing else, and writes nothing.
    `*.redacted.*` copies); a folder without `assets/` lists its own logs. A packed log shows the size it unpacks to
    and is unpacked in memory when it is opened (with the browser's `DecompressionStream`); one that unpacks to another
    size than it declares is refused. A `.gz` of several streams joined (rare) is refused for that reason too. The folders used before come first next time (*Datei → Zuletzt benutzt*, and on the
-   start page); Chrome asks once per visit for the permission to read them.
+   start page); Chrome asks once per visit for the permission to read them. The work repo, or a folder up to two levels
+   above it, is no case: the page says so and offers to take it as the work repo (see below) instead of opening and
+   remembering it; an entry like that in the list can be removed the same way. A folder with a `.case.json` is always a
+   case, and *Trotzdem als Fall öffnen* opens any other.
 3. Click a log. Tick several and press *Angekreuzte zusammenlegen* to read them as one, merged by time (UTC, a column
    names the log of each row).
 

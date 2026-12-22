@@ -3,7 +3,7 @@
 
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
-import { absolutePath, baseOf, SHAPES, shapeStrokes, columnName, fileKind, fitScale, joinPath, parentOf, zoomStep, fileTimes, findCaseFolders, formatNumber, formatSize, formatWhen, inPool, relativePath, listTree, pageLocale, KeyReader, keyName, knownRefs, linkKind, listFiles, pieces, readNavState, viewHash, viewTitle, sameNavView, NAV_VERSION, rangeOf, shiftAnchor, dayOffsets, hoursText, dayDate, zipRows, timeRangeOf, clockMinutes, workMinutes, chosenDoc, timeMatches, timeExportRows, timeCsv, timeMarkdown, MAX_TIME_DAYS, shiftFree, timeRequest, timelineLayout, timelineClock } from '../src/app/util.js';
+import { absolutePath, baseOf, SHAPES, shapeStrokes, columnName, fileKind, fitScale, joinPath, parentOf, zoomStep, fileTimes, findCaseFolders, findWorkRepos, formatNumber, formatSize, formatWhen, inPool, relativePath, listTree, pageLocale, KeyReader, keyName, knownRefs, linkKind, listFiles, pieces, readNavState, viewHash, viewTitle, sameNavView, NAV_VERSION, rangeOf, shiftAnchor, dayOffsets, hoursText, dayDate, zipRows, timeRangeOf, clockMinutes, workMinutes, chosenDoc, timeMatches, timeExportRows, timeCsv, timeMarkdown, MAX_TIME_DAYS, shiftFree, timeRequest, timelineLayout, timelineClock } from '../src/app/util.js';
 
 
 describe('the files of a folder', () => {
@@ -199,6 +199,22 @@ describe('the cases of the work repo', () => {
     assert.deepEqual(found.map((f) => `${f.area}/${f.state}/${f.name}`), ['SAP/Open/1268054', 'SAP/Open/_archive', 'SAP/T2/1100000']);
     assert.equal(found[0].handle.name, '1268054');
     assert.deepEqual(missing, ['Cases/CS']);
+  });
+
+  test('findWorkRepos: the work repo, a folder above it, and never a case', async () => {
+    const repo = dir('Work', [dir('Cases', [dir('CS', [])]), dir('Workflow', [])]);
+    const names = async (d) => (await findWorkRepos(d, AREAS, '.case.json')).map((x) => x.name);
+    assert.deepEqual(await names(repo), ['Work']);
+    assert.deepEqual(await names(dir('repos', [dir('other', [dir('Cases', [])]), repo])), ['Work']);
+    assert.deepEqual(await names(dir('disk', [dir('repos', [repo])])), ['Work']);
+    // a folder that cannot be read hides neither the repo beside it nor a case
+    const locked = { kind: 'directory', name: 'locked', async *values() { throw new Error('locked'); } };
+    assert.deepEqual(await names(dir('repos', [locked, repo])), ['Work']);
+    assert.deepEqual(await names(dir('1268054', [])), []);
+    assert.deepEqual(await names(dir('1268054', [dir('assets', [file('a.log')])])), []);
+    assert.deepEqual(await names(dir('1268054', [dir('Cases', [dir('Open', [])])])), []);
+    // the sidecar says that it is a case, whatever lies in it
+    assert.deepEqual(await names(dir('1268054', [file('.case.json'), dir('Cases', [dir('CS', [])])])), []);
   });
 
   test('fileTimes: every file with its time, deep folders up to the limit, a file that went away left out', async () => {

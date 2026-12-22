@@ -594,6 +594,7 @@ async function chooseFolder() {
     if (r.kind === 'cancelled') return;
     if (r.kind !== 'picked') return say(`Ordner nicht gewählt: ${r.message}`);
     handle = r.handle;
+    if (await askWorkRepo(handle, async () => useFolder(handle, null, await rememberFolder(handle)))) return;
     id = await rememberFolder(handle);
   } else {
     const r = await pickFolderByInput(document);
@@ -602,6 +603,61 @@ async function chooseFolder() {
     handle = r.folder;
   }
   await useFolder(handle, null, id);
+}
+
+/**
+ * A folder chosen as a case that is the work repo, or holds it: say so and offer to take it as that. Nothing is opened
+ * nor remembered then, unless the person says it is a case after all (`open`). False when the folder is no work repo, or
+ * when that cannot be told: a case is never refused. `listed` is its entry in the list of folders used, which goes when
+ * the folder is taken as the work repo.
+ */
+async function askWorkRepo(handle, open, listed = null) {
+  const repos = await busy(
+    async () => {
+      if (!st.engine) st.engine = await st.engineStart;
+      const layout = await door('case_layout');
+      return findWorkRepos(handle, list(layout.areas), layout.meta);
+    },
+    () => {},
+  );
+  if (!repos?.length) return false;
+  const close = (then) => () => {
+    $('dialog').close();
+    return then?.();
+  };
+  const forget = () => busy(async () => {
+    await st.recent.forget(listed.id);
+    await refreshRecent();
+    // opened as a case before (a reload draws it again): it is none any more
+    if (st.folder?.id === listed.id) {
+      st.folder = null;
+      renderWhere();
+    }
+    goStart();
+  });
+  const take = async (repo) => {
+    if (listed) await forget();
+    goStart();
+    await takeWork(repo);
+  };
+  const itself = repos[0] === handle;
+  dialog(
+    'Das ist kein Fallordner',
+    h(
+      'div',
+      { id: 'work-instead' },
+      h('p', {}, nt(displayName(handle.name)), itself ? ' sieht aus wie das Arbeits-Repo: darin liegen die Ordner der Fälle.' : ' enthält das Arbeits-Repo mit den Ordnern der Fälle.', ' Als Fallordner gilt der Ordner eines einzelnen Falls.'),
+      h(
+        'div',
+        { class: 'buttons' },
+        repos.map((repo, i) => h('button', { type: 'button', class: i === 0 ? 'primary' : null, onclick: close(() => take(repo)) }, nt(displayName(repo.name)), ' als Arbeits-Repo nehmen')),
+        listed ? h('button', { type: 'button', id: 'work-instead-forget', onclick: close(forget) }, 'Aus der Liste entfernen') : null,
+        h('button', { type: 'button', id: 'work-instead-open', onclick: close(open) }, 'Trotzdem als Fall öffnen'),
+        h('button', { type: 'button', onclick: close() }, 'Abbrechen'),
+      ),
+    ),
+  );
+  return true;
 }
 
 /** Put a folder on top of the list of folders used; its id there, or null. */
@@ -617,7 +673,9 @@ async function openRecent(r) {
   const p = await grantAccess(r.handle, 'read');
   if (p === 'gone') return say(`${r.name}: der Ordner ist nicht mehr da`);
   if (p !== 'granted') return say(`${r.name}: kein Zugriff erlaubt`);
-  await useFolder(r.handle, null, await rememberFolder(r.handle));
+  const open = async () => useFolder(r.handle, null, await rememberFolder(r.handle));
+  if (await askWorkRepo(r.handle, open, r)) return;
+  await open();
 }
 
 async function forgetRecent() {
@@ -2164,9 +2222,14 @@ async function chooseWork() {
   const r = await pickFolder(window, { id: 'casedesk-web-work', mode: 'read' });
   if (r.kind === 'cancelled') return;
   if (r.kind !== 'picked') return say(`Arbeits-Repo nicht gewählt: ${r.message}`);
-  st.work = { handle: r.handle, name: displayName(r.handle.name), permission: 'granted' };
+  await takeWork(r.handle);
+}
+
+/** Make a folder the browser lets the page read the work repo, keep its handle and read its cases. */
+async function takeWork(handle) {
+  st.work = { handle, name: displayName(handle.name), permission: 'granted' };
   st.cases = null;
-  await busy(() => st.kv.put(WORK_KEY, { handle: r.handle }));
+  await busy(() => st.kv.put(WORK_KEY, { handle }));
   await loadCases();
 }
 

@@ -197,6 +197,47 @@ export async function childFile(dir, name) {
   return null;
 }
 
+/** The folder of an area of the door's `case_layout` below `root`, or null: what makes a folder the root of a work repo. */
+async function areaFolder(root, area) {
+  let dir = root;
+  for (const part of area.dir) dir = dir && (await childFolder(dir, part));
+  return dir;
+}
+
+/**
+ * The work repos at or below a folder that was picked as a case: `root` itself, else the folders down to `levels`
+ * below it, that hold the folder of an area (`areaFolder`, as `findCaseFolders` looks for the cases). A folder with
+ * the sidecar `meta` is a case, whatever lies in it: the answer is empty. Hidden folders and those that cannot be read
+ * are passed over.
+ * @param {{ values(): AsyncIterable<any> }} root
+ * @param {{ dir: string[] }[]} areas
+ * @param {string} meta
+ * @returns {Promise<any[]>} their handles
+ */
+export async function findWorkRepos(root, areas, meta, levels = 2) {
+  const isRepo = async (dir) => {
+    for (const a of areas) if (await areaFolder(dir, a)) return true;
+    return false;
+  };
+  if (await childFile(root, meta)) return [];
+  if (await isRepo(root)) return [root];
+  const found = [];
+  let level = [root];
+  for (let i = 0; i < levels && !found.length; i++) {
+    const below = [];
+    for (const dir of level) {
+      try {
+        for await (const h of dir.values()) if (h.kind === 'directory' && !h.name.startsWith('.')) below.push(h);
+      } catch {
+        // a folder that cannot be read names nothing
+      }
+    }
+    for (const dir of below) if (await isRepo(dir).catch(() => false)) found.push(dir);
+    level = below;
+  }
+  return found;
+}
+
 /**
  * The folders below the root of the work repo where cases may be: for each area of the door's `case_layout` its state
  * folders, and every folder in them with its handle. Which of them is a case the door decides (`cases`); nothing is
@@ -210,8 +251,7 @@ export async function findCaseFolders(root, areas) {
   const found = [];
   const missing = [];
   for (const a of areas) {
-    let dir = root;
-    for (const part of a.dir) dir = dir && (await childFolder(dir, part));
+    const dir = await areaFolder(root, a);
     if (!dir) {
       missing.push(a.dir.join('/'));
       continue;
