@@ -2,7 +2,7 @@
 // as `:Cases wordings`, `:Cases terminology` and `:Tricentis links` know them in Neovim. build/pack.mjs packs this file
 // apart (part `view-knowledge`, gzip) and main.js runs it the first time the view is wanted (`showKnowledge`). The names of
 // the comment `global` below (but KNOWLEDGE_CSS) come from main.js; `VIEW` is what it gives back.
-/* global KNOWLEDGE_CSS, h, nt, num, list, $, st, door, say, size, errText, goStart, grantAccess, closeLog, navCommit, dropPreview, bumpPreview, isPreview, setPreviewUrl, dropPreviewUrls, shownView, renderSidebar, renderStatus, childFile, childFolder, listTree, SEARCH_MODES, searchHow, SEARCH_MAX_BYTES, SEARCH_MAX_SHOWN, fileKind, copyControls, copyText, saveCopy, MAX_IMAGE_BYTES, MAX_PREVIEW_TEXT, busy, docNodes, showPaneLinks, mdSwitch, markInPreview, openFileWindow, openInOwnTab, readNavState, NAV_VERSION */
+/* global KNOWLEDGE_CSS, h, nt, num, list, $, st, door, say, size, errText, goStart, grantAccess, closeLog, navCommit, dropPreview, bumpPreview, isPreview, setPreviewUrl, dropPreviewUrls, shownView, renderSidebar, renderStatus, childFile, childFolder, listTree, SEARCH_MODES, searchHow, SEARCH_MAX_BYTES, SEARCH_MAX_SHOWN, fileKind, copyControls, copyText, saveCopy, MAX_IMAGE_BYTES, MAX_PREVIEW_TEXT, busy, docNodes, showPaneLinks, mdSwitch, markInPreview, openFileWindow, openInOwnTab, readNavState, NAV_VERSION, saveSettings */
 //
 // The core (door `knowledge`, casedesk.web.knowledge) names the areas and says which entries of a folder the page may
 // list; a folder it leaves out is never opened, so `Notes/Credentials` is neither listed nor read. The view only reads;
@@ -13,13 +13,44 @@
 const KNOW_DEPTH = 10;
 /** Files of the full text handed to the core in one call. */
 const KNOW_BATCH = 40;
+/** How long the typing has to rest before the full text starts (ms): it reads files, the filter by name does not. */
+const KNOW_PAUSE = 300;
+/** Bytes of the files searched that stay in the page's memory, so that the next letter reads none of them again. */
+const KNOW_HELD = 32 * 1024 * 1024;
+/** Up to this many entries a tree (or a folder found) starts unfolded. */
+const KNOW_UNFOLDED = 100;
 
-/** The areas as read from the work repo `work`: `{ work, areas: [{ name, dir, found, entries, error }] }`. */
+/**
+ * The areas as read from the work repo `work`: `{ work, areas: [{ name, dir, found, entries, error }], texts, held }`;
+ * `texts` are the files the full text read (path -> `{ bytes, modified, size }`, no bytes for one too big), `held` their
+ * bytes together. "Neu lesen" and another work repo start anew.
+ */
 let knowRead = null;
 /** What the view was asked last: in the page's memory only (the history names the view, not what was looked for). */
 let knowLast = { area: null, name: '', text: '', mode: 'sub' };
-/** The full text under way (`cancelled` stops it). */
+/** The search under way: a newer one takes its place, and the older one then shows nothing more (`cancelled`: the button). */
 let knowRun = null;
+/** The full text that waits for the typing to rest. */
+let knowTimer = null;
+/** The folders folded or unfolded by hand (path, or `hit:<path>` among the hits) -> open, as long as the page is open. */
+const knowFolds = new Map();
+/** The path of the file in the preview. */
+let knowShown = null;
+
+/** Whatever is searched for, or waits to be, is not wanted any more. */
+function stopKnowledge() {
+  clearTimeout(knowTimer);
+  knowRun = null;
+  hideCancel();
+}
+
+/** The button *Abbrechen* goes; the focus on it moves to the button beside it. */
+function hideCancel() {
+  const cancel = $('know-cancel');
+  if (!cancel) return;
+  if (document.activeElement === cancel) $('know-run').focus();
+  cancel.hidden = true;
+}
 
 /** Read the areas of the work repo: the entries of each folder go through the core before anything below is opened. */
 async function readKnowledge(w) {
@@ -41,7 +72,7 @@ async function readKnowledge(w) {
     }
     areas.push({ name: a.name, dir: a.dir, found: Boolean(dir), entries, error });
   }
-  return { work: w, areas };
+  return { work: w, areas, texts: new Map(), held: 0 };
 }
 
 /**
@@ -63,7 +94,8 @@ async function showKnowledge({ area = null, again = false, ask = true, file = nu
       return;
     }
   }
-  if (knowRun) knowRun.cancelled = true;
+  stopKnowledge();
+  const focus = knowFocus();
   closeLog(true);
   // another area, or the folders read anew: the same view, no step of its own
   navCommit('knowledge', file ? { file } : {}, { replace: shownView() === 'knowledge' });
@@ -76,6 +108,7 @@ async function showKnowledge({ area = null, again = false, ask = true, file = nu
       const read = await readKnowledge(w);
       // another work repo chosen meanwhile: this one is not wanted any more
       if (st.work !== w) return;
+      if (knowRead?.work !== w) knowFolds.clear();
       knowRead = read;
     } catch (e) {
       say('Wissen nicht gelesen: ' + errText(e));
@@ -86,7 +119,12 @@ async function showKnowledge({ area = null, again = false, ask = true, file = nu
   }
   const k = knowRead;
   const wanted = file ? k.areas.flatMap((a) => a.entries.map((e) => ({ a, e }))).find((x) => x.e.kind === 'file' && x.e.path === file) : null;
-  if (wanted) knowLast.area = wanted.a.name;
+  if (wanted) {
+    knowLast.area = wanted.a.name;
+    // the folders above the file are open: it is there to see
+    for (let i = file.indexOf('/'); i > 0; i = file.indexOf('/', i + 1)) knowFolds.set(file.slice(0, i), true);
+  }
+  knowShown = null;
   const cur = k.areas.find((a) => a.name === knowLast.area) ?? k.areas.find((a) => a.found) ?? k.areas[0];
   knowLast.area = cur?.name ?? null;
   const files = (a) => a.entries.filter((e) => e.kind === 'file').length;
@@ -98,23 +136,34 @@ async function showKnowledge({ area = null, again = false, ask = true, file = nu
     h(
       'div',
       { class: 'search-fields' },
-      h('div', { class: 'search-field' }, h('label', { for: 'know-name' }, 'Dateiname'), h('input', { type: 'text', id: 'know-name', value: knowLast.name, autocomplete: 'off', spellcheck: 'false', translate: 'no' })),
-      h('div', { class: 'search-field' }, h('label', { for: 'know-text' }, 'Volltext (Markdown und Text)'), h('input', { type: 'search', id: 'know-text', value: knowLast.text, autocomplete: 'off', spellcheck: 'false', enterkeyhint: 'search' })),
-      h('div', { class: 'search-field' }, h('label', { for: 'know-mode' }, 'Vergleich'), h('select', { id: 'know-mode' }, SEARCH_MODES.map(([v, label]) => h('option', { value: v, selected: v === knowLast.mode }, label)))),
+      h('div', { class: 'search-field' }, h('label', { for: 'know-name' }, 'Datei- oder Ordnername'), h('input', { type: 'text', id: 'know-name', oninput: typedKnowledge, oncompositionend: typedKnowledge, value: knowLast.name, autocomplete: 'off', spellcheck: 'false', translate: 'no' })),
+      h('div', { class: 'search-field' }, h('label', { for: 'know-text' }, 'Volltext (Markdown und Text)'), h('input', { type: 'search', id: 'know-text', oninput: typedKnowledge, oncompositionend: typedKnowledge, value: knowLast.text, autocomplete: 'off', spellcheck: 'false', enterkeyhint: 'search' })),
+      h('div', { class: 'search-field' }, h('label', { for: 'know-mode' }, 'Vergleich'), h('select', { id: 'know-mode', onchange: () => runKnowledge() }, SEARCH_MODES.map(([v, label]) => h('option', { value: v, selected: v === knowLast.mode }, label)))),
     ),
     h(
       'div',
       { class: 'buttons' },
       h('button', { type: 'submit', id: 'know-run', class: 'primary' }, 'Suchen'),
       h('button', { type: 'button', id: 'know-cancel', hidden: true, onclick: () => knowRun && (knowRun.cancelled = true) }, 'Abbrechen'),
-      h('button', { type: 'button', id: 'know-all', onclick: () => ((knowLast = { ...knowLast, name: '', text: '' }), showKnowledge()) }, 'Alle Dateien'),
+      h('button', { type: 'button', id: 'know-all', onclick: allKnowledge }, 'Alle Dateien'),
       h('button', { type: 'button', id: 'know-reload', onclick: () => showKnowledge({ again: true }) }, 'Neu lesen'),
     ),
   );
-  let body;
-  if (!cur || !cur.found) body = h('p', { class: 'hint' }, 'Kein Ordner ', nt(`${cur?.dir ?? ''}/`), ' in ', nt(w.name), '.');
-  else if (cur.error) body = h('p', { class: 'hint' }, nt(`${cur.dir}/`), ` nicht gelesen: ${cur.error}`);
-  else body = h('div', { class: 'assets-body' }, h('div', { id: 'know-list' }), h('section', { class: 'assets-preview', id: 'asset-preview', 'aria-live': 'polite' }, h('p', { class: 'hint' }, 'Eine Datei anklicken.')));
+  let missing = null;
+  if (!cur || !cur.found) missing = h('p', { class: 'hint' }, 'Kein Ordner ', nt(`${cur?.dir ?? ''}/`), ' in ', nt(w.name), '.');
+  else if (cur.error) missing = h('p', { class: 'hint' }, nt(`${cur.dir}/`), ` nicht gelesen: ${cur.error}`);
+  // the search and the list fold to a strip with their button, as the side bar on the right does
+  const body = h(
+    'div',
+    { class: 'assets-body', id: 'know-body' },
+    h(
+      'div',
+      { class: 'know-side' },
+      h('button', { type: 'button', id: 'know-fold', class: 'side-toggle', 'aria-controls': 'know-find', onclick: () => foldKnowledge(!st.settings.knowSide) }),
+      h('div', { id: 'know-find' }, h('search', {}, form), h('p', { id: 'know-status', class: 'hint', role: 'status' }), h('div', { id: 'know-list' }, missing)),
+    ),
+    h('section', { class: 'assets-preview', id: 'asset-preview', 'aria-live': 'polite' }, missing ? null : h('p', { class: 'hint' }, 'Eine Datei anklicken.')),
+  );
   $('log').replaceChildren(
     h(
       'div',
@@ -122,67 +171,176 @@ async function showKnowledge({ area = null, again = false, ask = true, file = nu
       h('h1', {}, 'Wissen des Arbeits-Repos'),
       h('p', { class: 'hint' }, 'Vorlagen, Wordings, Begriffe und Notizen aus ', nt(w.name), ', nur lesend; wie ', nt(':Cases wordings'), ' und ', nt(':Cases terminology'), ' in Neovim. ', nt('Notes/Credentials'), ' liest die Seite nie.'),
       h('div', { class: 'tabs', role: 'tablist' }, k.areas.map(tab)),
-      h('search', {}, form),
-      h('p', { id: 'know-status', class: 'hint', role: 'status' }),
       body,
     ),
   );
+  foldKnowledge(st.settings.knowSide);
   renderSidebar();
   renderStatus();
-  if (cur?.found && !cur.error) {
-    if (knowLast.name || knowLast.text) runKnowledge();
-    else $('know-list').replaceChildren(knowTree(cur.entries));
-  }
+  runKnowledge({ typed: true });
+  focus();
   if (wanted) await knowPreview(wanted.e, [...document.querySelectorAll('#know-tree li.file')].find((li) => li.dataset.path === file)?.querySelector('button') ?? null);
   else if (file) say('Die Datei dieser Ansicht ist nicht mehr da.');
 }
 
-/** The entries as a tree (folders with their files), or `flat` the files alone with their whole path. */
-function knowTree(entries, flat = false) {
-  const ul = h('ul', { class: 'tree', id: 'know-tree' });
-  for (const e of entries) {
-    if (e.kind === 'directory') {
-      if (!flat) ul.append(h('li', { class: 'dir', style: `--depth:${e.depth}` }, h('span', { translate: 'no' }, `${e.name}/`)));
-      continue;
-    }
-    const button = h('button', { type: 'button', class: 'link', translate: 'no', onclick: () => knowPreview(e, button) }, flat ? e.path : e.name);
-    ul.append(h('li', { class: 'file', style: `--depth:${flat ? 0 : e.depth}`, dataset: { path: e.path } }, button));
-  }
-  return ul;
+/** What has the focus in the view (and the cursor in a field), as a function that gives it back after a redraw. */
+function knowFocus() {
+  const el = document.activeElement?.closest('#knowledge') ? document.activeElement : null;
+  if (!el?.id) return () => {};
+  const at = el.tagName === 'INPUT' ? [el.selectionStart, el.selectionEnd] : null;
+  return () => {
+    const now = $(el.id);
+    now?.focus({ preventScroll: true });
+    if (at && now) now.setSelectionRange(...at);
+  };
 }
 
-/** The files of the area on show by name, or the lines of their text that match, as the form asks. */
-async function runKnowledge() {
-  const cur = knowRead?.areas.find((a) => a.name === knowLast.area);
+/** Fold or unfold the search and the list on the left; the button stays where the focus is. */
+function foldKnowledge(open) {
+  if (st.settings.knowSide !== open) {
+    st.settings.knowSide = open;
+    saveSettings();
+  }
+  $('know-find').hidden = !open;
+  $('know-body').classList.toggle('folded', !open);
+  const button = $('know-fold');
+  const label = open ? 'Suche und Liste einklappen' : 'Suche und Liste ausklappen';
+  button.setAttribute('aria-expanded', String(open));
+  button.setAttribute('aria-label', label);
+  button.title = label;
+  button.textContent = open ? '«' : '»';
+}
+
+/**
+ * The rows of `entries` (a folder comes before what is in it), a folder the button that folds it. `scope` goes in front
+ * of a folder's path where its fold is kept, `head` is a folder found by its name, named with its whole path above them.
+ */
+function knowRows(entries, { scope = '', head = null } = {}) {
+  const unfolded = entries.length <= KNOW_UNFOLDED;
+  const isOpen = (e) => knowFolds.get(scope + e.path) ?? unfolded;
+  const all = head ? [head, ...entries] : entries;
+  const top = head ? head.depth : 0;
+  const rows = all.map((e, i) => {
+    const attrs = { style: `--depth:${e.depth - top}`, dataset: { path: e.path } };
+    if (e.kind !== 'directory') return { e, li: h('li', { class: 'file', ...attrs }, fileButton(e, e.name)) };
+    const name = `${e === head ? e.path : e.name}/`;
+    // nothing in it: nothing to fold
+    if (!all[i + 1]?.path.startsWith(`${e.path}/`)) return { e, li: h('li', { class: 'dir', ...attrs }, nt(name)) };
+    const button = h('button', { type: 'button', class: 'know-dir', translate: 'no', 'aria-expanded': String(isOpen(e)) }, name);
+    button.addEventListener('click', () => {
+      knowFolds.set(scope + e.path, !isOpen(e));
+      button.setAttribute('aria-expanded', String(isOpen(e)));
+      fold();
+    });
+    return { e, li: h('li', { class: 'dir', ...attrs }, button) };
+  });
+  // a row is hidden, not taken out: the focus, the scroll and the file marked stay as they are
+  const fold = () => {
+    let shut = null;
+    for (const { e, li } of rows) {
+      li.hidden = shut !== null && e.path.startsWith(shut);
+      if (!li.hidden) shut = e.kind === 'directory' && !isOpen(e) ? `${e.path}/` : null;
+    }
+  };
+  fold();
+  return rows.map((r) => r.li);
+}
+
+/** The button that shows a file, marked while the preview has it. */
+function fileButton(e, label) {
+  const button = h('button', { type: 'button', class: 'link', translate: 'no', 'aria-current': e.path === knowShown ? 'true' : null, onclick: () => knowPreview(e, button) }, label);
+  return button;
+}
+
+const knowTree = (rows) => h('ul', { class: 'tree', id: 'know-tree' }, rows);
+
+/** A letter typed: the filter by name follows at once, the full text once the typing rests; what ran is dropped. */
+function typedKnowledge(ev) {
+  // a word an input method is still composing is none yet (its end comes as `compositionend`)
+  if (ev.isComposing) return;
+  stopKnowledge();
+  const text = $('know-text').value;
+  knowLast = { ...knowLast, name: $('know-name').value.trim(), text };
+  if (text) knowTimer = setTimeout(() => runKnowledge({ typed: true }), KNOW_PAUSE);
+  else runKnowledge({ typed: true });
+}
+
+/** Both fields empty: the whole tree again. */
+function allKnowledge() {
+  $('know-name').value = '';
+  $('know-text').value = '';
+  runKnowledge();
+}
+
+/**
+ * The bytes of a file for the full text, a copy the door may take; null for one that is too big or gone. A file read
+ * before comes from the page's memory; `fresh` looks at the disk whether it changed.
+ */
+async function knowBytes(k, e, fresh) {
+  const had = k.texts.get(e.path);
+  if (had && !fresh) return had.bytes?.slice() ?? null;
+  const file = await e.handle.getFile();
+  if (had && had.modified === file.lastModified && had.size === file.size) return had.bytes?.slice() ?? null;
+  const bytes = file.size > SEARCH_MAX_BYTES ? null : new Uint8Array(await file.arrayBuffer());
+  // asked anew: a search stopped meanwhile may have kept the same file
+  k.held -= k.texts.get(e.path)?.bytes?.length ?? 0;
+  k.texts.delete(e.path);
+  if (k.held + (bytes?.length ?? 0) > KNOW_HELD) return bytes;
+  k.held += bytes?.length ?? 0;
+  k.texts.set(e.path, { bytes, modified: file.lastModified, size: file.size });
+  return bytes?.slice() ?? null;
+}
+
+/**
+ * The files and folders of the area on show by name, or the lines of their text that match, as the form asks. `typed`
+ * is a search the typing started: it takes the files as read before, Enter and the button look at the disk again.
+ */
+async function runKnowledge({ typed = false } = {}) {
+  stopKnowledge();
+  const k = knowRead;
+  const cur = k?.areas.find((a) => a.name === knowLast.area);
   const box = $('know-list');
-  if (!cur || !box) return;
-  // a full text still reading for a view drawn before stops: this one asks anew
-  if (knowRun) knowRun.cancelled = true;
+  if (!cur?.found || cur.error || !box) return;
   const s = { area: cur.name, name: $('know-name').value.trim(), text: $('know-text').value, mode: $('know-mode').value };
   knowLast = s;
   const status = $('know-status');
-  const how = searchHow(s.mode);
-  let files = cur.entries.filter((e) => e.kind === 'file');
-  try {
-    if (s.name) {
-      const named = new Set(list((await door('knowledge', { op: 'names', pattern: s.name, paths: files.map((e) => e.path), ...how })).paths));
-      files = files.filter((e) => named.has(e.path));
-    }
-  } catch (e) {
-    status.textContent = 'Nicht gesucht: ' + errText(e);
-    return;
-  }
-  if (!s.text) {
-    status.textContent = s.name ? `${num(files.length)} ${files.length === 1 ? 'Datei passt' : 'Dateien passen'}.` : '';
-    box.replaceChildren(!s.name ? knowTree(cur.entries) : files.length ? knowTree(files, true) : h('p', { class: 'hint' }, 'Keine Datei passt.'));
+  if (!s.name && !s.text) {
+    status.textContent = '';
+    box.replaceChildren(knowTree(knowRows(cur.entries)));
     return;
   }
   const run = { cancelled: false };
   knowRun = run;
-  $('know-run').disabled = true;
+  // a newer search, or another view: this one has nothing to show any more
+  const live = () => knowRun === run && box.isConnected;
+  const how = searchHow(s.mode);
+  let files = cur.entries.filter((e) => e.kind === 'file');
+  const folders = [];
+  try {
+    if (s.name) {
+      const named = new Set(list((await door('knowledge', { op: 'names', pattern: s.name, paths: cur.entries.map((e) => e.path), ...how })).paths));
+      if (!live()) return;
+      // a folder found, not once more the ones found inside it (they follow it in the entries)
+      for (const e of cur.entries) if (e.kind === 'directory' && named.has(e.path) && !e.path.startsWith(`${folders.at(-1)?.path}/`)) folders.push(e);
+      const inFolder = (e) => folders.some((d) => e.path.startsWith(`${d.path}/`));
+      // the full text reads what lies in a folder found, too
+      files = files.filter((e) => named.has(e.path) || (s.text && inFolder(e)));
+    }
+  } catch (e) {
+    if (live()) status.textContent = 'Nicht gesucht: ' + errText(e);
+    return;
+  }
+  if (!s.text) {
+    knowRun = null;
+    const count = [folders.length ? `${num(folders.length)} Ordner` : null, files.length || !folders.length ? `${num(files.length)} ${files.length === 1 ? 'Datei' : 'Dateien'}` : null].filter(Boolean);
+    status.textContent = `${count.join(', ')} ${folders.length + files.length === 1 ? 'passt' : 'passen'}.`;
+    const rows = folders.flatMap((d) => knowRows(cur.entries.filter((e) => e.path.startsWith(`${d.path}/`)), { scope: 'hit:', head: d }));
+    for (const e of files) rows.push(h('li', { class: 'file', style: '--depth:0', dataset: { path: e.path } }, fileButton(e, e.path)));
+    box.replaceChildren(rows.length ? knowTree(rows) : h('p', { class: 'hint' }, 'Keine Datei und kein Ordner passt.'));
+    return;
+  }
   $('know-cancel').hidden = false;
   const hits = h('ul', { class: 'search-hits', id: 'know-hits' });
-  box.replaceChildren(hits);
   const n = { total: 0, files: 0, shown: 0, done: 0, skipped: 0, todo: 0 };
   const report = () => {
     const left = n.skipped ? `, ${num(n.skipped)} Dateien über ${size(SEARCH_MAX_BYTES)} ausgelassen` : '';
@@ -190,29 +348,25 @@ async function runKnowledge() {
   };
   try {
     const readable = new Set(list((await door('knowledge', { op: 'readable', paths: files.map((e) => e.path) })).paths));
+    if (!live()) return;
     const todo = files.filter((e) => readable.has(e.path));
     const byPath = new Map(todo.map((e) => [e.path, e]));
     n.todo = todo.length;
     report();
-    for (let i = 0; i < todo.length; i += KNOW_BATCH) {
-      // the view left, or another area or search started: what is still to read is not wanted
-      if (run.cancelled || !hits.isConnected) break;
+    for (let i = 0; i < todo.length && !run.cancelled; i += KNOW_BATCH) {
       const params = [];
       const blobs = [];
-      for (const e of todo.slice(i, i + KNOW_BATCH)) {
-        try {
-          const file = await e.handle.getFile();
-          if (file.size > SEARCH_MAX_BYTES) {
-            n.skipped++;
-            continue;
-          }
-          params.push({ id: e.path, path: e.path, text: blobs.push(new Uint8Array(await file.arrayBuffer())) });
-        } catch {
-          // a file that went away is not searched
-        }
-      }
+      const part = todo.slice(i, i + KNOW_BATCH);
+      // a file that went away is not searched
+      const read = await Promise.all(part.map((e) => knowBytes(k, e, !typed).catch(() => undefined)));
+      if (!live()) return;
+      read.forEach((bytes, j) => {
+        if (bytes === null) n.skipped++;
+        else if (bytes) params.push({ id: part[j].path, path: part[j].path, text: blobs.push(bytes) });
+      });
       if (params.length) {
         const r = await door('knowledge', { op: 'grep', pattern: s.text, files: params, ...how }, blobs);
+        if (!live()) return;
         n.total += r.total;
         n.files += r.files;
         // which match of its file a hit is: the preview marks that one
@@ -226,23 +380,24 @@ async function runKnowledge() {
           const button = h('button', { type: 'button', class: 'link', translate: 'no', onclick: () => knowPreview(e, button, { pattern: s.text, mode: s.mode, nth }) }, `${x.path}:${x.line}`);
           hits.append(h('li', {}, button, ' ', h('span', { class: 'search-line', translate: 'no' }, x.text)));
         }
+        // the hits of the search before stay until this one has its first
+        if (n.shown && !hits.isConnected) box.replaceChildren(hits);
       }
       n.done = Math.min(todo.length, i + KNOW_BATCH);
       report();
     }
+    if (run.cancelled) status.textContent += ' (abgebrochen)';
+    if (!n.total) box.replaceChildren(h('p', { class: 'hint' }, run.cancelled ? 'Kein Treffer bis hierher.' : 'Kein Treffer.'));
+    else if (!run.cancelled && n.total > n.shown) hits.append(h('li', { class: 'hint small' }, `… und ${num(n.total - n.shown)} weitere Treffer`));
   } catch (e) {
-    status.textContent = 'Suche abgebrochen: ' + errText(e);
+    if (live()) status.textContent = 'Suche abgebrochen: ' + errText(e);
   } finally {
-    // the buttons are this run's only while no newer one took over
+    // the button is this run's only while no newer one took over
     if (knowRun === run) {
       knowRun = null;
-      if ($('know-run')) $('know-run').disabled = false;
-      if ($('know-cancel')) $('know-cancel').hidden = true;
+      hideCancel();
     }
   }
-  if (run.cancelled) status.textContent += ' (abgebrochen)';
-  else if (!n.total && hits.isConnected) box.replaceChildren(h('p', { class: 'hint' }, 'Kein Treffer.'));
-  else if (n.total > n.shown && hits.isConnected) hits.append(h('li', { class: 'hint small' }, `… und ${num(n.total - n.shown)} weitere Treffer`));
 }
 
 /** What a copy does with `<<customer>>`, under the file in the preview and in its window. */
@@ -264,6 +419,7 @@ async function knowPreview(e, button = null, mark = null) {
   navCommit('knowledge', { file: e.path }, { replace: true });
   const seq = bumpPreview();
   dropPreview();
+  knowShown = e.path;
   for (const b of document.querySelectorAll('#knowledge .link[aria-current]')) b.removeAttribute('aria-current');
   button?.setAttribute('aria-current', 'true');
   let file;

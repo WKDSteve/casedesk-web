@@ -28,6 +28,8 @@ const DEFAULT_SETTINGS = {
   gap_minutes: 5,
   sidebar: true,
   sidebarWidth: 340,
+  // the search and the list on the left of the knowledge, unfolded or not
+  knowSide: true,
   // the timeline above the reading copy (door `timeline`)
   timeline: true,
   // the numbers of the monthly goal: the band, what counts, the range shown
@@ -2900,7 +2902,7 @@ function markInPreview(pattern, whole, nth) {
  */
 async function showKnowledge(opts = {}) {
   try {
-    const view = await lazyView('knowledge', () => ({ h, nt, num, list, $, st, door, say, size, errText, goStart, grantAccess, closeLog, navCommit, dropPreview, bumpPreview, isPreview, setPreviewUrl, dropPreviewUrls, shownView, renderSidebar, renderStatus, childFile, childFolder, listTree, SEARCH_MODES, searchHow, SEARCH_MAX_BYTES, SEARCH_MAX_SHOWN, fileKind, copyControls, copyText, saveCopy, MAX_IMAGE_BYTES, MAX_PREVIEW_TEXT, busy, docNodes, showPaneLinks, mdSwitch, markInPreview, openFileWindow, openInOwnTab, readNavState, NAV_VERSION }));
+    const view = await lazyView('knowledge', () => ({ h, nt, num, list, $, st, door, say, size, errText, goStart, grantAccess, closeLog, navCommit, dropPreview, bumpPreview, isPreview, setPreviewUrl, dropPreviewUrls, shownView, renderSidebar, renderStatus, childFile, childFolder, listTree, SEARCH_MODES, searchHow, SEARCH_MAX_BYTES, SEARCH_MAX_SHOWN, fileKind, copyControls, copyText, saveCopy, MAX_IMAGE_BYTES, MAX_PREVIEW_TEXT, busy, docNodes, showPaneLinks, mdSwitch, markInPreview, openFileWindow, openInOwnTab, readNavState, NAV_VERSION, saveSettings }));
     await view.show(opts);
   } catch (e) {
     say(`Wissen: ${errText(e)}`);

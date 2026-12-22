@@ -1026,7 +1026,7 @@ test('the knowledge of the work repo: areas, a template copied with the contact 
   await page.locator('#know-text').fill('');
   await page.locator('#know-name').fill('cred');
   await page.locator('#know-run').click();
-  await expect(page.locator('#know-list')).toHaveText('Keine Datei passt.');
+  await expect(page.locator('#know-list')).toHaveText('Keine Datei und kein Ordner passt.');
   await page.locator('#know-all').click();
   await expect(page.locator('#know-tree li')).toHaveText(['Team/', 'list.md']);
 

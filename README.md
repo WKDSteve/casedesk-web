@@ -203,8 +203,13 @@ as `:Cases solutions` does not search it either.
 - **Text kopieren** puts a Markdown or text file on the clipboard in the format chosen beside it (see *Copy formats*),
   cleaned as `:Case clipboard` cleans a wording (no byte order mark, LF, no trailing blanks). With a case open, `<<customer>>` becomes the contact of its
   `.case.json`; without one, or without a contact, the placeholder stays and the page says so.
-- **Dateiname** and **Volltext** search the tab on show, with the same *Vergleich* as the search across the cases; a
-  hit shows the file and marks the match.
+- A click on a folder folds it, as long as the page is open; an area of more than 100 entries starts folded. The button
+  above the search (`«`/`»`) folds the search and the list to a strip; that is kept with the settings of the view.
+- **Datei- oder Ordnername** and **Volltext** search the tab on show, with the same *Vergleich* as the search across the
+  cases. The name filters while it is typed and finds folders too, each with what is in it; the full text starts when
+  the typing rests, and with a name it reads the files the name leaves, those in a folder found included. A hit shows
+  the file and marks the match. A new input stops the search before it. The files read stay in the page's memory (up to
+  32 MB), so the next letter reads none of them again; Enter and *Suchen* search at once and look at the disk for changes.
 - `Notes/Credentials` (a folder or a file of that name, any case) is never opened, listed or read: the core decides
   for each folder what the page may list before anything below it is opened.
 

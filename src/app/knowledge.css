@@ -26,3 +26,54 @@
   max-block-size: 75vh;
   overflow: auto;
 }
+
+/* the search and the list beside the file shown; folded, a strip with the button that brings them back */
+.know-side {
+  min-width: 0;
+}
+
+@media (min-width: 721px) {
+  #know-body.folded {
+    grid-template-columns: auto 1fr;
+  }
+}
+
+.know-side .search-fields {
+  grid-template-columns: 1fr;
+}
+
+.know-side .buttons {
+  flex-wrap: wrap;
+}
+
+/* a folder of the tree is the button that folds it; the sign says which way */
+.know-dir {
+  border: 0;
+  padding: 0;
+  min-height: 24px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.know-dir::before {
+  content: '';
+  display: inline-block;
+  inline-size: 5px;
+  block-size: 5px;
+  margin-inline: 1px 7px;
+  border: solid currentcolor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: translateY(-1px) rotate(-45deg);
+}
+
+.know-dir[aria-expanded='true']::before {
+  transform: translateY(-2px) rotate(45deg);
+}
+
+.know-dir:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}

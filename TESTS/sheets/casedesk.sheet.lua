@@ -72,6 +72,9 @@ return {
     "Wissen … on the real work repo: the four tabs list Workflow, Terminologie, MyDomains and Notes, Notes shows no "
       .. "Credentials; Text kopieren als Normal on a wording with <<customer>> and a case open pastes the contact into "
       .. "Outlook as plain text, the same as :Case clipboard <wording>",
+    -- e2e/knowledge-search.spec.ts covers it on 720 invented files in memory; a real disk is slower
+    "Wissen … on MyDomains of the real work repo: typing a name and a full text does not stutter, and the second full "
+      .. "text comes faster than the first",
     -- e2e/copy-format.spec.ts reads the clipboard of Chrome; what a real ticket field makes of it is only seen there
     "Text kopieren als Rich Text on a Summary.md with links pastes into a ServiceNow field and an Outlook mail with "
       .. "the links as links; als Links ausgeschrieben pastes into a plain text field as text (url)",
