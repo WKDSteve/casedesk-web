@@ -119,6 +119,18 @@ async function copyInto(from, to, marks, top = true) {
   }
 }
 
+/** Why `copy` is not what `from` holds (files, folders, bytes; the marks aside), or null when it is. */
+async function differs(from, copy, marks) {
+  const have = await filesOf(from, marks);
+  const made = await filesOf(copy, marks);
+  const paths = (list) => list.map((f) => f.path);
+  if (!sameList(paths(have), paths(made)) || !sameList(await foldersOf(from), await foldersOf(copy))) return 'the copy does not hold what the case holds';
+  for (let i = 0; i < have.length; i++) {
+    if (!(await sameBytes(await have[i].handle.getFile(), await made[i].handle.getFile()))) return `the copy of ${have[i].path} is not the file`;
+  }
+  return null;
+}
+
 /** Remove the folder `name` of `parent`: what is in it first, its mark last, then the folder. */
 async function removeMarked(parent, name, mark) {
   const dir = await childDir(parent, name);
@@ -170,6 +182,16 @@ export async function settleCaseMove({ root, plan, name, door }) {
     return { step: 'drop_new', where: 'from' };
   }
   if (at.step === 'finish') {
+    if (at.where === 'from') {
+      // not decided yet, and the original may have been worked on since (Neovim does not know the marks): the copy
+      // is taken only if it still is the case, else it goes and the case stays
+      const why = await differs(await childDir(at.fromDir, name), await childDir(at.toDir, name), [plan.mark_in, plan.mark_out]);
+      if (why) {
+        await removeMarked(at.toDir, name, plan.mark_in);
+        await dropFile(await childDir(at.fromDir, name), plan.mark_out);
+        return { step: 'drop_new', where: 'from' };
+      }
+    }
     await finish(at.fromDir, at.toDir, name, plan);
     return { step: 'finish', where: 'to' };
   }
@@ -219,11 +241,8 @@ export async function moveCase({ root, plan, name, door, now, onStep = () => {} 
   onStep('check');
   const after = await filesOf(from, marks);
   if (!sameList(key(before), key(after))) await giveUp('the case changed while it was copied');
-  const made = await filesOf(copy, marks);
-  if (!sameList(after.map((f) => f.path), made.map((f) => f.path)) || !sameList(await foldersOf(from), await foldersOf(copy))) await giveUp('the copy does not hold what the case holds');
-  for (let i = 0; i < after.length; i++) {
-    if (!(await sameBytes(await after[i].handle.getFile(), await made[i].handle.getFile()))) await giveUp(`the copy of ${after[i].path} is not the file`);
-  }
+  const why = await differs(from, copy, marks);
+  if (why) await giveUp(why);
 
   // the original is given up for this copy; that counts only once the copy has lost its own mark
   onStep('decide');

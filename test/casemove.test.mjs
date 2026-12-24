@@ -311,6 +311,22 @@ describe('the move of a case folder (spike)', () => {
     assert.ok(ends.from > 10 && ends.to > 5, `both ends are reached: ${JSON.stringify(ends)}`);
   });
 
+  test('a move that stopped just before it was decided: settling takes the copy only if it still is the case', async () => {
+    const plan = await planOf('Closed');
+    const mark = async (role) => (await door('case_move', { op: 'mark', role, from: plan.from, to: plan.to, at: 'now' })).text;
+    const stopped = async (original) => diskOf({ ...under('Open', { ...original, [MARK_OUT]: await mark('outgoing') }), ...under('Closed', { ...CASE, [MARK_IN]: await mark('incoming') }) });
+    // untouched since: the checked copy is taken
+    const same = await stopped(CASE);
+    assert.deepEqual(await settle(same, plan), { step: 'finish', where: 'to' });
+    assert.deepEqual(treeOf(same.root), { ...under('Closed'), [`${AREA}/Open/`]: '' });
+    // worked on since (an editor that does not know the marks): the copy is stale, the case stays with what was written
+    for (const [what, edited] of [['a line more', { ...CASE, 'Notes.md': `${CASE['Notes.md']}spaeter geschrieben\n` }], ['a file more', { ...CASE, 'Research/02_New.md': 'neu' }], ['the same size', { ...CASE, 'Notes.md': CASE['Notes.md'].replace('eins', 'zwei') }]]) {
+      const disk = await stopped(edited);
+      assert.deepEqual(await settle(disk, plan), { step: 'drop_new', where: 'from' }, what);
+      assert.deepEqual(treeOf(disk.root), { ...under('Open', edited), [`${AREA}/Closed/`]: '' }, what);
+    }
+  });
+
   test('a death while a stopped move is settled: still one case, and settling again ends it', async () => {
     const plan = await planOf('Closed');
     const probe = diskOf(under('Open'));
