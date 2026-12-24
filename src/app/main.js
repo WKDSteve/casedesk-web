@@ -32,6 +32,9 @@ const DEFAULT_SETTINGS = {
   knowSide: true,
   // the timeline above the reading copy (door `timeline`)
   timeline: true,
+  // moving a case to another state or into the trash (src/app/casemove.js): off until it was tried on an invented
+  // case on a real disk; without it the page only shows what lies there
+  caseMove: false,
   // the numbers of the monthly goal: the band, what counts, the range shown
   goalLow: 25,
   goalHigh: 30,
@@ -388,6 +391,8 @@ const note = (text) => h('div', { class: 'menu-note' }, text);
 
 function fileMenu() {
   const out = [item('Fallordner wählen …', () => chooseFolder()), item('Neuer Fall …', () => showNewCase(), { disabled: !st.work, title: 'Einen Fall im Arbeits-Repo anlegen wie :Case new' }), item('Startseite', () => goStart()), item('Zahlen …', () => showNumbers({}), { disabled: pickerSupport(window) !== 'ok' }), item('Arbeitszeit …', () => showTime({}), { disabled: pickerSupport(window) !== 'ok' }), item('Berichte …', () => showReports({}), { disabled: pickerSupport(window) !== 'ok', title: 'Monats- und Jahresberichte der Arbeitszeit aus casedesk.nvim' })];
+  if (st.settings.caseMove) out.push(item('Fall verschieben …', () => showCaseMove('ask'), { disabled: !(st.work && st.folder?.case?.state), title: 'Den offenen Fall schließen, wieder öffnen oder in den Papierkorb des Bereichs legen' }));
+  out.push(item('Papierkorb und Umzüge …', () => showCaseMove('showMoves'), { disabled: !st.work, title: 'Fälle im Papierkorb und Umzüge, die unterbrochen wurden' }));
   for (const a of list(st.cases?.areas)) out.push(item(`${a.name} Cases …`, () => showCaseList(a.name)));
   out.push(item('Suchen …', () => showSearch(), { disabled: !st.cases, title: 'Über alle Fälle: Felder, liegengebliebene, Volltext' }));
   out.push(item('Referenzen …', () => showRefs(), { disabled: !st.cases, title: 'Die Links aller Fälle nach Ziel, Art, Fundort und Fall' }));
@@ -538,6 +543,7 @@ function settingsMenu() {
           item('Ort des Arbeits-Repos auf diesem Rechner …', () => showRepoDirDialog(), { title: 'Für „Absoluten Pfad kopieren“: der Browser kennt den Ort nicht' }),
           item('Worklog-Ordner wählen …', () => chooseWorklog()),
           item('Worklog-Ordner vergessen', () => forgetWorklog(), { disabled: !st.worklog }),
+          item('Fälle verschieben (Erprobung)', () => toggleCaseMove(), { check: st.settings.caseMove, title: 'Schließen, wieder öffnen, Papierkorb: die Seite kopiert dafür den Fallordner. Erst nach einem Versuch an einem erfundenen Fall einschalten.' }),
         ]
       : []),
     item('Startzeile für Chrome …', () => showStartLine()),
@@ -2586,6 +2592,24 @@ async function showUpkeep(action) {
   } catch (e) {
     say('Nicht geöffnet: ' + errText(e));
   }
+}
+
+/** Moving cases (src/app/casemove.js, packed apart): `action` of its VIEW. */
+async function showCaseMove(action) {
+  try {
+    if (!st.engine) st.engine = await st.engineStart;
+    const view = await lazyView('casemove', () => ({ h, st, say, door, list, errText, dialog, grantAccess, loadCases, openCase, searchCases, goStart, trashName }));
+    await view[action]();
+  } catch (e) {
+    say('Nicht geöffnet: ' + errText(e));
+  }
+}
+
+/** Einstellungen → Fälle verschieben: the switch of the page's writing moves. */
+function toggleCaseMove() {
+  st.settings.caseMove = !st.settings.caseMove;
+  saveSettings();
+  say(st.settings.caseMove ? 'Fälle verschieben: eingeschaltet (Datei → Fall verschieben …)' : 'Fälle verschieben: ausgeschaltet, die Seite liest nur');
 }
 
 /** Datei → Neuer Fall …: the form of `:Case new`. */
@@ -5590,6 +5614,17 @@ function renderWhere() {
   document.title = viewTitle(navShown);
 }
 
+/** A move of a case that stopped (the core left a folder out of the cases, door `cases`): said on the start page. */
+function movingNotice() {
+  if (!st.cases?.moving) return null;
+  return h(
+    'p',
+    { class: 'hint', id: 'moving-notice', role: 'status' },
+    'Ein Umzug eines Falls wurde unterbrochen: der Fall liegt ganz an einem Ort, am anderen liegt ein Rest. ',
+    h('button', { type: 'button', class: 'link', id: 'moving-show', onclick: () => showCaseMove('showMoves') }, 'Ansehen …'),
+  );
+}
+
 function renderStart() {
   const recent = st.recentList ?? [];
   $('log').replaceChildren(
@@ -5604,6 +5639,7 @@ function renderStart() {
           'und speichert keine Inhalte im Browser (nur den Ordner-Verweis und Ansichtseinstellungen).',
       ),
       pendingNotice(),
+      movingNotice(),
       h('button', { type: 'button', id: 'pick', class: 'primary', onclick: () => chooseFolder() }, 'Fallordner wählen …'),
       casesSection(),
       recent.length

@@ -1,0 +1,26 @@
+/* The view `casemove`: the dialog that moves the open case, and the one of the trash and the stopped moves. */
+#move-targets {
+  border: 0;
+  margin: 0.6rem 0;
+  padding: 0;
+}
+#move-targets label {
+  display: block;
+  padding: 0.15rem 0;
+}
+#move-progress {
+  display: block;
+  inline-size: 100%;
+  margin: 0.6rem 0 0.2rem;
+}
+#move-progress[hidden] {
+  display: none;
+}
+#case-moves ul {
+  list-style: none;
+  margin: 0.3rem 0 0.8rem;
+  padding: 0;
+}
+#case-moves li {
+  padding: 0.15rem 0;
+}

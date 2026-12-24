@@ -186,6 +186,9 @@ export async function fakeCase(page: Page, opts: FakeCaseOpts): Promise<void> {
         if (o.unreadable?.includes(n.name)) throw Object.assign(new Error(`${n.name} cannot be read`), { name: 'NotReadableError' });
         // `base64:...` is a binary file (a docx, a picture), anything else its text; a file the page wrote has bytes
         const content = n.bytes ?? (n.text.startsWith('base64:') ? Uint8Array.from(atob(n.text.slice(7)), (ch) => ch.charCodeAt(0)) : n.text);
+        // on a disk a file keeps its time until it is written: in a folder that can be written, one without a time
+        // gets the time of its first read and keeps it
+        if (o.writable) n.time ??= Date.now();
         return new File([content], n.name, n.time === undefined ? undefined : { lastModified: n.time });
       }
     }
@@ -284,6 +287,7 @@ export async function fakeCase(page: Page, opts: FakeCaseOpts): Promise<void> {
             await (window as unknown as { __writeGate?: () => Promise<void> }).__writeGate?.();
             n.bytes = new Uint8Array(await new Blob(chunks).arrayBuffer());
             n.text = '';
+            n.time = Date.now();
           },
         };
       };

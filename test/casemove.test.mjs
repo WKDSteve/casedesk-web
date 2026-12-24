@@ -5,11 +5,9 @@
 // is invented.
 
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import { LuaFactory } from 'wasmoon';
-import { bundle, root } from '../build/bundle.mjs';
+import { bundle } from '../build/bundle.mjs';
 import { WebEngine } from '../src/engine.js';
 import { MoveStopped, moveCase, settleCaseMove } from '../src/app/casemove.js';
 
@@ -114,13 +112,9 @@ class DirHandle {
     this.disk.change();
     this.map.delete(name);
   }
-  async *keys() {
+  async *values() {
     this.disk.alive();
-    for (const name of [...this.map.keys()]) yield name;
-  }
-  async *entries() {
-    this.disk.alive();
-    for (const [name, x] of [...this.map.entries()]) yield [name, x instanceof Map ? new DirHandle(this.disk, x, name, this.at(name)) : new FileHandle(this.disk, this.map, name, this.at(name))];
+    for (const [name, x] of [...this.map.entries()]) yield x instanceof Map ? new DirHandle(this.disk, x, name, this.at(name)) : new FileHandle(this.disk, this.map, name, this.at(name));
   }
 }
 
@@ -170,15 +164,17 @@ const OTHER = { [`${AREA}/Open/300002/.case.json`]: '{"case":"300002"}', [`${ARE
 
 let engine;
 before(async () => {
-  engine = await WebEngine.create({ factory: new LuaFactory(), bundle: await bundle() });
+  packed = await bundle();
+  engine = await WebEngine.create({ factory: new LuaFactory(), bundle: packed });
 });
 after(() => engine?.close());
 
-const RULES = new TextEncoder().encode(readFileSync(join(root, 'src', 'casemove.lua'), 'utf8'));
-/** The rules of the move, as the page will ask them: the door `plugin` runs src/casemove.lua. */
+let packed;
+/** The rules of the move, as the page asks them: the door `plugin` runs src/casemove.lua with the rules of the core. */
 const call = (method, params) => {
   assert.equal(method, 'case_move');
-  const r = engine.call('plugin', JSON.stringify({ params: { name: 'casedesk_casemove', code: 1, ...params } }), [RULES]);
+  const enc = new TextEncoder();
+  const r = engine.call('plugin', JSON.stringify({ params: { name: 'casedesk_casemove', code: 1, rules: 2, ...params } }), [enc.encode(packed.caseMove.lua), enc.encode(packed.caseMove.rules)]);
   return { code: r.code, doc: JSON.parse(r.text) };
 };
 const door = async (method, params) => {

@@ -35,12 +35,12 @@ export const APP_PART_IDS = ['worker', 'wasm', 'bundle'];
  * Arbeitszeit and Berichte (src/app/<id>.js and <id>.css). They keep the page under its budget; each is one more
  * part of casedesk.html.
  */
-export const LAZY_VIEWS = ['refs', 'numbers', 'time', 'reports', 'fingerprints', 'similar', 'knowledge', 'newcase'];
+export const LAZY_VIEWS = ['refs', 'numbers', 'time', 'reports', 'fingerprints', 'similar', 'knowledge', 'newcase', 'casemove'];
 /**
  * What the build puts into a lazy view beside its style, from the bundle: the view Berichte carries the check of the
  * time reports (casedesk.web.report_check), which no other page needs and the bundle leaves out.
  */
-export const LAZY_BUILD_NAMES = { reports: ['REPORT_CHECK'], newcase: ['NEWCASE_LUA', 'NEWCASE_SOURCES'] };
+export const LAZY_BUILD_NAMES = { reports: ['REPORT_CHECK'], newcase: ['NEWCASE_LUA', 'NEWCASE_SOURCES'], casemove: ['CASEMOVE_LUA', 'CASEMOVE_RULES'] };
 /** The id of a lazy view's part: apart from the ids of the views themselves (`#numbers`), which would hide it. */
 export const lazyPartId = (id) => `view-${id}`;
 export const CASE_PART_IDS = [...APP_PART_IDS, ...LAZY_VIEWS.map(lazyPartId)];
@@ -320,7 +320,7 @@ export function lazyNames(id, js) {
 
 /** The reading copy page. */
 export function app(b) {
-  const parts = { ...engineParts(b), ...Object.fromEntries(LAZY_VIEWS.map((id) => [lazyPartId(id), Buffer.from(lazySource(id, { REPORT_CHECK: b.reportCheck, NEWCASE_LUA: b.newCase.lua, NEWCASE_SOURCES: b.newCase.sources }), 'utf8')])) };
+  const parts = { ...engineParts(b), ...Object.fromEntries(LAZY_VIEWS.map((id) => [lazyPartId(id), Buffer.from(lazySource(id, { REPORT_CHECK: b.reportCheck, NEWCASE_LUA: b.newCase.lua, NEWCASE_SOURCES: b.newCase.sources, CASEMOVE_LUA: b.caseMove.lua, CASEMOVE_RULES: b.caseMove.rules }), 'utf8')])) };
   const css = src('src', 'app', 'app.css');
   const script = slimChecked(APP_SCRIPTS.map((p) => classic(readFileSync(join(root, ...p), 'utf8'))).join('\n;\n'), 'casedesk.html');
   const icons = iconLinks(src('src', 'app', 'favicon.svg'), readFileSync(join(root, 'src', 'app', 'icon-192.png')));

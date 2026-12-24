@@ -1,4 +1,4 @@
-// SPIKE (not packed into a page yet): a case folder moved to another state folder of the work repo, through the File
+// The view `casemove` of casedesk.html, packed apart (LAZY_VIEWS): a case folder moved to another state folder of the work repo, through the File
 // System Access API. A browser cannot rename a folder, so the move is a copy, and it must never leave a case half:
 //
 //   1. the copy is made beside its mark (`mark_in`, written before the first file),
@@ -12,6 +12,8 @@
 // stopped anywhere (the tab closed, the drive gone, an error) is settled by `settleCaseMove`: before step 3 the copy
 // is thrown away, between step 3 and 4 the deciding step is taken (the copy was checked), after it the rest of the
 // original goes.
+
+/* global CASEMOVE_CSS, CASEMOVE_LUA, CASEMOVE_RULES, h, st, say, door, list, errText, dialog, grantAccess, loadCases, openCase, searchCases, goStart, trashName */
 
 /** Bytes compared at a time. */
 const CHUNK = 4 * 1024 * 1024;
@@ -47,7 +49,7 @@ async function childDir(parent, name) {
 /** The names in a folder. */
 async function names(dir) {
   const out = [];
-  for await (const name of dir.keys()) out.push(name);
+  for await (const handle of dir.values()) out.push(handle.name);
   return out.sort();
 }
 
@@ -63,7 +65,8 @@ async function kindOf(parent, name, plan, door) {
 /** Every file below `dir` but the marks at its top: `[{ path, handle, size, modified }]`, sorted by path. */
 async function filesOf(dir, marks, prefix = '') {
   const out = [];
-  for await (const [name, handle] of dir.entries()) {
+  for await (const handle of dir.values()) {
+    const name = handle.name;
     const path = prefix + name;
     if (handle.kind === 'directory') out.push(...(await filesOf(handle, marks, `${path}/`)));
     else if (prefix !== '' || !marks.includes(name)) {
@@ -77,7 +80,8 @@ async function filesOf(dir, marks, prefix = '') {
 /** Every folder below `dir`, as paths (an empty folder is part of a case too). */
 async function foldersOf(dir, prefix = '') {
   const out = [];
-  for await (const [name, handle] of dir.entries()) {
+  for await (const handle of dir.values()) {
+    const name = handle.name;
     if (handle.kind !== 'directory') continue;
     out.push(prefix + name, ...(await foldersOf(handle, `${prefix}${name}/`)));
   }
@@ -108,7 +112,8 @@ async function writeText(dir, name, text) {
 
 /** Copy what is in `from` into `to` (folders first made, each file whole), but the marks at the top. */
 async function copyInto(from, to, marks, top = true) {
-  for await (const [name, handle] of from.entries()) {
+  for await (const handle of from.values()) {
+    const name = handle.name;
     if (handle.kind === 'directory') {
       await copyInto(handle, await to.getDirectoryHandle(name, { create: true }), marks, false);
     } else if (!(top && marks.includes(name))) {
@@ -160,7 +165,7 @@ async function fileAt(dir, path) {
 /** Remove from `dir` each file `gone(path, handle)` allows and each folder that is empty then; the paths that stay. */
 async function clear(dir, mark, gone, prefix = '') {
   const inside = [];
-  for await (const entry of dir.entries()) inside.push(entry);
+  for await (const handle of dir.values()) inside.push([handle.name, handle]);
   const left = [];
   for (const [name, handle] of inside.sort(([a], [b]) => (a < b ? -1 : 1))) {
     const path = prefix + name;
@@ -341,3 +346,250 @@ export async function moveCase({ root, plan, name, door, now, onStep = () => {} 
   if (left.length) return { moved: true, files: after.length, left };
   return { moved: true, files: after.length };
 }
+
+// ── the page: asking, showing, and the two dialogs ───────────────────────────────────────────────────────────────
+
+/** The rules, asked through the door `plugin`: src/casemove.lua with the core's casedesk.web.lifecycle. */
+const rules = (_method, params) => {
+  const enc = new TextEncoder();
+  return door('plugin', { name: 'casedesk_casemove', code: 1, rules: 2, ...params }, [enc.encode(CASEMOVE_LUA), enc.encode(CASEMOVE_RULES)]);
+};
+
+/** What the status line says while a move runs. */
+const STEPS = {
+  copy: 'Der Ordner wird kopiert …',
+  check: 'Die Kopie wird mit dem Original verglichen, Byte für Byte …',
+  decide: 'Der Umzug wird entschieden …',
+  remove: 'Der alte Ordner wird entfernt …',
+};
+
+/** Why a move was stopped, for a person (the rules and this file say it in English). */
+const WHY = [
+  [/changed while/, 'Der Fall wurde während des Umzugs geändert. Er liegt unverändert am alten Ort; bitte noch einmal versuchen, wenn niemand mehr daran schreibt.'],
+  [/copy (does not hold|of .* is not the file)/, 'Die Kopie stimmt nicht mit dem Original überein. Sie wurde verworfen, der Fall liegt unverändert am alten Ort.'],
+  [/in both folders/, 'Den Fall gibt es an beiden Orten. Das räumt die Seite nicht selbst auf: bitte die zwei Ordner von Hand vergleichen.'],
+  [/earlier move left/, 'Am Ziel liegt noch der Rest eines früheren Umzugs (siehe „Papierkorb und Umzüge“).'],
+  [/both marks/, 'Ein Ordner trägt beide Markierungen eines Umzugs. Das räumt die Seite nicht selbst auf.'],
+  [/not there|nothing to move/, 'Der Fall liegt nicht (mehr) an diesem Ort.'],
+];
+const whyText = (e) => (e instanceof MoveStopped ? (WHY.find(([re]) => re.test(e.message))?.[1] ?? e.message) : `${errText(e)}. Der Fall liegt weiter ganz an einem Ort; „Papierkorb und Umzüge“ zeigt, was aufzuräumen ist.`);
+
+/** What stayed of the original, as a sentence (empty without). */
+const leftText = (left) => (list(left).length ? ` Nicht entfernt, weil seit dem Kopieren geändert oder neu: ${list(left).join(', ')} (der Rest liegt mit Markierung am alten Ort).` : '');
+
+const closeDialog = () => document.getElementById('dialog').close();
+const pathText = (parts, name) => `${[...list(parts), name].join('/')}/`;
+
+/** Writing below the work repo, asked inside a click (Chrome grants it only there). */
+async function mayWrite() {
+  return (await grantAccess(st.work.handle, 'readwrite')) === 'granted';
+}
+
+/** Read the cases again after a move and show the case where it is now (the start page after the trash). */
+async function shown(c, stays) {
+  st.cases = null;
+  await loadCases();
+  const now = stays ? searchCases().find((x) => x.area === c.area && x.short === c.short) : null;
+  if (now) await openCase(now);
+  else goStart();
+}
+
+/** Datei → Fall verschieben …: the open case to another state of its area or into the trash of the area. */
+async function ask() {
+  const c = st.folder?.case;
+  if (!st.work || !c?.area || !c.short || !c.state) return say('Verschieben geht nur für einen Fall, der über die Startseite aus dem Arbeits-Repo geöffnet wurde.');
+  const layout = await door('case_layout');
+  const area = list(layout.areas).find((a) => a.name === c.area);
+  if (!area) return say(`Bereich ${c.area}: nicht bekannt`);
+  const trash = await trashName();
+  const targets = [...list(area.states).filter((s) => s !== c.state).map((s) => [s, s === area.open ? `${s} (wieder öffnen)` : s]), ['trash', `Papierkorb des Bereichs (${trash})`]];
+  let moving = false;
+  const status = h('p', { id: 'move-status', role: 'status' });
+  const error = h('p', { id: 'move-error', class: 'field-error', role: 'alert' });
+  const bar = h('progress', { id: 'move-progress', 'aria-label': 'Der Umzug läuft', hidden: true });
+  const choice = h(
+    'fieldset',
+    { id: 'move-targets' },
+    h('legend', {}, 'Wohin?'),
+    targets.map(([to, label]) => h('label', {}, h('input', { type: 'radio', name: 'move-to', value: to }), ' ', h('span', { translate: to === 'trash' ? 'yes' : 'no' }, label))),
+  );
+  const cancel = h('button', { type: 'button', id: 'move-cancel', autofocus: true, onclick: closeDialog }, 'Abbrechen');
+  const go = h(
+    'button',
+    {
+      type: 'button',
+      class: 'primary',
+      id: 'move-go',
+      onclick: async () => {
+        const to = choice.querySelector('input:checked')?.value;
+        error.textContent = '';
+        if (!to) return void (error.textContent = 'Bitte ein Ziel wählen.');
+        // the permission first: Chrome grants it only inside a click
+        if (!(await mayWrite())) return void (error.textContent = 'Kein Schreibrecht für das Arbeits-Repo: Chrome hat es nicht erlaubt.');
+        moving = true;
+        go.disabled = cancel.disabled = choice.disabled = true;
+        bar.hidden = false;
+        try {
+          const plan = await rules('case_move', { op: 'plan', area: c.area, state: c.state, short: c.short, to });
+          const r = await moveCase({ root: st.work.handle, plan, name: c.short, door: rules, now: new Date().toISOString(), onStep: (s) => (status.textContent = STEPS[s] ?? s) });
+          moving = false;
+          closeDialog();
+          await shown(c, to !== 'trash');
+          say(`Fall ${c.short} liegt jetzt unter ${pathText(plan.to, c.short)}${leftText(r.left)}`);
+        } catch (e) {
+          moving = false;
+          go.disabled = cancel.disabled = choice.disabled = false;
+          bar.hidden = true;
+          status.textContent = '';
+          error.textContent = `Nicht verschoben. ${whyText(e)}`;
+        }
+      },
+    },
+    'Verschieben',
+  );
+  dialog(
+    ['Fall ', h('span', { translate: 'no' }, c.short), ' verschieben'],
+    h(
+      'div',
+      { id: 'move-case' },
+      h('style', {}, CASEMOVE_CSS),
+      h('p', {}, 'Jetzt: ', h('span', { translate: 'no' }, pathText([...list(area.dir), c.state], c.short))),
+      choice,
+      h('p', { class: 'hint' }, 'Der Browser kann keinen Ordner umbenennen: der Fall wird kopiert, die Kopie Byte für Byte verglichen und erst dann der alte Ordner entfernt. Währenddessen bitte nicht am Fall schreiben. Endgültig gelöscht wird nichts.'),
+      bar,
+      status,
+      error,
+      h('div', { class: 'buttons' }, go, cancel),
+    ),
+    () => moving,
+  );
+}
+
+/**
+ * What lies below the work repo of moves and of the trash: `stopped` (a folder with a mark: `{ area, state, short,
+ * where, plan }`, plan null when the rules know no move for what the mark says) and `trashed` (`{ area, state, short,
+ * plan }`, the plan of the way back).
+ */
+async function findMoves() {
+  const root = st.work.handle;
+  const layout = await door('case_layout');
+  const trash = await trashName();
+  const marks = await rules('case_move', { op: 'kind', names: [] });
+  const out = { stopped: [], trashed: [] };
+  const planOf = (area, state, short, to) => rules('case_move', { op: 'plan', area, state, short, to }).catch(() => null);
+  const same = (a, b) => list(a).join('/') === list(b).join('/');
+  for (const area of list(layout.areas)) {
+    const base = await dirAt(root, list(area.dir));
+    if (!base) continue;
+    const places = [...list(area.states).map((state) => ({ state, parts: [state], bin: false })), ...list(area.states).map((state) => ({ state, parts: [trash, state], bin: true }))];
+    for (const place of places) {
+      const dir = await dirAt(base, place.parts);
+      if (!dir) continue;
+      const here = [...list(area.dir), ...place.parts];
+      for await (const folder of dir.values()) {
+        if (folder.kind !== 'directory') continue;
+        const short = folder.name;
+        const inside = await names(folder);
+        const mark = [marks.mark_in, marks.mark_out].find((m) => inside.includes(m));
+        if (!mark) {
+          const plan = place.bin ? await planOf(area.name, place.state, short, 'restore') : null;
+          if (plan) out.trashed.push({ area: area.name, state: place.state, short, plan });
+          continue;
+        }
+        // which move the mark is of: one the rules know for this area, with the folders the mark names
+        const said = (await rules('case_move', { op: 'read', text: await (await (await folder.getFileHandle(mark)).getFile()).text() })).mark;
+        let plan = null;
+        if (said && same(mark === marks.mark_in ? said.to : said.from, here)) {
+          const tries = list(area.states).flatMap((s) => [...list(area.states).filter((t) => t !== s), 'trash', 'restore'].map((to) => [s, to]));
+          for (const [s, to] of tries) {
+            const p = await planOf(area.name, s, short, to);
+            if (p && same(p.from, said.from) && same(p.to, said.to)) {
+              plan = p;
+              break;
+            }
+          }
+        }
+        out.stopped.push({ area: area.name, state: place.state, short, where: pathText(here, short), plan });
+      }
+    }
+  }
+  return out;
+}
+
+/** Datei → Papierkorb und Umzüge …: moves that stopped (settled here) and the cases in the trash (taken back here). */
+async function showMoves() {
+  if (!st.work) return goStart();
+  const allowed = Boolean(st.settings.caseMove);
+  const found = await findMoves();
+  const error = h('p', { id: 'moves-error', class: 'field-error', role: 'alert' });
+  const act = (label, id, fn) =>
+    h(
+      'button',
+      {
+        type: 'button',
+        id,
+        disabled: !allowed,
+        onclick: async (ev) => {
+          error.textContent = '';
+          if (!(await mayWrite())) return void (error.textContent = 'Kein Schreibrecht für das Arbeits-Repo: Chrome hat es nicht erlaubt.');
+          ev.currentTarget.disabled = true;
+          try {
+            const text = await fn();
+            st.cases = null;
+            await loadCases();
+            await showMoves();
+            say(text);
+          } catch (e) {
+            ev.currentTarget.disabled = false;
+            error.textContent = `Nicht fertig geworden. ${whyText(e)}`;
+          }
+        },
+      },
+      label,
+    );
+  const stopped = found.stopped.map((m, i) =>
+    h(
+      'li',
+      {},
+      h('span', { translate: 'no' }, m.where),
+      ' ',
+      m.plan
+        ? act('Bereinigen', `moves-settle-${i}`, async () => {
+            const r = await settleCaseMove({ root: st.work.handle, plan: m.plan, name: m.short, door: rules });
+            if (!r.where) throw new MoveStopped(r.why ?? 'nothing to move');
+            return `Fall ${m.short} liegt ganz unter ${pathText(r.where === 'to' ? m.plan.to : m.plan.from, m.short)}${leftText(r.left)}`;
+          })
+        : h('span', { class: 'dim' }, '(die Markierung nennt keinen Umzug, den die Seite kennt: bitte von Hand ansehen)'),
+    ),
+  );
+  const trashed = found.trashed.map((t, i) =>
+    h(
+      'li',
+      {},
+      h('span', { translate: 'no' }, `${t.area} ${t.short}`),
+      h('span', { class: 'dim' }, ' · war ', h('span', { translate: 'no' }, t.state)),
+      ' ',
+      act('Zurückholen', `moves-restore-${i}`, async () => {
+        const r = await moveCase({ root: st.work.handle, plan: t.plan, name: t.short, door: rules, now: new Date().toISOString() });
+        return `Fall ${t.short} liegt wieder unter ${pathText(t.plan.to, t.short)}${leftText(r.left)}`;
+      }),
+    ),
+  );
+  dialog(
+    'Papierkorb und Umzüge der Fälle',
+    h(
+      'div',
+      { id: 'case-moves' },
+      h('style', {}, CASEMOVE_CSS),
+      allowed ? null : h('p', { class: 'hint', id: 'moves-readonly' }, 'Das Verschieben von Fällen ist ausgeschaltet (Einstellungen → Fälle verschieben): hier wird nur gezeigt, nichts geändert.'),
+      h('h3', {}, 'Unterbrochene Umzüge'),
+      stopped.length ? h('ul', { id: 'moves-stopped' }, stopped) : h('p', { class: 'dim' }, 'Keiner.'),
+      h('h3', {}, 'Papierkorb'),
+      trashed.length ? h('ul', { id: 'moves-trashed' }, trashed) : h('p', { class: 'dim' }, 'Leer.'),
+      error,
+      h('div', { class: 'buttons' }, h('button', { type: 'button', id: 'moves-close', autofocus: true, onclick: closeDialog }, 'Schließen')),
+    ),
+  );
+}
+
+const VIEW = { ask, showMoves };

@@ -1833,6 +1833,7 @@ local function cases_of(p, blobs)
     areas = areas,
     recent = recent,
     skipped = r.skipped,
+    moving = r.moving,
   }
 end
 

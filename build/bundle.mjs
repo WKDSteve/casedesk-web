@@ -48,6 +48,13 @@ export const TEMPLATE_DIR = 'lua/casedesk/templates/';
 /** The templates of the default blueprint (test/newcase.test.mjs checks that none is missing). */
 export const NEWCASE_TEMPLATES = ['Diagrams', 'JQL', 'KB', 'Links', 'Notes', 'Reply', 'Research', 'SAP', 'SWAT', 'Summary', 'Task', 'Terminologie', 'WorkNote'];
 
+/**
+ * The rules of a case that moves to another state by a copy of its folder (`casedesk.web.lifecycle`): pure, but left
+ * out of the bundle by the core's manifest, because only casedesk.html moves a case. The part of the view `casemove`
+ * carries it and hands it to src/casemove.lua behind the door `plugin`.
+ */
+export const CASEMOVE_RULES = 'lua/casedesk/web/lifecycle.lua';
+
 /** The fixture of the engine check: an invented BrowserStack device log of casedesk.nvim's tests. */
 export const FIXTURE = 'TESTS/fixtures/logview/browserstack-device.log';
 
@@ -162,7 +169,8 @@ export async function bundle(lock = readLock()) {
   const fixture = gitFiles(casedeskDir, lock.casedesk_commit, [FIXTURE]).get(FIXTURE).toString('utf8');
   const check = gitFiles(casedeskDir, lock.casedesk_commit, [REPORT_CHECK]).get(REPORT_CHECK).toString('utf8');
   const reportCheck = core.stripComments(check, core.lex(check).comments);
-  return { engine: { ...lock }, entry: b.entry, shim: b.shim, modules, report: b.report, viewRequires, fixture, reportCheck, newCase };
+  const caseMove = { lua: readFileSync(join(root, 'src', 'casemove.lua'), 'utf8'), rules: strip(gitFiles(casedeskDir, lock.casedesk_commit, [CASEMOVE_RULES]).get(CASEMOVE_RULES)) };
+  return { engine: { ...lock }, entry: b.entry, shim: b.shim, modules, report: b.report, viewRequires, fixture, reportCheck, newCase, caseMove };
 }
 
 /**

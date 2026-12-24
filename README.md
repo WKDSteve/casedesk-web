@@ -373,6 +373,25 @@ their text and `.case.json` come from casedesk.nvim (`casedesk.new_case`, with i
 checklist), the WorkNote template and the wordings from the work repo. A number that is a case in any state of the area
 is refused, and no file is ever written over one that is there. It needs the work repo (start page).
 
+### Closing a case, opening it again, the trash
+
+Off by default (*Einstellungen → Fälle verschieben (Erprobung)*): try it on an invented case in a folder you can throw
+away before you switch it on for real ones. Without the switch the page changes nothing here, it only shows.
+
+*Datei → Fall verschieben …* moves the open case to another state of its area (`Open`, `Closed`, …) or into the trash
+of the area (`_Papierkorb/<state>/<number>`, next to the state folders). A browser cannot rename a folder, so the page
+copies it: the copy carries a mark (`.casedesk-incoming.json`) from its first file on, is compared with the original
+byte by byte, and only then the original is marked (`.casedesk-outgoing.json`) and removed, file by file. A file of the
+original that changed after it was copied, or that came later, is not removed: it stays, with the mark, and the page
+names it. Whatever happens on the way (a full disk, a closed tab, a crash), the case lies whole at one of the two
+places, and casedesk.nvim and this page leave the marked folder out of their lists of cases. Do not write into the case
+while it moves. Nothing is deleted for good: what goes into the trash is taken back from there. The copy does not keep
+the times the files were changed.
+
+*Datei → Papierkorb und Umzüge …* lists the cases in the trash (*Zurückholen* puts one back into the state it came
+from) and the moves that stopped (*Bereinigen* removes the rest of an undecided copy or of an original whose move was
+decided). The start page says so when a move stopped.
+
 ### A link into the case
 
 *Fall → Link hinzufügen …* does `:Case links add`: link, what it is for (required), an optional link text and the group
