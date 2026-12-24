@@ -5,3 +5,4 @@ TESTS/sheets/out/
 
 # Agent worktrees (marksman reads only .gitignore)
 .claude/worktrees/
+legacy-scan.report.json

@@ -52,12 +52,13 @@ jobs:
       - name: Install
         run: pnpm install --frozen-lockfile
 
-      # Advisory: legacy patterns in the sources (the web platform rules); a finding does not fail the build
+      # Gate: no legacy pattern beyond lint/legacy-scan.baseline.json (the web platform rules)
       - name: Legacy scan
-        continue-on-error: true
         env:
           DISABLE_TELEMETRY: '1'
-        run: pnpm exec modern-web-guidance legacy-scan src --json
+        run: |
+          pnpm exec modern-web-guidance legacy-scan src --json > legacy-scan.report.json
+          node build/legacy-gate.mjs legacy-scan.report.json
 
       # Gate: every CSS feature of src/ against the browser target of .mwgrc (Biome useBaseline), and its probe
       - name: Baseline lint
