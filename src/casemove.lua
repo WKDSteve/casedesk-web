@@ -132,6 +132,8 @@ local function case_move(p)
         out.why = "the case is in both folders"
       elseif old == "incoming" then
         out.why = "the folder to move is itself the unfinished copy of another move"
+      elseif new == "outgoing" then
+        out.why = "the target still holds what an earlier move left there"
       elseif old == "unknown" or new == "unknown" then
         out.why = "a folder carries both marks of a move"
       else

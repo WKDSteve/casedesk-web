@@ -327,6 +327,89 @@ describe('the move of a case folder (spike)', () => {
     }
   });
 
+  /** The folder of the invented case in a state folder, as the map of the disk. */
+  const folderOf = (disk, state) => disk.root.get('Cases').get('SAP_Support').get('Cases').get(state).get('300001');
+  const put = (disk, dir, name, text) => dir.set(name, { bytes: new Uint8Array(Buffer.from(text, 'utf8')), modified: (disk.clock += 1) });
+  const LATER = CASE['Notes.md'].replace('eins', 'zwei');
+
+  test('a case written after its copy was compared is not moved: what was written stays, the copy goes', async () => {
+    const plan = await planOf('Closed');
+    for (const change of ['edit', 'add', 'remove']) {
+      const disk = diskOf(under('Open'));
+      const onStep = (step) => {
+        // the comparison of the bytes is over, the deciding step not taken yet
+        if (step !== 'decide') return;
+        if (change === 'edit') put(disk, folderOf(disk, 'Open'), 'Notes.md', LATER);
+        if (change === 'add') put(disk, folderOf(disk, 'Open'), 'New.md', 'neu');
+        if (change === 'remove') folderOf(disk, 'Open').get('Research').delete('01_Notes.md');
+      };
+      await assert.rejects(moveCase({ root: new DirHandle(disk, disk.root), plan, name: '300001', door, now: 'now', onStep }), (e) => e instanceof MoveStopped && /changed while its copy was checked/.test(e.message), change);
+      const { 'Research/01_Notes.md': _gone, ...less } = CASE;
+      const expected = { edit: { ...CASE, 'Notes.md': LATER }, add: { ...CASE, 'New.md': 'neu' }, remove: less }[change];
+      assert.deepEqual(treeOf(disk.root), { ...under('Open', expected), [`${AREA}/Closed/`]: '' }, change);
+    }
+  });
+
+  test('the original goes only as it was copied: a file written after the decision stays beside the mark and is named', async () => {
+    const plan = await planOf('Closed');
+    const disk = diskOf(under('Open'));
+    const root = new DirHandle(disk, disk.root);
+    const onStep = (step) => {
+      if (step !== 'remove') return;
+      put(disk, folderOf(disk, 'Open'), 'Notes.md', LATER);
+      put(disk, folderOf(disk, 'Open').get('Research'), '02_New.md', 'neu');
+    };
+    const r = await moveCase({ root, plan, name: '300001', door, now: 'now', onStep });
+    assert.deepEqual(r, { moved: true, files: 6, left: ['Notes.md', 'Research/02_New.md'] });
+    const rest = folderOn(disk, plan, 'from');
+    assert.deepEqual(Object.keys(rest).sort(), [MARK_OUT, 'Notes.md', 'Research/02_New.md']);
+    assert.equal(rest['Notes.md'], LATER);
+    assert.deepEqual(folderOn(disk, plan, 'to'), CASE);
+    assert.equal((await caseOn(disk, plan)).where, 'to');
+    // settling again deletes nothing and names the same files; so does another move
+    const before = treeOf(disk.root);
+    assert.deepEqual(await settle(disk, plan), { step: 'finish', where: 'to', left: ['Notes.md', 'Research/02_New.md'] });
+    assert.deepEqual(await run(disk, plan), { moved: true, files: 0, left: ['Notes.md', 'Research/02_New.md'] });
+    assert.deepEqual(treeOf(disk.root), before);
+    // the way back is stopped while the rest lies there
+    await assert.rejects(run(disk, await planOf('Open', 'Closed')), (e) => e instanceof MoveStopped && /an earlier move left/.test(e.message));
+    assert.deepEqual(treeOf(disk.root), before);
+    // once somebody took the files away, the rest goes
+    folderOf(disk, 'Open').delete('Notes.md');
+    folderOf(disk, 'Open').delete('Research');
+    assert.deepEqual(await settle(disk, plan), { step: 'finish', where: 'to' });
+    assert.deepEqual(treeOf(disk.root), { ...under('Closed'), [`${AREA}/Open/`]: '' });
+  });
+
+  test('settling a decided move compares with the copy: what differs on either side stays', async () => {
+    const plan = await planOf('Closed');
+    const out = (await door('case_move', { op: 'mark', role: 'outgoing', from: plan.from, to: plan.to, at: 'now' })).text;
+    // the original was written after the decision
+    const a = diskOf({ ...under('Open', { ...CASE, 'Notes.md': LATER, [MARK_OUT]: out }), ...under('Closed') });
+    assert.deepEqual(await settle(a, plan), { step: 'finish', where: 'to', left: ['Notes.md'] });
+    assert.deepEqual(treeOf(a.root), { ...under('Open', { 'Notes.md': LATER, [MARK_OUT]: out }), ...under('Closed') });
+    // the copy, the case now, was worked on since: the old file of the original is not proven a copy, it stays
+    const { 'Research/01_Notes.md': _moved, ...worked } = { ...CASE, 'Notes.md': LATER };
+    const b = diskOf({ ...under('Open', { ...CASE, [MARK_OUT]: out }), ...under('Closed', worked) });
+    assert.deepEqual(await settle(b, plan), { step: 'finish', where: 'to', left: ['Notes.md', 'Research/01_Notes.md'] });
+    assert.deepEqual(treeOf(b.root), { ...under('Open', { 'Notes.md': CASE['Notes.md'], 'Research/01_Notes.md': 'gelesen', [MARK_OUT]: out }), ...under('Closed', worked) });
+  });
+
+  test('settling before the decision: a case written while it is compared with its copy keeps what was written', async () => {
+    const plan = await planOf('Closed');
+    const mark = async (role) => (await door('case_move', { op: 'mark', role, from: plan.from, to: plan.to, at: 'now' })).text;
+    const disk = diskOf({ ...under('Open', { ...CASE, [MARK_OUT]: await mark('outgoing') }), ...under('Closed', { ...CASE, [MARK_IN]: await mark('incoming') }) });
+    let reads = 0;
+    disk.onRead = (path) => {
+      // the last file of the copy is read twice: listed, then compared. After that the bytes of both were equal.
+      if (!path.endsWith('Closed/300001/assets/app.log') || (reads += 1) !== 2) return;
+      put(disk, folderOf(disk, 'Open'), '.case.json', CASE['.case.json'].replace('erfundener', 'geaenderter'));
+    };
+    assert.deepEqual(await settle(disk, plan), { step: 'drop_new', where: 'from' });
+    assert.equal(reads >= 2, true);
+    assert.deepEqual(treeOf(disk.root), { ...under('Open', { ...CASE, '.case.json': CASE['.case.json'].replace('erfundener', 'geaenderter') }), [`${AREA}/Closed/`]: '' });
+  });
+
   test('a death while a stopped move is settled: still one case, and settling again ends it', async () => {
     const plan = await planOf('Closed');
     const probe = diskOf(under('Open'));

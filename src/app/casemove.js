@@ -5,7 +5,7 @@
 //   2. the copy is checked against the original, byte for byte, and the original must not have changed meanwhile,
 //   3. the original gets its mark (`mark_out`): it names the copy and means nothing while the copy has its own,
 //   4. the mark of the copy is removed: this one step, which cannot stop half way, decides the move,
-//   5. the original goes (its mark last).
+//   5. the original goes, file by file and only what still is as it was copied (its mark last).
 //
 // Which folder is the case say the rules (src/casemove.lua, asked as `door('case_move', params)`, op `kind` and
 // `next`), never this file: the original until step 4, the copy after it, at every moment exactly one. A move that
@@ -141,15 +141,90 @@ async function removeMarked(parent, name, mark) {
   await parent.removeEntry(name);
 }
 
+/** What a listing of `filesOf` says about each file: path, size and time of the last change. */
+const keyOf = (list) => list.map((f) => `${f.path}\n${f.size}\n${f.modified}`);
+
+/** The file at `path` below `dir`, or null. */
+async function fileAt(dir, path) {
+  try {
+    const parts = path.split('/');
+    let at = dir;
+    for (const part of parts.slice(0, -1)) at = await at.getDirectoryHandle(part);
+    return await (await at.getFileHandle(parts.at(-1))).getFile();
+  } catch (e) {
+    if (e?.name === 'NotFoundError' || e?.name === 'TypeMismatchError') return null;
+    throw e;
+  }
+}
+
+/** Remove from `dir` each file `gone(path, handle)` allows and each folder that is empty then; the paths that stay. */
+async function clear(dir, mark, gone, prefix = '') {
+  const inside = [];
+  for await (const entry of dir.entries()) inside.push(entry);
+  const left = [];
+  for (const [name, handle] of inside.sort(([a], [b]) => (a < b ? -1 : 1))) {
+    const path = prefix + name;
+    if (handle.kind === 'directory') {
+      const below = await clear(handle, mark, gone, `${path}/`);
+      if (below.length) left.push(...below);
+      else await dir.removeEntry(name);
+    } else if (prefix === '' && name === mark) {
+      continue;
+    } else if (await gone(path, handle)) await dir.removeEntry(name);
+    else left.push(path);
+  }
+  return left;
+}
+
+/**
+ * Remove the original `name` of `parent` after the move was decided, file by file: a file goes only if `gone` allows
+ * it (it still is what was copied). What does not, and what came new, stays beside the mark, and its paths are the
+ * answer; with nothing left the mark goes last and then the folder.
+ */
+async function removeOriginal(parent, name, mark, gone) {
+  const dir = await childDir(parent, name);
+  if (!dir) return [];
+  const left = await clear(dir, mark, gone);
+  if (left.length) return left;
+  await dropFile(dir, mark);
+  await parent.removeEntry(name);
+  return [];
+}
+
+/** `gone` for `removeOriginal`: the file is as a listing of `filesOf` saw it (size and time). */
+function asListed(list) {
+  const seen = new Map(list.map((f) => [f.path, f]));
+  return async (path, handle) => {
+    const was = seen.get(path);
+    const file = await handle.getFile();
+    return !!was && was.size === file.size && was.modified === file.lastModified;
+  };
+}
+
+/** `gone` for `removeOriginal`: the folder `copy` holds a file of this path with these bytes. */
+const asCopied = (copy) => async (path, handle) => {
+  const there = await fileAt(copy, path);
+  return !!there && (await sameBytes(await handle.getFile(), there));
+};
+
 /** Remove a file of a folder if it is there. */
 async function dropFile(dir, name) {
   if (dir && (await names(dir)).includes(name)) await dir.removeEntry(name);
 }
 
-/** The deciding step and what follows it: the mark of the copy goes (the copy is the case), then the original. */
-async function finish(fromDir, toDir, name, plan) {
+/**
+ * The deciding step and what follows it: the mark of the copy goes (the copy is the case), then of the original what
+ * `gone` allows. Answers the paths of the original that stayed.
+ */
+async function finish(fromDir, toDir, name, plan, gone) {
   await dropFile(await childDir(toDir, name), plan.mark_in);
-  await removeMarked(fromDir, name, plan.mark_out);
+  return removeOriginal(fromDir, name, plan.mark_out, gone);
+}
+
+/** The copy of a move that is not taken goes, and the mark of the original with it: the case stays where it was. */
+async function dropCopy(fromDir, toDir, name, plan) {
+  await removeMarked(toDir, name, plan.mark_in);
+  await dropFile(await childDir(fromDir, name), plan.mark_out);
 }
 
 /** What the two folders are, and the step the core names for them. */
@@ -171,29 +246,35 @@ async function dropEmpty(parent, name) {
 /**
  * Settle a move that stopped: throw away a copy that was never decided, or finish one that was. Starts no copy.
  * `plan` is the answer of door `case_move`, op `plan`. Answers `{ step, where }`: the step done (`none` without one)
- * and where the case is now (`from`, `to`, or null when the rules stop: then `why` says it).
+ * and where the case is now (`from`, `to`, or null when the rules stop: then `why` says it). Of an original whose
+ * move was decided only those files go that the copy holds byte for byte: what was changed or added there since stays
+ * beside its mark, and `left` names it (nothing is deleted in doubt).
  */
 export async function settleCaseMove({ root, plan, name, door }) {
   const at = await look(root, plan, name, door);
+  const marks = [plan.mark_in, plan.mark_out];
   if (at.step === 'drop_new') {
-    await removeMarked(at.toDir, name, plan.mark_in);
-    // a mark of the original that was never finished goes with it
-    await dropFile(await childDir(at.fromDir, name), plan.mark_out);
+    await dropCopy(at.fromDir, at.toDir, name, plan);
     return { step: 'drop_new', where: 'from' };
   }
   if (at.step === 'finish') {
+    const from = await childDir(at.fromDir, name);
+    const copy = await childDir(at.toDir, name);
+    let gone = asCopied(copy);
     if (at.where === 'from') {
       // not decided yet, and the original may have been worked on since (Neovim does not know the marks): the copy
-      // is taken only if it still is the case, else it goes and the case stays
-      const why = await differs(await childDir(at.fromDir, name), await childDir(at.toDir, name), [plan.mark_in, plan.mark_out]);
-      if (why) {
-        await removeMarked(at.toDir, name, plan.mark_in);
-        await dropFile(await childDir(at.fromDir, name), plan.mark_out);
+      // is taken only if it still is the case, and the case was not written while the two were compared
+      const before = await filesOf(from, marks);
+      const why = await differs(from, copy, marks);
+      const after = await filesOf(from, marks);
+      if (why || !sameList(keyOf(before), keyOf(after))) {
+        await dropCopy(at.fromDir, at.toDir, name, plan);
         return { step: 'drop_new', where: 'from' };
       }
+      gone = asListed(after);
     }
-    await finish(at.fromDir, at.toDir, name, plan);
-    return { step: 'finish', where: 'to' };
+    const left = await finish(at.fromDir, at.toDir, name, plan, gone);
+    return { step: 'finish', where: 'to', ...(left.length ? { left } : {}) };
   }
   if (at.step === 'unmark') {
     await dropEmpty(at.toDir, name);
@@ -214,16 +295,16 @@ export async function settleCaseMove({ root, plan, name, door }) {
 /**
  * Move the case `name` as `plan` says. Settles an earlier move of it first; a move that the rules stop, a case that
  * changed while it was copied and a copy that is not the original throw `MoveStopped`, and the case is then whole
- * where it was. `now` is the time for the marks (ISO), `onStep` hears `copy`, `check`, `decide`, `remove`.
+ * where it was. `now` is the time for the marks (ISO), `onStep` hears `copy`, `check`, `decide`, `remove`. `left` in
+ * the answer names files of the original that were written after the last look and so were not removed.
  */
 export async function moveCase({ root, plan, name, door, now, onStep = () => {} }) {
   const settled = await settleCaseMove({ root, plan, name, door });
-  if (settled.where === 'to') return { moved: settled.step === 'finish', files: 0 };
+  if (settled.where === 'to') return { moved: settled.step === 'finish', files: 0, ...(settled.left ? { left: settled.left } : {}) };
   if (settled.where === null) throw new MoveStopped(settled.why ?? 'the case cannot be moved');
   const from = await childDir(await dirAt(root, plan.from), name);
   if (!from) throw new MoveStopped('the case is not there');
   const mark = async (role) => (await door('case_move', { op: 'mark', role, from: plan.from, to: plan.to, at: now })).text;
-  const key = (list) => list.map((f) => `${f.path}\n${f.size}\n${f.modified}`);
 
   onStep('copy');
   const marks = [plan.mark_in, plan.mark_out];
@@ -240,16 +321,23 @@ export async function moveCase({ root, plan, name, door, now, onStep = () => {} 
 
   onStep('check');
   const after = await filesOf(from, marks);
-  if (!sameList(key(before), key(after))) await giveUp('the case changed while it was copied');
+  if (!sameList(keyOf(before), keyOf(after))) await giveUp('the case changed while it was copied');
   const why = await differs(from, copy, marks);
   if (why) await giveUp(why);
 
   // the original is given up for this copy; that counts only once the copy has lost its own mark
   onStep('decide');
   await writeText(from, plan.mark_out, await mark('outgoing'));
+  // comparing took its time: a case that was written meanwhile is not moved
+  const last = await filesOf(from, marks);
+  if (!sameList(keyOf(before), keyOf(last))) {
+    await dropCopy(await dirAt(root, plan.from), toDir, name, plan);
+    throw new MoveStopped('the case changed while its copy was checked');
+  }
 
-  // the deciding step (the mark of the copy goes), then the original
+  // the deciding step (the mark of the copy goes), then of the original what still is as it was listed
   onStep('remove');
-  await finish(await dirAt(root, plan.from), toDir, name, plan);
+  const left = await finish(await dirAt(root, plan.from), toDir, name, plan, asListed(last));
+  if (left.length) return { moved: true, files: after.length, left };
   return { moved: true, files: after.length };
 }
