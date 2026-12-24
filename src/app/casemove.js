@@ -1,0 +1,236 @@
+// SPIKE (not packed into a page yet): a case folder moved to another state folder of the work repo, through the File
+// System Access API. A browser cannot rename a folder, so the move is a copy, and it must never leave a case half:
+//
+//   1. the copy is made beside its mark (`mark_in`, written before the first file),
+//   2. the copy is checked against the original, byte for byte, and the original must not have changed meanwhile,
+//   3. the original gets its mark (`mark_out`): it names the copy and means nothing while the copy has its own,
+//   4. the mark of the copy is removed: this one step, which cannot stop half way, decides the move,
+//   5. the original goes (its mark last).
+//
+// Which folder is the case say the rules (src/casemove.lua, asked as `door('case_move', params)`, op `kind` and
+// `next`), never this file: the original until step 4, the copy after it, at every moment exactly one. A move that
+// stopped anywhere (the tab closed, the drive gone, an error) is settled by `settleCaseMove`: before step 3 the copy
+// is thrown away, between step 3 and 4 the deciding step is taken (the copy was checked), after it the rest of the
+// original goes.
+
+/** Bytes compared at a time. */
+const CHUNK = 4 * 1024 * 1024;
+
+/** A move that the rules stop: nothing was changed by the call that throws it (but what `settle` had to tidy). */
+export class MoveStopped extends Error {}
+
+/** The folder at `parts` below `root`, made when `create`; null when it is not there. */
+async function dirAt(root, parts, create = false) {
+  let dir = root;
+  for (const part of parts) {
+    try {
+      dir = await dir.getDirectoryHandle(part, { create });
+    } catch (e) {
+      if (!create && e?.name === 'NotFoundError') return null;
+      throw e;
+    }
+  }
+  return dir;
+}
+
+/** The child folder `name` of `parent`, or null. */
+async function childDir(parent, name) {
+  if (!parent) return null;
+  try {
+    return await parent.getDirectoryHandle(name);
+  } catch (e) {
+    if (e?.name === 'NotFoundError') return null;
+    throw e;
+  }
+}
+
+/** The names in a folder. */
+async function names(dir) {
+  const out = [];
+  for await (const name of dir.keys()) out.push(name);
+  return out.sort();
+}
+
+/** What the folder `name` in `parent` is, as the rules say it (op `kind`). */
+async function kindOf(parent, name, plan, door) {
+  const dir = await childDir(parent, name);
+  if (!dir) return 'missing';
+  const inside = await names(dir);
+  const out = inside.includes(plan.mark_out) ? await (await (await dir.getFileHandle(plan.mark_out)).getFile()).text() : null;
+  return (await door('case_move', { op: 'kind', names: inside, out })).is;
+}
+
+/** Every file below `dir` but the marks at its top: `[{ path, handle, size, modified }]`, sorted by path. */
+async function filesOf(dir, marks, prefix = '') {
+  const out = [];
+  for await (const [name, handle] of dir.entries()) {
+    const path = prefix + name;
+    if (handle.kind === 'directory') out.push(...(await filesOf(handle, marks, `${path}/`)));
+    else if (prefix !== '' || !marks.includes(name)) {
+      const file = await handle.getFile();
+      out.push({ path, handle, size: file.size, modified: file.lastModified });
+    }
+  }
+  return out.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+}
+
+/** Every folder below `dir`, as paths (an empty folder is part of a case too). */
+async function foldersOf(dir, prefix = '') {
+  const out = [];
+  for await (const [name, handle] of dir.entries()) {
+    if (handle.kind !== 'directory') continue;
+    out.push(prefix + name, ...(await foldersOf(handle, `${prefix}${name}/`)));
+  }
+  return out.sort();
+}
+
+const sameList = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
+
+/** Whether two files hold the same bytes. */
+async function sameBytes(a, b) {
+  if (a.size !== b.size) return false;
+  for (let at = 0; at < a.size; at += CHUNK) {
+    const [x, y] = await Promise.all([a.slice(at, at + CHUNK).arrayBuffer(), b.slice(at, at + CHUNK).arrayBuffer()]);
+    const u = new Uint8Array(x);
+    const v = new Uint8Array(y);
+    if (u.length !== v.length) return false;
+    for (let i = 0; i < u.length; i++) if (u[i] !== v[i]) return false;
+  }
+  return true;
+}
+
+/** Write a small text file new. */
+async function writeText(dir, name, text) {
+  const w = await (await dir.getFileHandle(name, { create: true })).createWritable();
+  await w.write(text);
+  await w.close();
+}
+
+/** Copy what is in `from` into `to` (folders first made, each file whole), but the marks at the top. */
+async function copyInto(from, to, marks, top = true) {
+  for await (const [name, handle] of from.entries()) {
+    if (handle.kind === 'directory') {
+      await copyInto(handle, await to.getDirectoryHandle(name, { create: true }), marks, false);
+    } else if (!(top && marks.includes(name))) {
+      const w = await (await to.getFileHandle(name, { create: true })).createWritable();
+      await w.write(await handle.getFile());
+      await w.close();
+    }
+  }
+}
+
+/** Remove the folder `name` of `parent`: what is in it first, its mark last, then the folder. */
+async function removeMarked(parent, name, mark) {
+  const dir = await childDir(parent, name);
+  if (!dir) return;
+  const inside = await names(dir);
+  for (const n of inside) if (n !== mark) await dir.removeEntry(n, { recursive: true });
+  if (inside.includes(mark)) await dir.removeEntry(mark);
+  await parent.removeEntry(name);
+}
+
+/** Remove a file of a folder if it is there. */
+async function dropFile(dir, name) {
+  if (dir && (await names(dir)).includes(name)) await dir.removeEntry(name);
+}
+
+/** The deciding step and what follows it: the mark of the copy goes (the copy is the case), then the original. */
+async function finish(fromDir, toDir, name, plan) {
+  await dropFile(await childDir(toDir, name), plan.mark_in);
+  await removeMarked(fromDir, name, plan.mark_out);
+}
+
+/** What the two folders are, and the step the core names for them. */
+async function look(root, plan, name, door) {
+  const fromDir = await dirAt(root, plan.from);
+  const toDir = await dirAt(root, plan.to);
+  const old = await kindOf(fromDir, name, plan, door);
+  const neu = await kindOf(toDir, name, plan, door);
+  const next = await door('case_move', { op: 'next', old, new: neu });
+  return { fromDir, toDir, old, new: neu, step: next.step, where: next.where ?? null, why: next.why ?? null };
+}
+
+/** A folder with nothing in it that a move left: gone. */
+async function dropEmpty(parent, name) {
+  const dir = await childDir(parent, name);
+  if (dir && !(await names(dir)).length) await parent.removeEntry(name);
+}
+
+/**
+ * Settle a move that stopped: throw away a copy that was never decided, or finish one that was. Starts no copy.
+ * `plan` is the answer of door `case_move`, op `plan`. Answers `{ step, where }`: the step done (`none` without one)
+ * and where the case is now (`from`, `to`, or null when the rules stop: then `why` says it).
+ */
+export async function settleCaseMove({ root, plan, name, door }) {
+  const at = await look(root, plan, name, door);
+  if (at.step === 'drop_new') {
+    await removeMarked(at.toDir, name, plan.mark_in);
+    // a mark of the original that was never finished goes with it
+    await dropFile(await childDir(at.fromDir, name), plan.mark_out);
+    return { step: 'drop_new', where: 'from' };
+  }
+  if (at.step === 'finish') {
+    await finish(at.fromDir, at.toDir, name, plan);
+    return { step: 'finish', where: 'to' };
+  }
+  if (at.step === 'unmark') {
+    await dropEmpty(at.toDir, name);
+    await dropFile(await childDir(at.fromDir, name), plan.mark_out);
+    return { step: 'unmark', where: 'from' };
+  }
+  if (at.step === 'done') {
+    await dropEmpty(at.fromDir, name);
+    return { step: 'none', where: 'to' };
+  }
+  if (at.step === 'copy') {
+    await dropEmpty(at.toDir, name);
+    return { step: 'none', where: 'from' };
+  }
+  return { step: 'none', where: null, why: at.why };
+}
+
+/**
+ * Move the case `name` as `plan` says. Settles an earlier move of it first; a move that the rules stop, a case that
+ * changed while it was copied and a copy that is not the original throw `MoveStopped`, and the case is then whole
+ * where it was. `now` is the time for the marks (ISO), `onStep` hears `copy`, `check`, `decide`, `remove`.
+ */
+export async function moveCase({ root, plan, name, door, now, onStep = () => {} }) {
+  const settled = await settleCaseMove({ root, plan, name, door });
+  if (settled.where === 'to') return { moved: settled.step === 'finish', files: 0 };
+  if (settled.where === null) throw new MoveStopped(settled.why ?? 'the case cannot be moved');
+  const from = await childDir(await dirAt(root, plan.from), name);
+  if (!from) throw new MoveStopped('the case is not there');
+  const mark = async (role) => (await door('case_move', { op: 'mark', role, from: plan.from, to: plan.to, at: now })).text;
+  const key = (list) => list.map((f) => `${f.path}\n${f.size}\n${f.modified}`);
+
+  onStep('copy');
+  const marks = [plan.mark_in, plan.mark_out];
+  const before = await filesOf(from, marks);
+  const toDir = await dirAt(root, plan.to, true);
+  const copy = await toDir.getDirectoryHandle(name, { create: true });
+  // the mark before the first file: from here on the copy is known as one, whatever happens
+  await writeText(copy, plan.mark_in, await mark('incoming'));
+  const giveUp = async (why) => {
+    await removeMarked(toDir, name, plan.mark_in);
+    throw new MoveStopped(why);
+  };
+  await copyInto(from, copy, marks);
+
+  onStep('check');
+  const after = await filesOf(from, marks);
+  if (!sameList(key(before), key(after))) await giveUp('the case changed while it was copied');
+  const made = await filesOf(copy, marks);
+  if (!sameList(after.map((f) => f.path), made.map((f) => f.path)) || !sameList(await foldersOf(from), await foldersOf(copy))) await giveUp('the copy does not hold what the case holds');
+  for (let i = 0; i < after.length; i++) {
+    if (!(await sameBytes(await after[i].handle.getFile(), await made[i].handle.getFile()))) await giveUp(`the copy of ${after[i].path} is not the file`);
+  }
+
+  // the original is given up for this copy; that counts only once the copy has lost its own mark
+  onStep('decide');
+  await writeText(from, plan.mark_out, await mark('outgoing'));
+
+  // the deciding step (the mark of the copy goes), then the original
+  onStep('remove');
+  await finish(await dirAt(root, plan.from), toDir, name, plan);
+  return { moved: true, files: after.length };
+}
