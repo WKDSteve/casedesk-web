@@ -1803,6 +1803,29 @@ test('the SLA line of the overview: a Low case is ohne Uhr without clocks, a cas
   }
 });
 
+test('the SLA line of the overview counts a SAP case by the SAP levels and a CS case by those of the normal support', async ({ page }) => {
+  // two invented cases with the same sidecar, taken on two business hours ago: only the area tells them apart
+  await page.clock.setFixedTime(new Date('2026-12-10T12:00:00+01:00'));
+  const meta = JSON.stringify({ created: '2026-12-10T10:00:00+01:00', priority: '2 - High', title: 'Ein erfundener Fall' });
+  await fakeCase(page, { name: 'WKDBook-Tricentis', tree: { [`${SAP}/Open/2000011/.case.json`]: meta, 'Cases/CS/Open/2000012/.case.json': meta } });
+  await page.goto(pageUrl('casedesk.html'));
+  await expect(page.locator('body')).toHaveAttribute('data-state', 'ready', { timeout: 30_000 });
+  await page.locator('#pick-work').click();
+  const line = page.locator('#overview-sla');
+  const lines: Record<string, string> = {};
+  for (const [area, short] of [['SAP', '2000011'], ['CS', '2000012']] as const) {
+    await page.locator(`#cases-${area}`).click();
+    await page.locator('.caselist').getByRole('button', { name: short, exact: true }).click();
+    await expect(line).toContainText('Erstreaktion');
+    lines[area] = (await line.textContent()) ?? '';
+    await page.goBack();
+    await page.goBack();
+  }
+  // High, the update due: twelve business hours after the start for SAP, thirty-two in the normal support (a weekend between)
+  expect(lines.SAP).toContain('Rückmeldung ● 1T 1h');
+  expect(lines.CS).toContain('Rückmeldung ● 5T 1h');
+});
+
 test('the overview on top of a case: the card, the clocks, the versions, State.md and Task.md in brief, the sessions', async ({ page }) => {
   await spyOnIndexedDb(page);
   const snow = 'https://support-hub.tricentis.com/now/x_ttng2_sapresolve_case/0123456789abcdef0123456789abcdef';

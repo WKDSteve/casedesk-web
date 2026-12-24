@@ -1661,8 +1661,13 @@ local function sla_file_call(p, blobs)
   return out
 end
 
+--- The SLA profile the cases of an area count by when the page names none (`areas[].sla_profile` of
+--- `casedesk.config.DEFAULTS`, which the core bundle does not carry; test/engine.test.mjs keeps the two equal).
+local AREA_PROFILE = { SAP = "sap", CS = "gold" }
+
 --- The request of the core (`casedesk.web.sla`) from the params of door `sla` or `sla_report`: the cases with
---- their blobs decoded, the levels with the own values laid over.
+--- their blobs decoded, the levels with the own values laid over. Without a `profile` the `area` of the cases
+--- decides it (casedesk.html, which shows one case of a known area); with neither the core takes `sap`.
 ---@param p table
 ---@param blobs string[]
 ---@return table
@@ -1691,10 +1696,14 @@ local function sla_request(p, blobs)
     end
     cases[i] = out
   end
+  local profile = opt(p.profile)
+  if profile == nil and type(opt(p.area)) == "string" then
+    profile = AREA_PROFILE[p.area]
+  end
   -- own values (`overrides`, door `sla_levels`): the shipped levels with them laid over, and their business hours
   local levels, hours = opt(p.levels), opt(p.business_hours)
   if opt(p.overrides) ~= nil then
-    levels, hours = sla_levels(p.overrides, opt(p.profile))
+    levels, hours = sla_levels(p.overrides, profile)
   end
   return {
     now = p.now,
@@ -1705,7 +1714,7 @@ local function sla_request(p, blobs)
     warn_at = opt(p.warn_at),
     sla_file_sections = opt(p.sla_file_sections),
     view = opt(p.view),
-    profile = opt(p.profile),
+    profile = profile,
     window = opt(p.window),
   }
 end
@@ -1727,7 +1736,7 @@ end
 --- cases the page read. Each sidecar and stream comes as a blob and is decoded as a log is read (UTF-8, UTF-16,
 --- Windows-1252); a sidecar that is no text becomes a row with its error, a stream that is none is left out.
 ---@param p table  `{ now, zone, cases = { { id, sidecar = blob, stream? = blob } }, levels?, business_hours?,
----  warn_at?, sla_file_sections?, view? }`
+---  warn_at?, sla_file_sections?, view?, profile?, area? }`
 ---@param blobs string[]
 ---@return table
 local function sla_call(p, blobs)

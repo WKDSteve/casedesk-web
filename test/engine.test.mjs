@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import { LuaFactory } from 'wasmoon';
-import { bundle, fixtures, reportFixtures, root, slaRequests } from '../build/bundle.mjs';
+import { bundle, checkout, fixtures, gitFiles, readLock, reportFixtures, root, slaRequests } from '../build/bundle.mjs';
 import { slaDoor } from './sla-fixtures.mjs';
 import { WebEngine } from '../src/engine.js';
 
@@ -1079,6 +1079,28 @@ describe('the door in wasmoon', () => {
     assert.equal(call('sla', { ...params, profile: 'bronze' }, blobs).code, 'bad_request');
     assert.equal(call('sla', { ...params, window: '10x5' }, blobs).code, 'bad_request');
     ok('sla', { ...params, profile: 'gold', window: '24x7', overrides: { 2: { fix: 120 } } }, blobs);
+  });
+  test('sla: without a profile the area of the cases decides it, as the areas of casedesk.nvim say', () => {
+    const { params, blobs } = slaDoor(SLA.find((x) => x.mustBeOk).request);
+    const rows = (extra) => ok('sla', { ...params, ...extra }, blobs).rows;
+    const sap = rows({ profile: 'sap' });
+    const gold = rows({ profile: 'gold' });
+    assert.notDeepEqual(sap, gold, 'the fixture tells the two profiles apart');
+    assert.deepEqual(rows({ area: 'CS' }), gold, 'a case of the normal support counts by Gold');
+    assert.deepEqual(rows({ area: 'SAP' }), sap);
+    // no area (a folder picked by hand) and one the door does not know: the default of the core
+    assert.deepEqual(rows({}), sap);
+    assert.deepEqual(rows({ area: null }), sap);
+    assert.deepEqual(rows({ area: 'Elsewhere' }), sap);
+    // a profile named by the page wins over the area
+    assert.deepEqual(rows({ area: 'CS', profile: 'platinum' }), rows({ profile: 'platinum' }));
+    // the door's table is the one of the defaults of casedesk.nvim at the pin (the core bundle does not carry them)
+    const lock = readLock();
+    const [[, bytes]] = [...gitFiles(checkout('CASEDESK_NVIM_DIR', 'casedesk.nvim'), lock.casedesk_commit, ['lua/casedesk/config/DEFAULTS.lua'])];
+    const defaults = bytes.toString('utf8');
+    const shipped = Object.fromEntries([...defaults.matchAll(/^ {4}name = "(\w+)",\n(?:(?! {4}name = ")[^\n]*\n)*? {4}sla_profile = "(\w+)",/gm)].map((m) => [m[1], m[2]]));
+    assert.deepEqual(shipped, { SAP: 'sap', CS: 'gold' }, 'the areas of the defaults, read from the file');
+    for (const [area, profile] of Object.entries(shipped)) assert.deepEqual(rows({ area }), rows({ profile }), area);
   });
 
   test('zip: its directory, safe names only, the refusals, and where a member lies', () => {

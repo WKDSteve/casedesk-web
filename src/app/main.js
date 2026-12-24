@@ -1023,7 +1023,10 @@ async function fillOverview(f, card) {
   card.replaceChildren(...overviewParts(info, fileAnswer, clocks, si?.path ?? null, siNote, Boolean(meta)));
 }
 
-/** The SLA row of the one case (door `sla`, as sla.html reckons it), or null without one. */
+/**
+ * The SLA row of the one case (door `sla`, as sla.html reckons it), or null without one. The area of the case decides
+ * the SLA profile (the door knows which); a folder picked by hand has none and counts as the core's default.
+ */
 async function caseClocks(f, short, meta) {
   const nowS = Math.floor(Date.now() / 1000);
   const blobs = [meta];
@@ -1038,7 +1041,7 @@ async function caseClocks(f, short, meta) {
     }
   }
   const zone = zoneTransitions(nowS - 3 * 365 * 86400, nowS + 365 * 86400, (ms) => -new Date(ms).getTimezoneOffset());
-  const a = await door('sla', { now: nowS, zone, cases: [c], view: { priorities: ['1', '2', '3', '4'], hide_waiting: false, sort: 'urgent' } }, blobs);
+  const a = await door('sla', { now: nowS, zone, area: f.case?.area ?? null, cases: [c], view: { priorities: ['1', '2', '3', '4'], hide_waiting: false, sort: 'urgent' } }, blobs);
   return list(a.rows)[0] ?? null;
 }
 
