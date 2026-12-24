@@ -138,6 +138,30 @@ test('a move that dies while it copies leaves the case where it was; the rest is
   await clean(page, watch);
 });
 
+test('a file Chrome refuses to make: the case is not moved, the file is named, nothing is left of the copy', async ({ page }) => {
+  const watch = await start(page, { ...REPO, [`${CS}/Open/77/Research/Portal.url`]: '[InternetShortcut]' });
+  await page.locator('#recent-cases .link', { hasText: '77' }).click();
+  await fileMenu(page, 'Fall verschieben …');
+  await page.evaluate(async () => {
+    const root = await (window as unknown as { showDirectoryPicker(): Promise<object> }).showDirectoryPicker();
+    const proto = Object.getPrototypeOf(root) as { getFileHandle(name: string, o?: { create?: boolean }): Promise<unknown> };
+    const make = proto.getFileHandle;
+    proto.getFileHandle = async function (name: string, o?: { create?: boolean }) {
+      if (o?.create && name.endsWith('.url')) throw new TypeError('Name is not allowed.');
+      return make.call(this, name, o);
+    };
+  });
+  await page.locator('#move-case').getByLabel('Solved').check();
+  await page.locator('#move-go').click();
+  await expect(page.locator('#move-error')).toContainText('Research/Portal.url');
+  await expect(page.locator('#move-error')).toContainText('liegt unverändert am alten Ort');
+  const all = await files(page);
+  expect(inside(all, `${CS}/Open/77`)).toEqual([...names, 'Research/Portal.url'].sort());
+  expect(inside(all, `${CS}/Solved/77`)).toEqual([]);
+  await page.locator('#move-cancel').click();
+  await clean(page, watch);
+});
+
 test('a move that was decided but not cleaned up is named on the start page and finished from there', async ({ page }) => {
   const mark = JSON.stringify({ kind: 'casedesk-web.case_move', role: 'outgoing', from: ['Cases', 'CS', 'Open'], to: ['Cases', 'CS', 'Solved'], at: '2026-01-05T12:00:00Z' });
   const tree = { ...under(`${CS}/Solved/77`), ...under(`${CS}/Open/77`, { 'Notes.md': CASE['Notes.md'], 'late.md': 'written after the copy\n', '.casedesk-outgoing.json': mark }) };

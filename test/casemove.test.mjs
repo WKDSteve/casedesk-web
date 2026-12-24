@@ -26,6 +26,8 @@ class Disk {
     this.clock = 1000;
     /** Called before a file is read, with its path: a test changes the disk under the move with it. */
     this.onRead = null;
+    /** Names of files this disk refuses to make, as Chrome refuses a shortcut. */
+    this.refuse = [];
   }
   alive() {
     if (this.dead) throw new Dead('the disk is gone');
@@ -97,6 +99,7 @@ class DirHandle {
     if (f instanceof Map) throw Object.assign(new Error(`${name} is a folder`), { name: 'TypeMismatchError' });
     if (!f) {
       if (!create) throw notFound(name);
+      if (this.disk.refuse.includes(name)) throw new TypeError('Name is not allowed.');
       this.disk.change();
       this.map.set(name, { bytes: new Uint8Array(0), modified: (this.disk.clock += 1) });
     }
@@ -452,6 +455,21 @@ describe('the move of a case folder (spike)', () => {
       assert.ok(Object.keys(now).every((p) => p.startsWith(`${AREA}/Open/300001/`) || p === `${AREA}/Closed/`), `${change}: only the case where it was`);
       assert.equal((await caseOn(disk, plan)).where, 'from', change);
     }
+  });
+
+  test('a file the browser refuses to make stops the move: the copy goes, the file is named, the case stays', async () => {
+    const plan = await planOf('Closed');
+    const tree = under('Open');
+    const disk = diskOf(tree);
+    disk.root.get('Cases').get('SAP_Support').get('Cases').get('Open').get('300001').get('Research').set('Portal.url', { bytes: new Uint8Array([91]), modified: (disk.clock += 1) });
+    const was = treeOf(disk.root);
+    disk.refuse = ['Portal.url'];
+    await assert.rejects(run(disk, plan), (e) => e instanceof MoveStopped && /does not make the file Research\/Portal\.url$/.test(e.message));
+    // the case as it was; of the move only the empty state folder is left
+    assert.deepEqual(treeOf(disk.root), { ...was, 'Cases/SAP_Support/Cases/Closed/': '' });
+    // without the file the case moves
+    disk.root.get('Cases').get('SAP_Support').get('Cases').get('Open').get('300001').get('Research').delete('Portal.url');
+    assert.equal((await run(disk, plan)).moved, true);
   });
 
   test('a copy that is not the original is not taken: the same size with other bytes stops the move', async () => {

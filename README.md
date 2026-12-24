@@ -386,7 +386,10 @@ original that changed after it was copied, or that came later, is not removed: i
 names it. Whatever happens on the way (a full disk, a closed tab, a crash), the case lies whole at one of the two
 places, and casedesk.nvim and this page leave the marked folder out of their lists of cases. Do not write into the case
 while it moves. Nothing is deleted for good: what goes into the trash is taken back from there. The copy does not keep
-the times the files were changed.
+the times the files were changed (a browser cannot set them): every file of a moved case carries the time of the
+move, so the case rises to the top of the cases touched last. Chrome makes no file of some kinds this way (a
+shortcut, `.lnk` or `.url`, among them): a case that holds one is not moved, the page names the file and the case
+stays where it was.
 
 *Datei → Papierkorb und Umzüge …* lists the cases in the trash (*Zurückholen* puts one back into the state it came
 from) and the moves that stopped (*Bereinigen* removes the rest of an undecided copy or of an original whose move was

@@ -111,13 +111,21 @@ async function writeText(dir, name, text) {
 }
 
 /** Copy what is in `from` into `to` (folders first made, each file whole), but the marks at the top. */
-async function copyInto(from, to, marks, top = true) {
+async function copyInto(from, to, marks, prefix = '') {
   for await (const handle of from.values()) {
     const name = handle.name;
     if (handle.kind === 'directory') {
-      await copyInto(handle, await to.getDirectoryHandle(name, { create: true }), marks, false);
-    } else if (!(top && marks.includes(name))) {
-      const w = await (await to.getFileHandle(name, { create: true })).createWritable();
+      await copyInto(handle, await to.getDirectoryHandle(name, { create: true }), marks, `${prefix}${name}/`);
+    } else if (prefix || !marks.includes(name)) {
+      let w;
+      try {
+        w = await (await to.getFileHandle(name, { create: true })).createWritable();
+      } catch (e) {
+        // Chrome makes no file of some kinds through this interface (a shortcut, .lnk or .url, among them) and says
+        // so with a TypeError or NotAllowedError: such a case cannot be moved by a copy
+        if (e?.name === 'TypeError' || e?.name === 'NotAllowedError') throw new MoveStopped(`the browser does not make the file ${prefix}${name}`);
+        throw e;
+      }
       await w.write(await handle.getFile());
       await w.close();
     }
@@ -322,7 +330,13 @@ export async function moveCase({ root, plan, name, door, now, onStep = () => {} 
     await removeMarked(toDir, name, plan.mark_in);
     throw new MoveStopped(why);
   };
-  await copyInto(from, copy, marks);
+  try {
+    await copyInto(from, copy, marks);
+  } catch (e) {
+    // a file the browser refuses to make: no copy can be whole, so what was copied goes and the case stays
+    if (e instanceof MoveStopped) await removeMarked(toDir, name, plan.mark_in);
+    throw e;
+  }
 
   onStep('check');
   const after = await filesOf(from, marks);
@@ -365,6 +379,7 @@ const STEPS = {
 
 /** Why a move was stopped, for a person (the rules and this file say it in English). */
 const WHY = [
+  [/does not make the file (.+)$/, 'Chrome legt eine Datei dieser Art nicht an (etwa eine Verknüpfung, .lnk oder .url): $1. Die Kopie wurde verworfen, der Fall liegt unverändert am alten Ort. Ohne diese Datei lässt er sich verschieben.'],
   [/changed while/, 'Der Fall wurde während des Umzugs geändert. Er liegt unverändert am alten Ort; bitte noch einmal versuchen, wenn niemand mehr daran schreibt.'],
   [/copy (does not hold|of .* is not the file)/, 'Die Kopie stimmt nicht mit dem Original überein. Sie wurde verworfen, der Fall liegt unverändert am alten Ort.'],
   [/in both folders/, 'Den Fall gibt es an beiden Orten. Das räumt die Seite nicht selbst auf: bitte die zwei Ordner von Hand vergleichen.'],
@@ -372,7 +387,11 @@ const WHY = [
   [/both marks/, 'Ein Ordner trägt beide Markierungen eines Umzugs. Das räumt die Seite nicht selbst auf.'],
   [/not there|nothing to move/, 'Der Fall liegt nicht (mehr) an diesem Ort.'],
 ];
-const whyText = (e) => (e instanceof MoveStopped ? (WHY.find(([re]) => re.test(e.message))?.[1] ?? e.message) : `${errText(e)}. Der Fall liegt weiter ganz an einem Ort; „Papierkorb und Umzüge“ zeigt, was aufzuräumen ist.`);
+const whyOf = (message) => {
+  const [re, text] = WHY.find(([r]) => r.test(message)) ?? [];
+  return re ? text.replace('$1', () => message.match(re)[1] ?? '') : message;
+};
+const whyText = (e) => (e instanceof MoveStopped ? whyOf(e.message) : `${errText(e)}. Der Fall liegt weiter ganz an einem Ort; „Papierkorb und Umzüge“ zeigt, was aufzuräumen ist.`);
 
 /** What stayed of the original, as a sentence (empty without). */
 const leftText = (left) => (list(left).length ? ` Nicht entfernt, weil seit dem Kopieren geändert oder neu: ${list(left).join(', ')} (der Rest liegt mit Markierung am alten Ort).` : '');
@@ -456,7 +475,7 @@ async function ask() {
       h('style', {}, CASEMOVE_CSS),
       h('p', {}, 'Jetzt: ', h('span', { translate: 'no' }, pathText([...list(area.dir), c.state], c.short))),
       choice,
-      h('p', { class: 'hint' }, 'Der Browser kann keinen Ordner umbenennen: der Fall wird kopiert, die Kopie Byte für Byte verglichen und erst dann der alte Ordner entfernt. Währenddessen bitte nicht am Fall schreiben. Endgültig gelöscht wird nichts.'),
+      h('p', { class: 'hint' }, 'Der Browser kann keinen Ordner umbenennen: der Fall wird kopiert, die Kopie Byte für Byte verglichen und erst dann der alte Ordner entfernt. Währenddessen bitte nicht am Fall schreiben. Endgültig gelöscht wird nichts. Die Dateien der Kopie tragen den Zeitpunkt des Umzugs als Änderungszeit: der Fall steht danach bei „zuletzt“ oben, die alten Zeiten gehen verloren.'),
       bar,
       status,
       error,
