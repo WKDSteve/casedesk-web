@@ -397,6 +397,7 @@ async function shown(c, stays) {
 /** Datei → Fall verschieben …: the open case to another state of its area or into the trash of the area. */
 async function ask() {
   const c = st.folder?.case;
+  if (!st.settings.caseMove) return say('Das Verschieben von Fällen ist ausgeschaltet (Einstellungen → Fälle verschieben).');
   if (!st.work || !c?.area || !c.short || !c.state) return say('Verschieben geht nur für einen Fall, der über die Startseite aus dem Arbeits-Repo geöffnet wurde.');
   const layout = await door('case_layout');
   const area = list(layout.areas).find((a) => a.name === c.area);
@@ -435,7 +436,7 @@ async function ask() {
           moving = false;
           closeDialog();
           await shown(c, to !== 'trash');
-          say(`Fall ${c.short} liegt jetzt unter ${pathText(plan.to, c.short)}${leftText(r.left)}`);
+          say(`Fall ${c.short} liegt jetzt unter ${pathText(plan.to, c.short)}${r.files ? ` (${r.files} Dateien kopiert und verglichen)` : ''}.${leftText(r.left)}`);
         } catch (e) {
           moving = false;
           go.disabled = cancel.disabled = choice.disabled = false;
@@ -522,17 +523,19 @@ async function showMoves() {
   const allowed = Boolean(st.settings.caseMove);
   const found = await findMoves();
   const error = h('p', { id: 'moves-error', class: 'field-error', role: 'alert' });
-  const act = (label, id, fn) =>
-    h(
+  const act = (label, id, fn) => {
+    // the button by name: after the first await an event has no currentTarget any more
+    const button = h(
       'button',
       {
         type: 'button',
         id,
         disabled: !allowed,
-        onclick: async (ev) => {
+        onclick: async () => {
           error.textContent = '';
+          if (!st.settings.caseMove) return;
           if (!(await mayWrite())) return void (error.textContent = 'Kein Schreibrecht für das Arbeits-Repo: Chrome hat es nicht erlaubt.');
-          ev.currentTarget.disabled = true;
+          button.disabled = true;
           try {
             const text = await fn();
             st.cases = null;
@@ -540,18 +543,21 @@ async function showMoves() {
             await showMoves();
             say(text);
           } catch (e) {
-            ev.currentTarget.disabled = false;
+            button.disabled = false;
             error.textContent = `Nicht fertig geworden. ${whyText(e)}`;
           }
         },
       },
       label,
     );
+    return button;
+  };
   const stopped = found.stopped.map((m, i) =>
     h(
       'li',
       {},
       h('span', { translate: 'no' }, m.where),
+      m.plan ? h('span', { class: 'dim' }, ' · Umzug ', h('span', { translate: 'no' }, `${pathText(m.plan.from, m.short)} → ${pathText(m.plan.to, m.short)}`)) : null,
       ' ',
       m.plan
         ? act('Bereinigen', `moves-settle-${i}`, async () => {

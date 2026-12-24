@@ -142,6 +142,18 @@ test('a move that was decided but not cleaned up is named on the start page and 
   const mark = JSON.stringify({ kind: 'casedesk-web.case_move', role: 'outgoing', from: ['Cases', 'CS', 'Open'], to: ['Cases', 'CS', 'Solved'], at: '2026-01-05T12:00:00Z' });
   const tree = { ...under(`${CS}/Solved/77`), ...under(`${CS}/Open/77`, { 'Notes.md': CASE['Notes.md'], 'late.md': 'written after the copy\n', '.casedesk-outgoing.json': mark }) };
   const watch = await start(page, tree);
+  // Chrome answers the question for the write permission in a task of its own, not within the click
+  await page.evaluate(async () => {
+    const root = await (window as unknown as { showDirectoryPicker(): Promise<object> }).showDirectoryPicker();
+    const proto = Object.getPrototypeOf(root) as Record<string, unknown>;
+    let asked = false;
+    proto.queryPermission = async (o?: { mode?: string }) => (o?.mode === 'readwrite' && !asked ? 'prompt' : 'granted');
+    proto.requestPermission = async () => {
+      await new Promise((r) => setTimeout(r, 30));
+      asked = true;
+      return 'granted';
+    };
+  });
   // one case, at its new place; the rest at the old one is no case
   await expect(page.locator('#recent-cases .link', { hasText: '77' })).toHaveCount(1);
   await expect(page.locator('#moving-notice')).toBeVisible();
