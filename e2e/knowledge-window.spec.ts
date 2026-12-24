@@ -10,12 +10,13 @@ const TREE = {
   [`${CASE}/.case.json`]: JSON.stringify({ title: 'x', name: 'Ann Example' }),
   [`${CASE}/Summary.md`]: 'summary',
   'Notes/Team/guide.md': '# Leitfaden\n\nHello <<customer>>.\n\n![Bild](img/dot.png)\n\n[Weiter](more.md) [Datei](../Credentials.md) [Ordner](../Credentials/vpn.md)',
-  'Notes/Team/more.md': '# Mehr\n\nweiter unten',
+  'Notes/Team/more.md': '# Mehr\n\nweiter unten\n\nHi <<customer>>.\n\n![Punkt](img/dot.png)\n\n![Geheim](../Credentials/shot.png)',
   'Notes/Team/plain.txt': 'only text',
   'Notes/Team/data.json': '{"a":1}',
   'Notes/Team/img/dot.png': PNG,
   'Notes/Credentials.md': 'secret-one',
   'Notes/Credentials/vpn.md': 'secret-two',
+  'Notes/Credentials/shot.png': PNG,
 };
 
 async function open(page: Page) {
@@ -83,6 +84,37 @@ test('a file of the knowledge in a window: drawn and as its source, its picture,
   await file(page, 'dot.png').click();
   await page.locator('#as-window').click();
   await expect(win.locator('img.asset-image')).toBeVisible();
+
+  expect(watch.requests, 'requests that left the page').toEqual([]);
+  expect(watch.errors, 'errors of the page').toEqual([]);
+  expect(await violations(page), 'violations of the policy').toEqual([]);
+});
+
+test('a file of the knowledge opened over a link: its pictures, never a hidden one, and the copy of the view', async ({ page, context }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await fakeCase(page, { name: 'Work', tree: TREE });
+  const watch = await watchPage(page, 'casedesk.html');
+  await open(page);
+  const dialog = page.locator('#dialog');
+  await file(page, 'guide.md').click();
+  await page.locator('#as-window').click();
+  await dialog.locator('#file-window').getByRole('link', { name: 'Weiter' }).click();
+  await expect(dialog.getByRole('heading', { level: 2 })).toHaveText('Notes/Team/more.md');
+  const win = dialog.locator('#work-doc');
+
+  // the picture beside the document is shown; the one in the hidden folder is named and never opened
+  await expect.poll(() => win.locator('img.doc-image').evaluate((i: HTMLImageElement) => i.naturalWidth)).toBe(1);
+  await expect(win.locator('img.doc-image')).toHaveCount(1);
+  await expect(win.locator('.img-missing')).toHaveText('[Bild: Geheim]');
+  const opened: string[] = await page.evaluate(() => (window as unknown as { __opened: () => string[] }).__opened());
+  expect(opened.filter((p) => /^Notes\/credentials/i.test(p))).toEqual([]);
+
+  // the copy is that of the view Wissen: the contact of the case open in place of the placeholder
+  await expect(win).toContainText('wird zum Kontakt von Fall 300001');
+  await win.locator('#work-copy-format').selectOption('raw');
+  await win.locator('#work-copy').click();
+  await expect(page.locator('#message')).toHaveText('more.md: kopiert wie er ist, mit dem Kontakt von Fall 300001');
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toContain('Hi Ann Example.');
 
   expect(watch.requests, 'requests that left the page').toEqual([]);
   expect(watch.errors, 'errors of the page').toEqual([]);

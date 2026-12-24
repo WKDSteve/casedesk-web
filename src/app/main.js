@@ -1867,9 +1867,13 @@ async function followRef(ref, ctx, from) {
  * let the page list it (`Notes/Credentials`, the folder or a file of that name).
  */
 async function isSecretPath(path) {
+  return (await inKnowledge(path)) && !list((await door('knowledge', { op: 'shown', paths: [path] })).paths).length;
+}
+
+/** Whether the path below the work repo lies in an area of the knowledge (door `knowledge`, `layout`). */
+async function inKnowledge(path) {
   const top = path.split('/')[0].toLowerCase();
-  const inArea = list((await door('knowledge', { op: 'layout' })).areas).some((a) => a.dir.toLowerCase() === top);
-  return inArea && !list((await door('knowledge', { op: 'shown', paths: [path] })).paths).length;
+  return list((await door('knowledge', { op: 'layout' })).areas).some((a) => a.dir.toLowerCase() === top);
 }
 
 /** The handle of the file `path` below the work repo, or a reason why there is none. */
@@ -1967,7 +1971,11 @@ async function openWorkDoc(path, anchor = '') {
   const text = new TextDecoder().decode(bytes);
   const view = isMd ? await busy(() => door('doc_view', { name, blob: 1 }, [bytes]), () => {}) : null;
   const body = h('div', { class: 'doc-body doc-window', id: 'work-doc' });
-  body.append(h('div', { class: 'asset-actions' }, copyControls('work-copy', (format) => copyFileText(name, async () => new Uint8Array(await file.arrayBuffer()), format))));
+  // a template or a wording of the knowledge copies as in the view Wissen (`<<customer>>` the contact of the case open)
+  const know = /\.(md|txt)$/i.test(name) && (await inKnowledge(path)) ? await knowledgePart().catch(() => null) : null;
+  const copy = know ? (format) => know.copy({ path, name, handle: got.handle }, format) : (format) => copyFileText(name, async () => new Uint8Array(await file.arrayBuffer()), format);
+  body.append(h('div', { class: 'asset-actions' }, copyControls('work-copy', copy)));
+  if (know) body.append(know.copyNote());
   const target = h('div', {});
   const pictures = windowPictures();
   const draw = (rendered) =>
@@ -2064,6 +2072,16 @@ async function imageUrl(image, ctx) {
   const f = st.folder;
   const path = ctx.entry && relativePath(ctx.entry.path, image.src ?? '');
   if (path === null || path === undefined) return null;
+  // a document of the work repo opened over a link (`openWorkDoc`): its picture by its path below the work repo, never
+  // one the core does not let the page list
+  if (ctx.workPath !== undefined && !ctx.entries) {
+    const kind = fileKind(baseOf(path));
+    if (kind.kind !== 'image' || (await isSecretPath(path))) return null;
+    const got = await workFile(path);
+    if (!got.handle) return null;
+    const file = await got.handle.getFile();
+    return file.size > MAX_IMAGE_BYTES ? null : URL.createObjectURL(new Blob([file], { type: kind.mime }));
+  }
   if (!ctx.entries && !f) return null;
   const entries = ctx.entries ?? (ctx.section === 'trash' ? f.tree : sectionEntries(f, ctx.section));
   const hit = entries.find((x) => x.kind === 'file' && x.path === path);
@@ -2898,6 +2916,9 @@ function markInPreview(pattern, whole, nth) {
 
 // ── the knowledge of the work repo ───────────────────────────────────────────────────────────────────────────────
 
+/** The part of the view Wissen, run the first time something of it is wanted (the view, a copy as there). */
+const knowledgePart = () => lazyView('knowledge', () => ({ h, nt, num, list, $, st, door, say, size, errText, goStart, grantAccess, closeLog, navCommit, dropPreview, bumpPreview, isPreview, setPreviewUrl, dropPreviewUrls, shownView, renderSidebar, renderStatus, childFile, childFolder, listTree, SEARCH_MODES, searchHow, SEARCH_MAX_BYTES, SEARCH_MAX_SHOWN, fileKind, copyControls, copyText, saveCopy, MAX_IMAGE_BYTES, MAX_PREVIEW_TEXT, busy, docNodes, showPaneLinks, mdSwitch, markInPreview, openFileWindow, openInOwnTab, readNavState, NAV_VERSION, saveSettings }));
+
 /**
  * The view Wissen (src/app/knowledge.js, packed apart): the folders of the work repo beside the cases, read only.
  * `area` picks a tab, `file` shows a file of it, `again` reads the folders anew, `ask` is false on a restore from the
@@ -2905,7 +2926,7 @@ function markInPreview(pattern, whole, nth) {
  */
 async function showKnowledge(opts = {}) {
   try {
-    const view = await lazyView('knowledge', () => ({ h, nt, num, list, $, st, door, say, size, errText, goStart, grantAccess, closeLog, navCommit, dropPreview, bumpPreview, isPreview, setPreviewUrl, dropPreviewUrls, shownView, renderSidebar, renderStatus, childFile, childFolder, listTree, SEARCH_MODES, searchHow, SEARCH_MAX_BYTES, SEARCH_MAX_SHOWN, fileKind, copyControls, copyText, saveCopy, MAX_IMAGE_BYTES, MAX_PREVIEW_TEXT, busy, docNodes, showPaneLinks, mdSwitch, markInPreview, openFileWindow, openInOwnTab, readNavState, NAV_VERSION, saveSettings }));
+    const view = await knowledgePart();
     await view.show(opts);
   } catch (e) {
     say(`Wissen: ${errText(e)}`);

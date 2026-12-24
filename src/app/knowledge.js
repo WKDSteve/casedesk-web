@@ -520,4 +520,5 @@ async function copyKnowledge(e, format) {
 
 document.head.append(h('style', {}, KNOWLEDGE_CSS));
 
-const VIEW = { show: showKnowledge };
+// `copy` and `copyNote`: a document of the knowledge opened over a link copies as the view does (main.js, openWorkDoc)
+const VIEW = { show: showKnowledge, copy: copyKnowledge, copyNote };

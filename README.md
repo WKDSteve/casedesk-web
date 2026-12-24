@@ -198,7 +198,8 @@ as `:Cases solutions` does not search it either.
 - A click shows the file as the assets do: Markdown drawn (or its source), text, pictures, a PDF in a tab of its own,
   anything else as a copy.
 - **Im Fenster öffnen** shows Markdown, a text or a picture in a window over the view, as for a file of a case; its links
-  lead on from there, and a copy fills the placeholder as below. **In eigenem Tab öffnen** opens the view with this file
+  lead on from there, and a copy fills the placeholder as below. A document reached over such a link shows its pictures
+  too (never one of a hidden folder) and copies the same way. **In eigenem Tab öffnen** opens the view with this file
   in a new tab (the address names the view only); a reload keeps the file on show.
 - **Text kopieren** puts a Markdown or text file on the clipboard in the format chosen beside it (see *Copy formats*),
   cleaned as `:Case clipboard` cleans a wording (no byte order mark, LF, no trailing blanks). With a case open, `<<customer>>` becomes the contact of its
