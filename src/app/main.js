@@ -225,7 +225,8 @@ function layout() {
     h(
       'main',
       { class: 'workspace', id: 'workspace' },
-      h('section', { id: 'log', class: 'log', tabindex: '0', role: 'tree', 'aria-label': 'Lesekopie' }),
+      // every view is drawn in here; only the rows of a reading copy are a tree (renderLog)
+      h('section', { id: 'log', class: 'log', tabindex: '0', role: 'region', 'aria-label': 'Inhalt' }),
       h('div', { id: 'splitter', class: 'splitter', role: 'separator', 'aria-orientation': 'vertical', 'aria-label': 'Breite der Seitenleiste', tabindex: '0' }),
       // folded, the bar keeps a strip with its button: one click brings it back, whatever the view
       h(
@@ -329,6 +330,7 @@ function menu(id, title, build) {
     {
       type: 'button',
       class: 'menu-button',
+      role: 'menuitem',
       id: `menubutton-${id}`,
       'aria-haspopup': 'true',
       'aria-expanded': 'false',
@@ -347,7 +349,7 @@ function menu(id, title, build) {
     },
     title,
   );
-  return h('div', { class: 'menu', 'data-menu': id }, button, panel);
+  return h('div', { class: 'menu', role: 'none', 'data-menu': id }, button, panel);
 }
 
 function openMenu(id, build) {
@@ -5769,7 +5771,10 @@ function renderLog() {
     rows.append(n.el);
   }
   log.replaceChildren(head, ...(st.settings.timeline && st.timeline ? [timelineEl(st.timeline)] : []), ...(st.range ? [rangeNote()] : []), rows);
-  if (!st.flat.length) rows.append(h('div', { class: 'empty' }, 'Kein Eintrag (Filter?)'));
+  if (st.flat.length) {
+    rows.setAttribute('role', 'tree');
+    rows.setAttribute('aria-label', 'Lesekopie');
+  } else rows.append(h('div', { class: 'empty' }, 'Kein Eintrag (Filter?)'));
   rows.onclick = (ev) => {
     const el = ev.target.closest('.row');
     if (!el) return;

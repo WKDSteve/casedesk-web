@@ -4,14 +4,16 @@
   color-scheme: light dark;
   --bg: light-dark(#fbfbfa, #16191d);
   --fg: light-dark(#1f2328, #d6dbe0);
-  --dim: light-dark(#6e7781, #8b949e);
+  --dim: light-dark(#59636e, #9ea7b1);
   --line: light-dark(#d8dee4, #30363d);
   --panel: light-dark(#f3f4f6, #1d2127);
   --hover: light-dark(#e8ecf1, #262c34);
   --cursor: light-dark(#dbe9ff, #1f3550);
   --accent: light-dark(#0b5cad, #6cb6ff);
+  /* text on a ground of --accent: white is too faint on the light blue of the dark scheme */
+  --on-accent: light-dark(#fff, #0b1622);
   --error: light-dark(#c62828, #ff7b72);
-  --warn: light-dark(#9a6700, #d29922);
+  --warn: light-dark(#855800, #d29922);
   --known: light-dark(#6a3fb5, #c4a7ff);
   --gap: light-dark(#b35900, #f0883e);
   --key: light-dark(#0550ae, #79c0ff);
@@ -48,6 +50,11 @@ body[data-busy] {
 button {
   font: inherit;
   color: inherit;
+}
+
+/* a button no rule of its own paints: the browser's grey of the dark scheme is too close to the text */
+:where(button) {
+  background-color: light-dark(#efefef, #262c34);
 }
 
 /* ── menu bar ── */
@@ -256,7 +263,7 @@ button {
 
 .primary {
   background: var(--accent);
-  color: #fff;
+  color: var(--on-accent);
   border: 0;
   border-radius: 4px;
   padding: 6px 14px;
@@ -1239,7 +1246,7 @@ kbd {
 .tab[aria-selected='true'] {
   background: var(--accent);
   border-color: var(--accent);
-  color: #fff;
+  color: var(--on-accent);
 }
 
 .assets-body {
