@@ -98,6 +98,7 @@ test('tags: an unknown word is refused, then .case.json gets the tags and keeps 
   expect((await files(page))['.case.json']).toBe(SIDECAR);
   await page.locator('#tags-write').click();
   await expect(page.locator('#status')).toContainText('Tags: licensing');
+  await expect(page.locator('#overview dd[data-key="cause"]')).toHaveText('licensing');
   const doc = JSON.parse((await files(page))['.case.json']!);
   expect(doc.tags).toEqual(['licensing']);
   expect(doc.title).toBe('Invented');
@@ -125,6 +126,8 @@ test('product: set, changed and taken away again, on the card as soon as it is t
   await page.locator('#product-write').click();
   await expect(page.locator('#status')).toContainText('Produkt: Invented Suite.');
   expect(JSON.parse((await files(page))['.case.json']!).product).toBe('Invented Suite');
+  // the card shows what was written, without opening the case again
+  await expect(page.locator('#overview dd[data-key="product"]')).toHaveText('Invented Suite');
 
   await page.locator('#menubutton-case').click();
   await page.getByRole('menuitem', { name: 'Produkt setzen …' }).click();
@@ -136,6 +139,7 @@ test('product: set, changed and taken away again, on the card as soon as it is t
   await expect(page.locator('#status')).toContainText('Produkt entfernt.');
   const doc = JSON.parse((await files(page))['.case.json']!);
   expect(doc).not.toHaveProperty('product');
+  await expect(page.locator('#overview dd[data-key="product"]')).toHaveCount(0);
   expect(doc.title).toBe('Invented');
   await clean(page, watch);
 });
