@@ -25,7 +25,9 @@ concurrency:
 jobs:
   web:
     runs-on: [self-hosted, windows]
-    timeout-minutes: 30
+    # The browser tests alone took 14 to 20 min on the busy machine of 2026-12-25; at 30 min the run was cut off after
+    # them, before the test sheets.
+    timeout-minutes: 45
     defaults:
       run:
         shell: C:\PROGRA~1\Git\bin\bash.exe --noprofile --norc -e -o pipefail {0}
