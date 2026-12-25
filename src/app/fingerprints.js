@@ -74,7 +74,7 @@ async function showElsewhere(what) {
   if (what === 'entry') {
     const row = entryUnderCursor();
     if (!row) return say('Kein Eintrag unter dem Cursor.');
-    params = { op: 'entry', from: row.src, to: row.src_end ?? row.src, file: typeof row.file === 'number' ? row.file : 1 };
+    params = { op: 'entry', entry: row.id };
   }
   const prints = list((await door('fingerprints', params)).prints);
   const title = what === 'entry' ? 'Eintrag in anderen Fällen' : 'Log in anderen Fällen';

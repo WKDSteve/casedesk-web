@@ -223,7 +223,7 @@ describe('the bundle', () => {
   test('the entry and the shim of the core, the view modules and the door', () => {
     assert.equal(b.entry, 'casedesk.web.api');
     assert.equal(b.shim, 'casedesk.web.vim_shim');
-    for (const name of [b.entry, b.shim, 'casedesk_web', 'casedesk.logview.view.clock', 'casedesk.logview.view.filter', 'casedesk.logview.view.nodes']) {
+    for (const name of [b.entry, b.shim, 'casedesk_web', 'lib.nvim.logview.clock', 'lib.nvim.logview.filter', 'lib.nvim.logview.nodes']) {
       assert.ok(b.modules[name], name);
     }
   });
@@ -232,6 +232,16 @@ describe('the bundle', () => {
     for (const [mod, requires] of Object.entries(b.viewRequires)) {
       for (const r of requires) assert.ok(b.modules[r], `${mod} requires ${r}`);
     }
+  });
+
+  test('every highlight group the unfolded rows carry has a rule in app.css', () => {
+    const css = readFileSync(join(root, 'src', 'app', 'app.css'), 'utf8');
+    const groups = new Set();
+    for (const mod of ['lib.nvim.logview.nodes', 'lib.lua.logview.pagesource']) {
+      for (const m of b.modules[mod].matchAll(/"((?:Caselog|Logview)[A-Z][A-Za-z]*)"/g)) groups.add(m[1]);
+    }
+    assert.ok(groups.has('LogviewOwn') && groups.has('CaselogClass'), [...groups].join(' '));
+    assert.deepEqual([...groups].filter((g) => !new RegExp(`\\.hl-${g}\\b`).test(css)), []);
   });
 
   test('the scripts of casedesk.html are there and become one classic script', () => {
@@ -261,7 +271,7 @@ describe('the bundle', () => {
     const used = new Set();
     // the core's own shim defines its names, it does not use them; the filter's prompt (vim.ui.input) is never called
     // here, the page asks for a filter itself
-    const allowed = new Set(['casedesk.logview.view.filter vim.ui.input']);
+    const allowed = new Set(['lib.nvim.logview.filter vim.ui.input']);
     for (const [mod, source] of Object.entries(b.modules)) {
       if (mod === b.shim) continue;
       for (const n of vimNames(source)) if (!allowed.has(`${mod} ${n}`)) used.add(n);

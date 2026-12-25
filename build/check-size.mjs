@@ -31,6 +31,8 @@ import { root } from './bundle.mjs';
  * across the cases, the overview of a case and the fingerprints across the cases; plus 10 %.
  * sla.html: 500,000 B since 2026-12-24: the core leaves the folders of a case that is being moved out of the cases
  * (casedesk.web.cases, 495,034 B measured); the page was at its budget but for 58 B before.
+ * engine-check.html: 450,000 B since 2026-12-25: the core reads compose logs (lib.lua.logview.formats.docker) and names
+ * the own lines of an entry (own_lines), 444,641 B measured; the page was at its budget but for 25 B before.
  * casedesk.html: 840,000 B since 2026-12-21 (decided by the maintainer): the new case (`:Case new`) carries the blueprint,
  * templates and checklist of casedesk.nvim in its own part (822,503 B measured); the case upkeep (State, SWAT stand, tags, route, SLA log) came on top.
  * casedesk.html: 922,000 B since 2026-12-21 (decided by the maintainer): 837,278 B measured after the case upkeep,
@@ -42,7 +44,7 @@ import { root } from './bundle.mjs';
 export const BUDGET = {
   'casedesk.html': 922_000,
   'sla.html': 500_000,
-  'engine-check.html': 442_000,
+  'engine-check.html': 450_000,
   'probe.html': 599_000,
 };
 

@@ -26,7 +26,7 @@ away with the reading copy; the module loader is the few lines of `PRELUDE` in `
 
 `node build/bundle.mjs --report` lists every bundled module with the `vim.*` names it uses outside comments;
 `test/pack.test.mjs` checks that the shim has each of them and that no editor-only name (`vim.api`, `vim.ui`, ...) is
-among them. One exception is allowed: `casedesk.logview.view.filter` names `vim.ui.input` in its prompt, which the page
+among them. One exception is allowed: `lib.nvim.logview.filter` names `vim.ui.input` in its prompt, which the page
 never calls (it asks for a filter in its own dialog).
 
 The core also asks for modules that are not in the bundle, each with `pcall`: `casedesk.config` (the formats of the

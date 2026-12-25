@@ -790,29 +790,36 @@ table.logs td.size {
   color: var(--dim);
 }
 
-/* groups of casedesk.nvim's view (view/render.lua) */
+/* groups of the core: `Caselog…` of the page source, `Logview…` of the tree nodes (lib.nvim) */
 .hl-CaselogKey,
+.hl-LogviewKey,
 .hl-CaselogId {
   color: var(--key);
 }
 .hl-CaselogValue,
+.hl-LogviewValue,
 .hl-CaselogText {
   color: var(--value);
 }
 .hl-CaselogInfo,
+.hl-LogviewInfo,
 .hl-CaselogAttr,
+.hl-LogviewAttr,
 .hl-CaselogBounds,
 .hl-CaselogSource {
   color: var(--dim);
 }
-.hl-CaselogNote {
+.hl-CaselogNote,
+.hl-LogviewNote {
   color: var(--warn);
 }
 .hl-CaselogException,
+.hl-LogviewException,
 .hl-CaselogError {
   color: var(--error);
 }
 .hl-CaselogOwn,
+.hl-LogviewOwn,
 .hl-CaselogClass {
   color: var(--accent);
   font-weight: 600;

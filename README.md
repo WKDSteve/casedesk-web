@@ -669,9 +669,10 @@ The Lua sources come from casedesk.nvim and lib.nvim at the commits of `engine.l
 ## How it works
 
 - The page runs the Lua core of casedesk.nvim (its pure reading-copy modules, `casedesk.web.api` and three pure modules
-  of its view: time column and gaps, filter stack, tree nodes) in wasmoon, in a worker. The door is
+  of lib.nvim's reading copy: time column and gaps, filter stack, tree nodes) in wasmoon, in a worker. The door is
   `src/casedesk_web.lua`: `open` parses the logs (and the catalog), `view` gives the rows for the settings of the page
-  and the groups of the side bar, `children` unfolds a row, `original` gives original lines, `logfiles` names the log
+  and the groups of the side bar, `children` unfolds a row, `original` gives the original lines of an entry (its own only, where a
+  compose log mixes services) or of a range, `logfiles` names the log
   extensions and the words of the levels, `case_layout` says where cases lie below the work repo and `cases` turns the
   folders, sidecars and file times the page found into the lists of the start page (`casedesk.web.cases`),
   `stream_files` names the Activity Streams of `Research/` and their mappings and `stream_view` gives a stream's tiles,

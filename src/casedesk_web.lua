@@ -4,8 +4,8 @@
 --- Runs in two VMs: in the browser (wasmoon, Lua 5.4, with src/vim-shim.lua as `vim`) and in Neovim (LuaJIT,
 --- `nvim -l`), so that a test can compare both answers. Uses only the pure core of the reading copy
 --- (`lib.lua.logview.*` of lib.nvim, `casedesk.logview.doc` with the Tosca formats of `casedesk.logview.formats`,
---- `casedesk.logview.core.catalog`, `casedesk.web.api`) and the pure parts of its view
---- (`view.clock`: time column and gaps, `view.filter`: the filter stack, `view.nodes`: what an entry unfolds to).
+--- `casedesk.logview.core.catalog`, `casedesk.web.api`) and the pure parts of its view (`lib.nvim.logview`:
+--- `clock` for the time column and gaps, `filter` for the filter stack, `nodes` for what an entry unfolds to).
 ---
 --- The files (a log, a catalog) come as extra arguments of `door`, not inside the JSON request: decoding megabytes of
 --- JSON in Lua is slow. A request names them by number (`blob = 1`). They are a file's bytes as they are (the page
@@ -183,7 +183,7 @@ end
 ---@return table
 local function view_settings(p)
   p = p or {}
-  local clock = require("casedesk.logview.view.clock")
+  local clock = require("lib.nvim.logview.clock")
   local tz = p.time or "original"
   if not clock.valid(tz) then
     bad("time must be one of original, utc, relative")
@@ -213,7 +213,7 @@ end
 ---@param list table[]
 ---@return Casedesk.Logview.Filter
 local function make_filter(doc, tags, list)
-  local filter = require("casedesk.logview.view.filter")
+  local filter = require("lib.nvim.logview.filter")
   local fields = filter.fields(function(e)
     return level_of(doc, e)
   end, function(e)
@@ -412,9 +412,9 @@ local function view(p)
   local s = need_open()
   local set = view_settings(p)
   local doc = s.doc
-  local clock = require("casedesk.logview.view.clock")
+  local clock = require("lib.nvim.logview.clock")
   local collapse = require("lib.lua.logview.collapse")
-  local nodes = require("casedesk.logview.view.nodes")
+  local nodes = require("lib.nvim.logview.nodes")
 
   local items, h = view_items(s, set)
   local shown = {}
@@ -505,7 +505,7 @@ local function view(p)
       end
     end
   end
-  local filter = require("casedesk.logview.view.filter")
+  local filter = require("lib.nvim.logview.filter")
   return {
     kind = "casedesk-web.view",
     schema = M.SCHEMA,
@@ -638,7 +638,7 @@ local function export_call(p, blobs)
   end
   local set = view_settings(p)
   local doc = s.doc
-  local clock = require("casedesk.logview.view.clock")
+  local clock = require("lib.nvim.logview.clock")
   local items, h = view_items(s, set)
   local shown = {}
   for k, it in ipairs(items) do
@@ -647,7 +647,7 @@ local function export_call(p, blobs)
   local steps = clock.steps(shown, set.delta_ms, set.gap_ms)
   local base = clock.base(doc.entries)
 
-  local nodes = require("casedesk.logview.view.nodes")
+  local nodes = require("lib.nvim.logview.nodes")
   local ctx = node_ctx()
   local out_items, bodies = {}, {}
   for k, it in ipairs(items) do
@@ -698,7 +698,7 @@ local function export_call(p, blobs)
     })
   end
 
-  local filter = require("casedesk.logview.view.filter")
+  local filter = require("lib.nvim.logview.filter")
   local export = require("lib.lua.logview.export")
   local lines = export.document(doc, {
     bodies = bodies,
@@ -973,15 +973,27 @@ local function catalog_change(p, blobs)
   return { kind = "casedesk-web.catalog_change", schema = M.SCHEMA, id = item.id, text = new }
 end
 
---- The original lines `from` .. `to` of file `file` (1 without one), at most `MAX_ORIGINAL`.
----@param p table  `{ from, to, file? }`
+--- The original lines of an entry (`entry`, its row's id), or `from` .. `to` of file `file` (1 without one), at most
+--- `MAX_ORIGINAL`. An entry of a compose log holds lines that are not next to each other: `numbers` names each line
+--- given, `count` how many there are. Asked for one entry at a time: `own_lines.ranges` of a folded run reads the whole
+--- log, which is too much for every row of the view.
+---@param p table  `{ entry }` or `{ from, to, file? }`
 ---@return table
 local function original(p)
   local s = need_open()
-  if type(p) ~= "table" or type(p.from) ~= "number" or type(p.to) ~= "number" then
-    bad("params.from and params.to are needed")
+  local ranges, f
+  if type(p) == "table" and type(p.entry) == "string" then
+    local node = s.nodes[p.entry]
+    local e = node and node.data and node.data.entry
+    if not e then
+      bad("no entry " .. p.entry)
+    end
+    ranges, f = require("lib.lua.logview.own_lines").ranges(s.doc, e), e.file or 1
+  elseif type(p) ~= "table" or type(p.from) ~= "number" or type(p.to) ~= "number" then
+    bad("params.entry or params.from and params.to are needed")
+  else
+    ranges, f = { { math.floor(p.from), math.floor(p.to) } }, p.file or 1
   end
-  local f = p.file or 1
   local text = s.texts[f]
   if not text then
     bad("no file " .. tostring(f))
@@ -991,20 +1003,24 @@ local function original(p)
     lines = require("lib.lua.logview.entries").lines(text)
     s.lines[f] = lines
   end
-  local from = math.max(1, math.floor(p.from))
-  local to = math.min(#lines, math.floor(p.to), from + M.MAX_ORIGINAL - 1)
-  local out = {}
-  for i = from, to do
-    out[#out + 1] = lines[i]
+  local out, numbers, count = {}, {}, 0
+  for _, r in ipairs(ranges) do
+    local from, to = math.max(1, r[1]), math.min(#lines, r[2])
+    count = count + math.max(0, to - from + 1)
+    for i = from, math.min(to, from + M.MAX_ORIGINAL - #out - 1) do
+      out[#out + 1], numbers[#numbers + 1] = lines[i], i
+    end
   end
   return {
     kind = "casedesk-web.original",
     schema = M.SCHEMA,
     file = f,
     name = s.doc.files and s.doc.files[f] and s.doc.files[f].path or s.doc.path,
-    from = from,
-    to = to,
+    from = numbers[1] or math.max(1, ranges[1][1]),
+    to = numbers[#numbers] or math.min(#lines, ranges[#ranges][2]),
     total = #lines,
+    count = count,
+    numbers = numbers,
     lines = out,
   }
 end
@@ -2637,7 +2653,7 @@ local function overview_of(p, blobs)
 end
 
 --- The error fingerprints (`casedesk.web.api.fingerprints`, `casedesk.web.fingerprints`): `op` is `entry` (those of
---- the lines `from` .. `to` of file `file` of the open log: an entry), `log` (those of the whole open log), `text`
+--- the own lines of the entry `entry`, or of the lines `from` .. `to` of file `file` of the open log), `log` (those of the whole open log), `text`
 --- (those of `text`), `case` (those of the files of one case, each `{ path, text = blob }`, and where each occurs; the
 --- files `:Case fingerprint` does not read are left out) or `lookup` (the other cases of `prints` over `cases`, each
 --- `{ id, prints }`: the index with its cut-off is built from them; `exclude` is the case asked from).

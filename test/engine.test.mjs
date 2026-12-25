@@ -1595,6 +1595,36 @@ describe('the door in wasmoon', () => {
     assert.equal(orig.lines[0], fx['merge-gateway.log'].split(/\r?\n/)[row.src - 1]);
   });
 
+  test('a compose log of two services: an entry gives its own lines only, the fingerprints read no others', () => {
+    ok('open', { logs: [{ name: 'compose.log', blob: 1 }] }, [COMPOSE]);
+    const v = ok('view', {});
+    const row = v.rows.find((r) => r.type === 'entry' && /request failed/.test(r.text));
+    assert.deepEqual([row.src, row.src_end], [2, 6], 'the range covers lines of the other service');
+    const o = ok('original', { entry: row.id });
+    assert.deepEqual([o.from, o.to, o.count, o.numbers], [2, 6, 3, [2, 4, 6]]);
+    assert.ok(o.lines.every((l) => l.startsWith('web-1')), o.lines.join('\n'));
+    assert.deepEqual(ok('fingerprints', { op: 'entry', entry: row.id }).prints, ['InventedWebException']);
+    // the range as it stands takes the lines between them too
+    assert.deepEqual(ok('original', { from: 2, to: 6 }).numbers, [2, 3, 4, 5, 6]);
+    assert.ok(ok('fingerprints', { op: 'entry', from: 2, to: 6 }).prints.includes('InventedDbException'));
+  });
+
+  test('the original of an entry: a log with one writer gives its range, a long entry is cut and says so', () => {
+    ok('open', { logs: [{ name: 'tbox-agent.log', blob: 1 }] }, [fx['tbox-agent.log']]);
+    const e7 = ok('view', {}).rows.find((r) => r.id === 'e7');
+    const whole = ok('original', { entry: 'e7' });
+    assert.ok(e7.src_end > e7.src);
+    assert.deepEqual(whole, ok('original', { from: e7.src, to: e7.src_end }));
+    assert.equal(whole.count, e7.src_end - e7.src + 1);
+    const long = ['ERROR first: InventedException: x', ...Array.from({ length: 450 }, (_, i) => `   at Invented.Deep.Call${i}()`), 'INFO next'];
+    ok('open', { logs: [{ name: 'x.log', blob: 1 }] }, [long.map((l, i) => `web-1  | 2026-05-06T10:00:00.${String(i + 1).padStart(9, '0')}Z ${l}`).join('\n')]);
+    const row = ok('view', {}).rows.find((r) => r.src === 1);
+    const o = ok('original', { entry: row.id });
+    assert.deepEqual([o.from, o.to, o.count, o.lines.length], [1, 400, 451, 400]);
+    assert.deepEqual([o.numbers[0], o.numbers[399]], [1, 400]);
+    for (const bad of [{ entry: 'e999' }, { entry: 'g1' }, {}, { from: 1 }]) assert.equal(call('original', bad).code, 'bad_request', JSON.stringify(bad));
+  });
+
   test('the catalog: items, problems, the rows it names, grouped for the side bar', () => {
     const open = ok('open', { logs: [{ name: 'tbox-agent.log', blob: 1 }], catalog: { blob: 2 } }, [fx['tbox-agent.log'], CATALOG]);
     assert.equal(open.catalog.size, 2);
@@ -1627,6 +1657,17 @@ describe('the door in wasmoon', () => {
 
 // ── the same calls in Neovim ──────────────────────────────────────────────────────────────────────────────────────
 
+/** An invented `docker compose logs`: the entry of web-1 (lines 2, 4, 6) and that of db-1 (3, 5) run into each other. */
+const COMPOSE = [
+  'web-1  | 2026-05-06T10:00:00.000000001Z INFO listening on 8080',
+  'web-1  | 2026-05-06T10:00:01.000000001Z ERROR request failed: InventedWebException: no answer',
+  'db-1   | 2026-05-06T10:00:01.000000002Z ERROR query failed: InventedDbException: lock',
+  'web-1  | 2026-05-06T10:00:01.000000003Z    at Invented.Web.Handler.Run()',
+  'db-1   | 2026-05-06T10:00:01.000000004Z    at Invented.Db.Query.Run()',
+  'web-1  | 2026-05-06T10:00:01.000000005Z    at Invented.Web.Program.Main()',
+  'db-1   | 2026-05-06T10:00:02.000000001Z INFO ready',
+].join('\n');
+
 /** The calls both VMs answer: every fixture opened, viewed in each time mode, unfolded two levels; a merge with a catalog. */
 function scenario() {
   const calls = [{ method: 'reading_copy', params: { name: 'device.log', blob: 1 }, blobs: [b.fixture] }];
@@ -1654,6 +1695,17 @@ function scenario() {
   // the export of what was unfolded just now (`openUnfolded`: the ids of the view before), with the timeline
   calls.push({ method: 'export', params: { time: 'utc', short: '1', taken: ['03_x.md'], timeline: true }, blobs: [], openUnfolded: true });
   calls.push({ method: 'original', params: { from: 1, to: 3, file: 2 } });
+  calls.push({ method: 'original', params: { entry: 'e2' } });
+  calls.push({ method: 'open', params: { logs: [{ name: 'compose.log', blob: 1 }] }, blobs: [COMPOSE] });
+  calls.push({ method: 'view', params: {}, unfold: 1 });
+  calls.push({ method: 'original', params: { entry: 'e2' } });
+  calls.push({ method: 'fingerprints', params: { op: 'entry', entry: 'e2' } });
+  // the merge again for the calls below
+  calls.push({
+    method: 'open',
+    params: { logs: [{ name: 'merge-fileservice.log', blob: 1 }, { name: 'merge-gateway.log', blob: 2 }] },
+    blobs: [fx['merge-fileservice.log'], fx['merge-gateway.log']],
+  });
   // the two logs of the merge compared one line per entry, two entries of the merged view (one of each file) in full
   calls.push({
     method: 'log_diff',

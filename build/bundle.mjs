@@ -21,15 +21,16 @@ const here = dirname(fileURLToPath(import.meta.url));
 export const root = resolve(here, '..');
 
 /**
- * Modules of casedesk.nvim's view that are pure (no `vim.api`, no file, no clock) and that the page needs besides the
+ * Modules of lib.nvim's reading copy that are pure (no `vim.api`, no file, no clock) and that the page needs besides the
  * core: the time column and gaps (`clock`), the filter stack (`filter`, its prompt is never called here) and the tree
  * nodes the reading copy unfolds to (`nodes`: JSON tree, condensed page source, stack trace tree). test/pack.test.mjs
  * checks that everything they require is in the bundle.
  */
 export const VIEW_MODULES = [
-  'lua/casedesk/logview/view/clock.lua',
-  'lua/casedesk/logview/view/filter.lua',
-  'lua/casedesk/logview/view/nodes.lua',
+  'lua/lib/nvim/logview/@types/init.lua', // empty but for its annotations; the three require it
+  'lua/lib/nvim/logview/clock.lua',
+  'lua/lib/nvim/logview/filter.lua',
+  'lua/lib/nvim/logview/nodes.lua',
 ];
 
 
@@ -141,7 +142,7 @@ export async function bundle(lock = readLock()) {
   const b = core.bundle({ casedeskDir, casedeskCommit: lock.casedesk_commit, libDir, libCommit: lock.lib_commit });
   const modules = { ...b.modules };
   const viewRequires = {};
-  for (const [path, bytes] of gitFiles(casedeskDir, lock.casedesk_commit, VIEW_MODULES)) {
+  for (const [path, bytes] of gitFiles(libDir, lock.lib_commit, VIEW_MODULES)) {
     const name = moduleName(path);
     const text = bytes.toString('utf8');
     if (modules[name]) throw new Error(`bundle: ${name} is in the core already`);

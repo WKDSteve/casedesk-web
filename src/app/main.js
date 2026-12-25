@@ -6288,13 +6288,17 @@ async function showOriginal() {
   const n = st.flat[st.cursor];
   if (!n || !st.open) return;
   const e = entryOf(n);
-  const from = n.type === 'body' && typeof n.src === 'number' ? n.src : e.src;
-  const to = n.type === 'body' ? from : (e.src_end ?? e.src);
-  const r = await busy(() => door('original', { from, to, file: typeof e.file === 'number' ? e.file : 1 }));
+  const from = typeof n.src === 'number' ? n.src : e.src;
+  // an entry names its own lines (the core knows them): in a compose log lines of other services lie between them
+  const r = await busy(() => door('original', n.type !== 'body' && e.type === 'entry' ? { entry: e.id } : { from, to: from, file: typeof e.file === 'number' ? e.file : 1 }));
   if (!r) return;
+  const lines = list(r.lines);
+  const numbers = list(r.numbers);
   const width = String(r.to).length;
-  const text = list(r.lines).map((l, k) => `${String(r.from + k).padStart(width)}  ${l}`).join('\n');
-  dialog([nt(r.name), `, Zeilen ${num(r.from)}–${num(r.to)}${r.to - r.from + 1 < to - from + 1 ? ` (von ${num(to - from + 1)})` : ''}`], h('pre', { class: 'original' }, text));
+  const text = lines.map((l, k) => `${String(numbers[k]).padStart(width)}  ${l}`).join('\n');
+  const more = lines.length < r.count ? ` (${num(lines.length)} von ${num(r.count)})` : '';
+  const own = r.to - r.from + 1 > lines.length ? ', nur die des Eintrags' : '';
+  dialog([nt(r.name), `, Zeilen ${num(r.from)}–${num(r.to)}${own}${more}`], h('pre', { class: 'original' }, text));
 }
 
 // ── log diff ─────────────────────────────────────────────────────────────────────────────────────────────────────

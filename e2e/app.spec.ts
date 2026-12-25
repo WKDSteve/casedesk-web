@@ -232,7 +232,7 @@ test('repeats, exceptions, stack trees and merged logs', async ({ page }) => {
   await expect(cursor(page)).toHaveAttribute('data-id', 'e7');
   await keys(page, 'z', 'o');
   await expect(page.locator('#rows .row[data-id="e7/3"]')).toContainText('3 foreign frames (OpenQA.Selenium)');
-  await expect(page.locator('#rows .row[data-id="e7/4"] .hl-CaselogOwn')).toContainText('Tricentis.Demo.Agent.Remote.KeepAlive.Ping');
+  await expect(page.locator('#rows .row[data-id="e7/4"] .hl-LogviewOwn')).toContainText('Tricentis.Demo.Agent.Remote.KeepAlive.Ping');
 
   // two logs merged by time: the file column, UTC, a gap
   await page.locator('#menubutton-file').click();
@@ -259,6 +259,36 @@ test('repeats, exceptions, stack trees and merged logs', async ({ page }) => {
   await expect(page.locator('#status')).toContainText('Zeit: Original');
   expect(await page.evaluate(() => localStorage.getItem('casedesk-web.view') ?? '')).not.toContain('"utc"');
 
+  await clean(page, watch);
+});
+
+test('the original lines of an entry of a compose log are its own, not those of the service between them', async ({ page }) => {
+  const line = (service: string, time: string, text: string) => `${service.padEnd(6)} | 2026-05-06T10:${time}Z ${text}`;
+  const log = [
+    line('web-1', '00:01.000000001', 'ERROR request failed: InventedWebException: no answer'),
+    line('db-1', '00:01.000000002', 'ERROR query failed: InventedDbException: lock'),
+    line('web-1', '00:01.000000003', '   at Invented.Web.Handler.Run()'),
+    line('db-1', '00:01.000000004', '   at Invented.Db.Query.Run()'),
+    line('web-1', '10:00.000000001', 'INFO ready'),
+  ].join('\n');
+  await spyOnIndexedDb(page);
+  await fakeCase(page, { name: '4711-folder', tree: { 'assets/compose.log': log } });
+  const watch = await watchPage(page, 'casedesk.html');
+  await page.goto(pageUrl('casedesk.html'));
+  await expect(page.locator('body')).toHaveAttribute('data-state', 'ready', { timeout: 30_000 });
+  await page.locator('#pick').click();
+  await openLog(page, 'compose.log');
+  await page.locator('#rows .row[data-id="e1"]').click();
+  await keys(page, 'g', 'Shift+O');
+  await expect(page.locator('#dialog')).toContainText('compose.log, Zeilen 1–3, nur die des Eintrags');
+  await expect(page.locator('#dialog pre')).toContainText('Invented.Web.Handler');
+  await expect(page.locator('#dialog pre')).not.toContainText('db-1');
+  await page.keyboard.press('Escape');
+  // the row of a pause is no entry: it shows the line after it
+  await page.locator('#rows .row.gap').click();
+  await keys(page, 'g', 'Shift+O');
+  await expect(page.locator('#dialog pre')).toContainText('INFO ready');
+  await page.keyboard.press('Escape');
   await clean(page, watch);
 });
 
