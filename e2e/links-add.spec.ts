@@ -2,7 +2,7 @@
 // casedesk.nvim's `:Case links add` would write, shown first, and never over a file that changed meanwhile.
 
 import { expect, test, type Page } from '@playwright/test';
-import { fakeCase, pageUrl, violations, watchPage } from './page';
+import { caseRead, fakeCase, pageUrl, violations, watchPage } from './page';
 
 const LINKS = '# 7 - Links\n\n## Docs & references\n\n- [Old](https://example.invalid/old) — the old one\n';
 
@@ -12,6 +12,7 @@ async function open(page: Page, tree: Record<string, string>) {
   await page.goto(pageUrl('casedesk.html'));
   await expect(page.locator('body')).toHaveAttribute('data-state', 'ready', { timeout: 30_000 });
   await page.locator('#pick').click();
+  await caseRead(page);
   await page.locator('#menubutton-case').click();
   await page.getByRole('menuitem', { name: 'Link hinzufügen …' }).click();
   await expect(page.locator('#link-form')).toBeVisible();

@@ -2,7 +2,7 @@
 // casedesk.nvim writes, shown first, written on the button, and never over a file that changed meanwhile.
 
 import { expect, test, type Page } from '@playwright/test';
-import { fakeCase, pageUrl, violations, watchPage } from './page';
+import { caseRead, fakeCase, pageUrl, violations, watchPage } from './page';
 
 const SIDECAR = JSON.stringify({ case: '7', title: 'Invented', links: [] });
 const TECH = '# 7 - Technicals\n\n## Stand\n\n- SWAT-1 | open | 2026-01-01\n';
@@ -13,6 +13,7 @@ async function open(page: Page, tree: Record<string, string>, item: string) {
   await page.goto(pageUrl('casedesk.html'));
   await expect(page.locator('body')).toHaveAttribute('data-state', 'ready', { timeout: 30_000 });
   await page.locator('#pick').click();
+  await caseRead(page);
   await page.locator('#menubutton-case').click();
   await page.getByRole('menuitem', { name: item }).click();
   return watch;

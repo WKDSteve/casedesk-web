@@ -103,9 +103,10 @@ test('a file of the knowledge opened over a link: its pictures, never a hidden o
   const win = dialog.locator('#work-doc');
 
   // the picture beside the document is shown; the one in the hidden folder is named and never opened
-  await expect.poll(() => win.locator('img.doc-image').evaluate((i: HTMLImageElement) => i.naturalWidth)).toBe(1);
-  await expect(win.locator('img.doc-image')).toHaveCount(1);
+  // (each picture is an empty one until it is read: the hidden one goes first, then there is one to ask)
   await expect(win.locator('.img-missing')).toHaveText('[Bild: Geheim]');
+  await expect(win.locator('img.doc-image')).toHaveCount(1);
+  await expect.poll(() => win.locator('img.doc-image').evaluate((i: HTMLImageElement) => i.naturalWidth)).toBe(1);
   const opened: string[] = await page.evaluate(() => (window as unknown as { __opened: () => string[] }).__opened());
   expect(opened.filter((p) => /^Notes\/credentials/i.test(p))).toEqual([]);
 

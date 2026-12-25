@@ -4,7 +4,7 @@
 // is invented.
 
 import { expect, test, type Page } from '@playwright/test';
-import { fakeCase, pageUrl, violations, watchPage } from './page';
+import { caseRead, fakeCase, pageUrl, violations, watchPage } from './page';
 
 const CS = 'Cases/CS';
 const CASE = {
@@ -65,6 +65,7 @@ test('switched off, the page moves nothing: no menu entry, and the trash is only
 test('a case is closed, put into the trash of its area and taken back: whole at each place, nothing left behind', async ({ page }) => {
   const watch = await start(page, REPO);
   await page.locator('#recent-cases .link', { hasText: '77' }).click();
+  await caseRead(page);
   await fileMenu(page, 'Fall verschieben …');
   const box = page.locator('#move-case');
   await expect(box).toContainText(`${CS}/Open/77/`);
@@ -108,6 +109,7 @@ test('a case is closed, put into the trash of its area and taken back: whole at 
 test('a move that dies while it copies leaves the case where it was; the rest is shown and settled', async ({ page }) => {
   const watch = await start(page, REPO);
   await page.locator('#recent-cases .link', { hasText: '77' }).click();
+  await caseRead(page);
   await fileMenu(page, 'Fall verschieben …');
   // the mark and one file are written, the next write fails (a disk that is full, a stick pulled out)
   await page.evaluate(() => {
@@ -141,6 +143,7 @@ test('a move that dies while it copies leaves the case where it was; the rest is
 test('a file Chrome refuses to make: the case is not moved, the file is named, nothing is left of the copy', async ({ page }) => {
   const watch = await start(page, { ...REPO, [`${CS}/Open/77/Research/Portal.url`]: '[InternetShortcut]' });
   await page.locator('#recent-cases .link', { hasText: '77' }).click();
+  await caseRead(page);
   await fileMenu(page, 'Fall verschieben …');
   await page.evaluate(async () => {
     const root = await (window as unknown as { showDirectoryPicker(): Promise<object> }).showDirectoryPicker();
