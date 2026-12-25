@@ -116,6 +116,36 @@ test('route: the department goes into .case.json, a changed sidecar is not overw
   await clean(page, watch);
 });
 
+test('product: set, changed and taken away again, on the card as soon as it is there', async ({ page }) => {
+  const watch = await open(page, { '.case.json': SIDECAR }, 'Produkt setzen …');
+  await expect(page.locator('#overview dd[data-key="product"]')).toHaveCount(0);
+  await page.locator('#product-input').fill('Invented Suite');
+  await page.getByRole('button', { name: 'Prüfen …' }).click();
+  await expect(page.locator('#product-plan pre')).toContainText('"product":"Invented Suite"');
+  await page.locator('#product-write').click();
+  await expect(page.locator('#status')).toContainText('Produkt: Invented Suite.');
+  expect(JSON.parse((await files(page))['.case.json']!).product).toBe('Invented Suite');
+
+  await page.locator('#menubutton-case').click();
+  await page.getByRole('menuitem', { name: 'Produkt setzen …' }).click();
+  await expect(page.locator('#product-input')).toHaveValue('Invented Suite');
+  await page.locator('#product-input').fill('');
+  await page.getByRole('button', { name: 'Prüfen …' }).click();
+  await expect(page.locator('#product-plan pre')).not.toContainText('"product"');
+  await page.locator('#product-write').click();
+  await expect(page.locator('#status')).toContainText('Produkt entfernt.');
+  const doc = JSON.parse((await files(page))['.case.json']!);
+  expect(doc).not.toHaveProperty('product');
+  expect(doc.title).toBe('Invented');
+  await clean(page, watch);
+});
+
+test('product: the card shows it when the case has one', async ({ page }) => {
+  await open(page, { '.case.json': JSON.stringify({ case: '7', title: 'Invented', links: [], product: 'Invented Suite' }) }, 'Produkt setzen …');
+  await expect(page.locator('#overview dd[data-key="product"]')).toHaveText('Invented Suite');
+  await expect(page.locator('#overview dt', { hasText: 'Produkt' })).toHaveCount(1);
+});
+
 test('SLA action: a pending needs its date, the entry is shown, then written', async ({ page }) => {
   const watch = await open(page, { '.case.json': SIDECAR }, 'SLA-Aktion eintragen …');
   await page.locator('#sla-action').selectOption('pending');

@@ -413,6 +413,8 @@ the whole file as it would be, and only *Schreiben* writes it. A file that chang
 - *SWAT-Stand setzen …*: a ticket of `SWAT/Technicals.md` or a new number, and its stand, dated today.
 - *Tags setzen …*: root causes from casedesk's vocabulary (`-` clears); another word is refused.
 - *Route setzen …*: the department the case went to.
+- *Produkt setzen …*: the product of the case, free text, as the form of the info card sets it; an empty input takes the
+  field away. The card shows it and the search over cases knows it.
 - *SLA-Aktion eintragen …*: what was done in ServiceNow, when (empty: now; `-20m`, `14:30`, `2026-11-24 14:30`), for
   *Pending* until when. It goes into `sla_log` of `.case.json`; the clocks are shown by `sla.html`.
 

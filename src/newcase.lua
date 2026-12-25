@@ -561,6 +561,39 @@ local function route_set(p)
   return patch_sidecar(open_sidecar(p), p, { routed_to = p.target })
 end
 
+local function product_info(p)
+  local dir = open_sidecar(p)
+  local m, err = read_sidecar(dir)
+  if err then
+    return { error = tostring(err) }
+  end
+  return { current = env.require("casedesk.meta").text(m, "product") }
+end
+
+--- The product field of the card (the infocard's form of casedesk.nvim): free text, an empty input takes it away.
+local function product_set(p)
+  local dir = open_sidecar(p)
+  local input = vim.trim(opt(p.input) or "")
+  if input ~= "" then
+    return patch_sidecar(dir, p, { product = input })
+  end
+  local meta = env.require("casedesk.meta")
+  local current, err = meta.read(dir)
+  if err then
+    return { error = tostring(err) }
+  end
+  if not current or meta.text(current, "product") == "" then
+    return { error = "Kein Produkt gesetzt" }
+  end
+  -- `patch` cannot take a field away: a nil is not a field of the table it walks
+  current.product = nil
+  local ok, why = meta.write(dir, current)
+  if not ok then
+    return { error = tostring(why) }
+  end
+  return sidecar_answer(dir)
+end
+
 local function sla_info()
   local actions = env.require("casedesk.sla.actions")
   local list = {}
@@ -618,6 +651,8 @@ local ops = {
   tags_set = tags_set,
   route_info = route_info,
   route_set = route_set,
+  product_info = product_info,
+  product_set = product_set,
   sla_info = sla_info,
   sla_log = sla_log,
 }

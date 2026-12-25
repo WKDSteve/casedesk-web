@@ -159,9 +159,7 @@ test('casedesk.nvim at the pin writes the same in Neovim', { skip: !haveNvim() &
     let sidecar = call({ op: 'tags_set', sidecar: SIDECAR, short: '7', input: 'GPO hardening; licensing' }).text;
     sidecar = call({ op: 'route_set', sidecar, short: '7', target: 'PSO' }).text;
     sidecar = call({ op: 'sla_log', sidecar, short: '7', action: 'reply', when: '-20m', now: NOW, zone: ZONE }).text;
-    // lib.nvim in Neovim reads `{}` and writes it as `[]`; the page's cjson shim keeps it an object
-    const plain = (text) => JSON.parse(text, (_, v) => (v && typeof v === 'object' && !Array.isArray(v) && Object.keys(v).length === 0 ? [] : v));
-    assert.deepEqual(plain(sidecar), plain(nvim.sidecar));
+    assert.deepEqual(JSON.parse(sidecar), JSON.parse(nvim.sidecar));
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

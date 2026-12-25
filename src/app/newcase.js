@@ -505,6 +505,27 @@ async function showRoute(folder, chosen) {
   );
 }
 
+async function showProduct(folder, typed) {
+  const { sidecar } = await sidecarOf(folder);
+  const info = await newCall({ op: 'product_info', sidecar });
+  if (info.error) throw new Error(info.error);
+  const input = textInput('product-input', typed ?? info.current ?? '');
+  upkeepForm(
+    'Produkt setzen',
+    'product',
+    [['Produkt (leer entfernt das Feld)', input]],
+    () => [],
+    async () => {
+      const current = await sidecarOf(folder);
+      const plan = await newCall({ op: 'product_set', ...current, input: input.value });
+      if (plan.error) return fieldErrors([[input, plan.error]]);
+      const value = input.value.trim();
+      const done = value ? `Produkt: ${value}.` : 'Produkt entfernt.';
+      showSidecarWrite('Produkt setzen', folder, 'product', plan, current.sidecar, done, () => showProduct(folder, input.value));
+    },
+  );
+}
+
 /** The zone of this computer as `casedesk.sla.calendar.from_transitions` takes it, two years each way. */
 function zoneOf(now) {
   const offset = (at) => -new Date(at * 1000).getTimezoneOffset() * 60;
@@ -561,6 +582,7 @@ const VIEW = {
   swat: inCase((folder) => showSwat(folder)),
   tags: inCase((folder) => showTags(folder)),
   route: inCase((folder) => showRoute(folder)),
+  product: inCase((folder) => showProduct(folder)),
   sla: inCase((folder) => showSlaLog(folder)),
   async addLink() {
     if (!st.folder?.handle) return say('Erst einen Fall öffnen.');
