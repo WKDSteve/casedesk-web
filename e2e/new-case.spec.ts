@@ -87,6 +87,19 @@ test('a CS case: only number and area asked for, shown before, then written and 
   await clean(page, watch);
 });
 
+test('asked for while the cases are still being read, the form opens once they are', async ({ page }) => {
+  await fakeCase(page, { name: 'WKDBook-Tricentis', tree: REPO, writable: true, delayMs: 400 });
+  const watch = await watchPage(page, 'casedesk.html');
+  await page.goto(pageUrl('casedesk.html'));
+  await expect(page.locator('body')).toHaveAttribute('data-state', 'ready', { timeout: 30_000 });
+  await page.locator('#pick-work').click();
+  await page.locator('#menubutton-file').click();
+  await expect(page.locator('body')).toHaveAttribute('data-busy', 'true');
+  await page.getByRole('menuitem', { name: 'Neuer Fall …' }).click();
+  await expect(page.locator('#new-case-form')).toBeVisible({ timeout: 15_000 });
+  await clean(page, watch);
+});
+
 test('a SAP case with every field; a number that is taken in any state is not written over', async ({ page }) => {
   const watch = await openForm(page);
   await page.locator('#new-number').fill('sap-1100000');

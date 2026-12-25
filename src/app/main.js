@@ -2302,13 +2302,23 @@ async function readMeta(dir, name) {
   }
 }
 
+/** The reading of the cases that runs while `st.casesBusy` is set. */
+let casesRead = null;
+
+/** The cases of the work repo, read: a call while they are being read waits for that reading, it does not start another. */
+function loadCases() {
+  if (st.casesBusy) return casesRead;
+  casesRead = readCases();
+  return casesRead;
+}
+
 /**
  * Read the cases below the work repo. From a click when the browser has to ask for the permission again (after a
  * restart), at the start when it still has it.
  */
-async function loadCases() {
+async function readCases() {
   const w = st.work;
-  if (!w || st.casesBusy) return;
+  if (!w) return;
   if (w.permission !== 'granted') {
     w.permission = await grantAccess(w.handle, 'read');
     if (w.permission === 'gone') return say(`${w.name}: der Ordner ist nicht mehr da`);
