@@ -982,6 +982,11 @@ function overviewCard(f) {
   return card;
 }
 
+/** The card read again, where it is on screen: after a field of the sidecar was written. */
+function refreshOverview() {
+  document.getElementById('overview')?.replaceWith(overviewCard(st.folder));
+}
+
 /** The bytes of a file of the case, or null when there is none or it is larger than `max`. */
 async function caseText(path, max) {
   const bytes = await caseBytes(path);
@@ -2600,7 +2605,7 @@ function lazyView(id, ctx) {
 /** What the page writes into cases (src/app/newcase.js, packed apart): `action` of its VIEW. */
 async function showUpkeep(action) {
   try {
-    const view = await lazyView('newcase', () => ({ h, st, say, door, list, errText, dialog, dialogClean, requestClose, busy, grantAccess, childFolder, childFile, writeWhole, fieldErrors, clearFieldError, loadCases, openCase, searchCases, readFolderAgain }));
+    const view = await lazyView('newcase', () => ({ h, st, say, door, list, errText, dialog, dialogClean, requestClose, busy, grantAccess, childFolder, childFile, writeWhole, fieldErrors, clearFieldError, loadCases, openCase, searchCases, readFolderAgain, refreshOverview }));
     await view[action]();
   } catch (e) {
     say('Nicht geöffnet: ' + errText(e));

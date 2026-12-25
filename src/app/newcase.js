@@ -1,7 +1,7 @@
 // What the page writes into cases, packed apart (LAZY_VIEWS): the new case (:Case new -form) and a link into the open
 // case (:Case links add): a form, what would be written, then the writing. What is written comes from casedesk.nvim (NEWCASE_SOURCES, run by NEWCASE_LUA behind the door
 // `plugin`); this part only asks, shows and writes, and never over anything that is there.
-/* global NEWCASE_CSS, NEWCASE_LUA, NEWCASE_SOURCES, h, st, say, door, list, errText, dialog, dialogClean, requestClose, busy, grantAccess, childFolder, childFile, writeWhole, fieldErrors, clearFieldError, loadCases, openCase, searchCases, readFolderAgain */
+/* global NEWCASE_CSS, NEWCASE_LUA, NEWCASE_SOURCES, h, st, say, door, list, errText, dialog, dialogClean, requestClose, busy, grantAccess, childFolder, childFile, writeWhole, fieldErrors, clearFieldError, loadCases, openCase, searchCases, readFolderAgain, refreshOverview */
 
 const newCall = (params) => {
   const enc = new TextEncoder();
@@ -311,7 +311,10 @@ function showWrite(title, folder, { id, name, before, text, error, intro, done, 
             await writeWhole(at, file, text);
             dialogClean();
             document.getElementById('dialog').close();
-            if (st.folder === folder) st.folder = await readFolderAgain();
+            if (st.folder === folder) {
+              st.folder = await readFolderAgain();
+              refreshOverview();
+            }
             say(done);
           },
           (e) => {
