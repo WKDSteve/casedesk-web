@@ -1664,8 +1664,9 @@ async function unpackZip(zip, level, entries) {
     }
     if ($('dialog').open) $('dialog').close();
     const summary = `${num(done - failed.length)} von ${num(entries.length)} Datei(en) entpackt nach ${target}/`;
-    say(stop.signal.aborted ? `Abgebrochen: ${summary}` : failed.length ? `${summary}; nicht entpackt: ${failed.join(', ')}` : summary);
+    // said once the files are listed: until then the view is still drawn again
     if (last) await rescan(zip.section === 'diagrams' || zip.section === 'all' ? zip.section : 'assets', last);
+    say(stop.signal.aborted ? `Abgebrochen: ${summary}` : failed.length ? `${summary}; nicht entpackt: ${failed.join(', ')}` : summary);
   }, 'entpacken');
 }
 
@@ -3527,16 +3528,30 @@ async function casePath(e, section) {
   return joinPath(ASSETS, e.path);
 }
 
-/** Read the case again and show `section`, with the file at the case path `select` previewed. */
+/**
+ * Read the case again and show `section`, with the file at the case path `select` previewed. What the person opened
+ * while it was being read wins: another file stays the one shown, another view or case is left alone.
+ */
 async function rescan(section, select) {
-  st.folder = await readFolderAgain();
+  const old = st.folder;
+  const shown = navShown;
+  const read = await readFolderAgain();
+  if (st.folder !== old) return;
+  st.folder = read;
+  let chosen = null;
+  if (navShown !== shown) {
+    if (navShown.view !== 'assets') return;
+    section = navShown.section ?? section;
+    chosen = navShown.file ?? null;
+    select = null;
+  }
   // the view read again after a write: no step of the history
   await navInPlaceOf(async () => {
     showAssets(section);
-    if (!select) return;
+    if (!select && !chosen) return;
     const entries = sectionEntries(st.folder, section);
     for (const e of entries) {
-      if (e.kind === 'file' && (await casePath(e, section)) === select) {
+      if (e.kind === 'file' && (chosen ? e.path === chosen : (await casePath(e, section)) === select)) {
         const button = [...document.querySelectorAll('#tree .link')].find((b) => b.textContent === e.name && b.closest('li')?.dataset.path === e.path);
         return previewAsset(e, section, button);
       }

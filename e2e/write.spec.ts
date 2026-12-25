@@ -20,7 +20,7 @@ const CASE = {
 
 const SECRETS = ['the first text', 'in a subfolder', 'Hallo', 'dropped text', 'added'];
 
-async function openAssets(page: Page, opts: { noMove?: boolean; moveFails?: boolean; extra?: Record<string, unknown> } = {}) {
+async function openAssets(page: Page, opts: { noMove?: boolean; moveFails?: boolean; delayMs?: number; extra?: Record<string, unknown> } = {}) {
   await spyOnIndexedDb(page);
   const { extra, ...rest } = opts;
   await fakeCase(page, { name: '300001-folder', tree: { ...CASE, ...extra }, writable: true, ...rest });
@@ -48,6 +48,21 @@ async function clean(page: Page, watch: Awaited<ReturnType<typeof watchPage>>) {
 const preview = (page: Page, name: string) => page.locator('#tree').getByRole('button', { name, exact: true }).click();
 const caseFiles = (page: Page) => page.evaluate(() => (window as unknown as { __caseFiles(): Record<string, string> }).__caseFiles());
 const caseBytes = (page: Page, path: string) => page.evaluate((p) => (window as unknown as { __caseBytes(p: string): number[] }).__caseBytes(p), path);
+
+test('a file opened while the case is read again after a write stays the one shown', async ({ page }) => {
+  const watch = await openAssets(page, { delayMs: 150 });
+  await expect(page.locator('#tree').getByRole('button', { name: 'a.txt', exact: true })).toBeVisible({ timeout: 15_000 });
+  await page.locator('#new-file').click();
+  await page.locator('#new-name').fill('Notiz');
+  await page.locator('#new-save').click();
+  await expect(page.locator('#message')).toContainText('angelegt');
+  await preview(page, 'a.txt');
+  // the new file is listed once the case is read; the file chosen meanwhile is still the one shown
+  await expect(page.locator('#tree').getByRole('button', { name: 'Notiz.md', exact: true })).toBeVisible({ timeout: 15_000 });
+  await expect(page.locator('#tree .link[aria-current]')).toHaveText('a.txt');
+  await expect(page.locator('#asset-preview h2')).toHaveText('a.txt');
+  await clean(page, watch);
+});
 
 test('a picture zooms: buttons, keys, fit', async ({ page }) => {
   const watch = await openAssets(page);
