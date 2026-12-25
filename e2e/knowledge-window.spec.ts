@@ -72,16 +72,20 @@ test('a file of the knowledge in a window: drawn and as its source, its picture,
   await page.keyboard.press('Escape');
 
   // a text and a picture; a file the preview offers no copy of has none in its window
+  // (the button belongs to the preview on show: the one of the file before stays until the next is read)
   await file(page, 'plain.txt').click();
+  await expect(page.locator('#asset-preview h2')).toHaveText('Notes/Team/plain.txt');
   await page.locator('#as-window').click();
   await expect(win.locator('pre.asset-text')).toHaveText('only text');
   await page.keyboard.press('Escape');
   await file(page, 'data.json').click();
+  await expect(page.locator('#asset-preview h2')).toHaveText('Notes/Team/data.json');
   await page.locator('#as-window').click();
   await expect(win.locator('pre.asset-text')).toHaveText('{"a":1}');
   await expect(win.locator('#win-copy')).toHaveCount(0);
   await page.keyboard.press('Escape');
   await file(page, 'dot.png').click();
+  await expect(page.locator('#asset-preview h2')).toHaveText('Notes/Team/img/dot.png');
   await page.locator('#as-window').click();
   await expect(win.locator('img.asset-image')).toBeVisible();
 
