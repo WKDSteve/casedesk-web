@@ -292,6 +292,80 @@ test('the original lines of an entry of a compose log are its own, not those of 
   await clean(page, watch);
 });
 
+test('an answer that comes late does not open over another log or another dialog', async ({ page }) => {
+  // the requests of the named method wait in front of the worker until the test lets them go
+  await page.addInitScript(() => {
+    const held: (() => void)[] = [];
+    const w = window as unknown as { __hold: string; __held: () => number; __go: () => void };
+    w.__hold = '';
+    w.__held = () => held.length;
+    w.__go = () => held.splice(0).forEach((f) => f());
+    const post = Worker.prototype.postMessage;
+    Worker.prototype.postMessage = function (this: Worker, ...args: unknown[]) {
+      const send = () => (post as (...a: unknown[]) => void).apply(this, args);
+      if (w.__hold && (args[0] as { method?: string })?.method === w.__hold) held.push(send);
+      else send();
+    } as typeof post;
+  });
+  const watch = await start(page);
+  const hold = (method: string) => page.evaluate((m) => ((window as unknown as { __hold: string }).__hold = m), method);
+  const held = () => page.evaluate(() => (window as unknown as { __held: () => number }).__held());
+  const go = () => page.evaluate(() => (window as unknown as { __go: () => void }).__go());
+  const idle = () => expect(page.locator('body')).not.toHaveAttribute('data-busy', 'true');
+  const pickLog = async (name: string) => {
+    await page.locator('#menubutton-file').click();
+    await page.getByRole('menuitem', { name: 'Log wählen …' }).click();
+    await openLog(page, name);
+  };
+  await page.locator('#pick').click();
+  await openLog(page, 'browserstack-device.log');
+  await expect(page.locator('#rows .row[data-id="e2"]')).toBeVisible();
+  await page.locator('#rows .row[data-id="e2"]').click();
+
+  // another log is open when the lines come
+  await hold('original');
+  await keys(page, 'g', 'Shift+O');
+  await expect.poll(held).toBe(1);
+  await pickLog('agent/tbox-agent.log');
+  await expect(page.locator('#status')).toContainText('6/');
+  await go();
+  await idle();
+  await expect(page.locator('#dialog')).not.toBeVisible();
+
+  // a dialog is open when they come: it stays
+  await page.locator('#rows .row[data-id="e1"]').click();
+  await keys(page, 'g', 'Shift+O');
+  await expect.poll(held).toBe(1);
+  await page.keyboard.press('g');
+  await page.keyboard.press('?');
+  await expect(page.locator('#dialog')).toBeVisible();
+  const title = await page.locator('#dialog h2').textContent();
+  await go();
+  await idle();
+  await expect(page.locator('#dialog h2')).toHaveText(title ?? '');
+
+  // the fingerprints of an entry wait the same way: another log, no window
+  await page.keyboard.press('Escape');
+  await hold('fingerprints');
+  await page.locator('#menubutton-catalog').click();
+  await page.getByRole('menuitem', { name: 'Eintrag in anderen Fällen …' }).click();
+  await expect.poll(held).toBe(1);
+  await pickLog('browserstack-device.log');
+  await expect(page.locator('#status')).toContainText('11/');
+  await go();
+  // nothing on the page says that this answer came: give it time to do harm
+  await page.waitForTimeout(500);
+  await expect(page.locator('#dialog')).not.toBeVisible();
+
+  // let through, it opens as ever
+  await page.locator('#rows .row[data-id="e2"]').click();
+  await hold('');
+  await keys(page, 'g', 'Shift+O');
+  await expect(page.locator('#dialog')).toContainText('browserstack-device.log, Zeilen');
+  await page.keyboard.press('Escape');
+  await clean(page, watch);
+});
+
 test('log diff: two runs from the list, a line into the reading copy; two page sources marked with m, gd, --bounds', async ({ page }) => {
   // a second run without the click request (and its response): one entry only on the left
   const run2 = fx['browserstack-device.log'].split('\n');

@@ -70,6 +70,7 @@ async function fingerprintIndex(status, bar, alive) {
  */
 async function showElsewhere(what) {
   if (!st.open) return;
+  const log = st.open;
   let params = { op: 'log' };
   if (what === 'entry') {
     const row = entryUnderCursor();
@@ -77,6 +78,8 @@ async function showElsewhere(what) {
     params = { op: 'entry', entry: row.id };
   }
   const prints = list((await door('fingerprints', params)).prints);
+  // a late answer: another log is open by now, or a dialog that must not be replaced
+  if (st.open !== log || $('dialog').open) return;
   const title = what === 'entry' ? 'Eintrag in anderen Fällen' : 'Log in anderen Fällen';
   if (!prints.length) return dialog(title, h('p', { class: 'hint', id: 'fp-none' }, `Keine Fehler-Fingerprints ${what === 'entry' ? 'in diesem Eintrag' : 'in diesem Log'} (Exceptions, Errors, 0x-Codes, Fehlercodes).`));
   if (!st.cases?.handles) return dialog(title, h('p', { class: 'hint', id: 'fp-no-work' }, 'Erst auf der Startseite das Arbeits-Repo wählen: gesucht wird in seinen Fällen.'));

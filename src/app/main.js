@@ -6287,11 +6287,13 @@ function explainKnown(n) {
 async function showOriginal() {
   const n = st.flat[st.cursor];
   if (!n || !st.open) return;
+  const log = st.open;
   const e = entryOf(n);
   const from = typeof n.src === 'number' ? n.src : e.src;
   // an entry names its own lines (the core knows them): in a compose log lines of other services lie between them
   const r = await busy(() => door('original', n.type !== 'body' && e.type === 'entry' ? { entry: e.id } : { from, to: from, file: typeof e.file === 'number' ? e.file : 1 }));
-  if (!r) return;
+  // a late answer: another log is open by now, or a dialog that must not be replaced
+  if (!r || st.open !== log || $('dialog').open) return;
   const lines = list(r.lines);
   const numbers = list(r.numbers);
   const width = String(r.to).length;
