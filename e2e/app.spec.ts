@@ -668,7 +668,7 @@ const DAY = 24 * HOUR;
 /** Invented cases to search: an open P1 quiet for three days, an open P4 touched yesterday, a closed one. */
 function searchWork(now: number) {
   const tree = {
-    [`${SAP}/Open/1268054/.case.json`]: JSON.stringify({ title: 'Anmeldung schlägt fehl', company: 'Invented AG', priority: '1 - Very High', tags: ['Licensing'] }),
+    [`${SAP}/Open/1268054/.case.json`]: JSON.stringify({ title: 'Anmeldung schlägt fehl', company: 'Invented AG', product: 'Invented Suite', priority: '1 - Very High', tags: ['Licensing'] }),
     [`${SAP}/Open/1268054/Summary.md`]: 'A needle in the summary',
     [`${SAP}/Open/1268054/assets/agent.log`]: 'needle in a log',
     [`${SAP}/Open/1268055/.case.json`]: JSON.stringify({ title: 'Ein anderer Fall', company: 'Other GmbH', priority: '4 - Low' }),
@@ -707,6 +707,12 @@ test('searching across the cases: fields as :Cases find, quiet ones as :Cases st
   // every field, not only the first asked for
   await expect(page.locator('#search-l-priority option')).toHaveCount(2);
 
+  // the product is a field to search too
+  await expect(page.locator('#search-l-product option')).toHaveCount(1);
+  await page.locator('#search-f-product').fill('suite');
+  await page.locator('#search-run').click();
+  await expect(page.locator('#search-cases > li .link')).toHaveText(['1268054']);
+  await page.locator('#search-f-product').fill('');
   // a field: a substring without case, as :Cases find
   await page.locator('#search-f-company').fill('invented');
   await page.locator('#search-run').click();
