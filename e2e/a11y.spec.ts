@@ -74,6 +74,7 @@ test('a case: the start, the case, a log, the assets and the references', async 
 const SAP = 'Cases/SAP_Support/Cases';
 const WORK = {
   [`${SAP}/Open/2000001/.case.json`]: JSON.stringify({ created: '2026-12-01T10:00:00+01:00', title: 'Erfundener Fall eins' }),
+  [`${SAP}/Open/2000001/Links.md`]: '# Links\n\n- [Docs](https://example.com/docs/setting) what an invented setting does\n',
   [`${SAP}/Closed/2000002/.case.json`]: JSON.stringify({ created: '2026-12-02', title: 'Erfundener Fall zwei' }),
   '2026-12_host.jsonl': [
     '{"v":1,"kind":"span","t":"2026-12-03T09:00:00+01:00","to":"2026-12-03T11:30:00+01:00","case":"SAP/2000001"}',
@@ -99,4 +100,9 @@ test('the work repo: the tiles of the start, the numbers, the work time and the 
   await page.getByRole('menuitem', { name: 'Arbeitszeit …' }).click();
   await expect(page.locator('#worktime')).toBeVisible();
   await scan(page, 'the work time');
+  await page.locator('#menubutton-file').click();
+  await page.getByRole('menuitem', { name: 'Referenzen …' }).click();
+  await expect(page.locator('#refs-view')).toBeVisible();
+  await expect(page.locator('#refs-count')).toContainText('Ziel');
+  await scan(page, 'the references across the cases');
 });
