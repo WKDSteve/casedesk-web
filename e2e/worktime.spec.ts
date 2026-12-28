@@ -71,6 +71,9 @@ test('the work time of a day: merged or exact, pauses and notes on request, a ca
   const rows = page.locator('#time-body tbody tr');
   await expect(rows).toHaveCount(3);
   await expect(page.locator('#time-sum')).toHaveText('Summe: Arbeitszeit 3:15');
+  // it says what it is and where the calendar lies
+  await expect(page.locator('#time-source')).toContainText('was casedesk aus dem Worklog an tasks liefert');
+  await expect(page.locator('#time-source a')).toHaveAttribute('href', '../tasks-web/tasks.html');
   await expect(rows.nth(0).locator('td')).toHaveText(['', '09:00–10:45', 'Arbeitszeit', 'SAP 2000001', 'wahrscheinlich', '', 'Ändern Entfernen']);
   await expect(rows.nth(2).locator('td')).toHaveText(['', '15:00–15:30', 'Arbeitszeit', 'SAP 2000001', 'nachgetragen', '', 'Ändern Entfernen']);
   await expect(page.locator('#time-body .time-block')).toHaveCount(3);

@@ -748,6 +748,16 @@ describe('the door in wasmoon', () => {
     assert.equal(new Set(r.entries.map((e) => e.key)).size, 4);
   });
 
+  test('time_minutes: the sums of the entries as shown, each minute once, a day of work at 24 hours', () => {
+    const e = (date, start, end, type = 'work') => ({ date, start, end, type });
+    const r = ok('time_minutes', { entries: [
+      e('2026-12-01', '09:00', '11:00'), e('2026-12-01', '08:00', '10:00'), e('2026-12-01', '09:00', '12:00', 'away'),
+      { date: '2026-12-02', type: 'work', all_day: true }, e('2026-12-02', '09:00', '10:00'),
+    ] });
+    assert.deepEqual(r.days, { '2026-12-01': 180, '2026-12-02': 1440 });
+    assert.deepEqual(r.total, { work: 1620, away: 180 });
+  });
+
   test('time_blocks: a day of the worklog as calendar entries, merged or exact, away and pauses on request', () => {
     const merged = ok('time_blocks', TIME_PARAMS, [TIME_LOG]);
     assert.equal(merged.kind, 'casedesk-web.time_blocks');

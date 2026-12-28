@@ -1468,6 +1468,34 @@ local function time_blocks(p, blobs)
   }
 end
 
+--- The sums of entries as the page shows them (after its changes, with the hand-written ones): per type over all of
+--- them, and the work time of each day. The rule is the core's (`blocks.minutes`): a minute two entries of one type and
+--- day share counts once. A work entry for the whole day counts 24 hours.
+---@param p table  `{ entries }`, entries of `time-blocks/1`
+---@return table `{ kind, total = { [type] = minutes }, days = { [date] = minutes of work } }`
+local function time_minutes(p)
+  if type(p) ~= "table" or type(p.entries) ~= "table" then
+    bad("entries are needed")
+  end
+  local blocks = require("casedesk.worklog.blocks")
+  local all, per_day = {}, {}
+  for _, e in ipairs(p.entries) do
+    if type(e) == "table" and type(e.date) == "string" then
+      if e.all_day and e.type == "work" then
+        e = { type = e.type, date = e.date, start = "00:00", ["end"] = "24:00" }
+      end
+      all[#all + 1] = e
+      per_day[e.date] = per_day[e.date] or {}
+      table.insert(per_day[e.date], e)
+    end
+  end
+  local days = {}
+  for date, entries in pairs(per_day) do
+    days[date] = blocks.minutes({ entries = entries }).work or 0
+  end
+  return { kind = "casedesk-web.time_minutes", total = blocks.minutes({ entries = all }), days = days }
+end
+
 --- The SLA levels of sla.html: the shipped ones of casedesk.nvim (`casedesk.sla.defaults`) of one SLA profile (`sap`,
 --- `gold`, `platinum`; docs/SLA.md "Profile" of casedesk.nvim) with the page's own values laid over them (`{ [digit]
 --- = { first_response?, cadence?, fix? } }`, seconds, as `casedesk.sla.settings` keeps them in Neovim; `false`: this
@@ -2976,6 +3004,7 @@ local METHODS = {
   similar = similar_of,
   goal = goal_of,
   time_blocks = time_blocks,
+  time_minutes = time_minutes,
   sla = sla_call,
   sla_report = sla_report_call,
   sla_levels = sla_levels_call,

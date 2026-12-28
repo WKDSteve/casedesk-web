@@ -862,14 +862,6 @@ export function clockMinutes(text) {
   return Number(m[2]) < 60 && v <= 1440 ? v : null;
 }
 
-/**
- * The work time of entries of one day in minutes, every minute counted once: two `work` entries that overlap (two
- * entered by hand, or one changed in the page) cover their common minutes once. An entry for the whole day counts 24 h.
- */
-export function workMinutes(entries) {
-  return unionMinutes(entries.filter((e) => e?.type === 'work').map((e) => (e.all_day ? [0, 1440] : [clockMinutes(e.start), clockMinutes(e.end)])));
-}
-
 /** The minutes `[a, b]` pairs of one day cover, each minute once; a pair with a missing end or `b <= a` counts nothing. */
 function unionMinutes(pairs) {
   const spans = pairs.filter(([a, b]) => a !== null && b !== null && b > a).sort((x, y) => x[0] - y[0]);

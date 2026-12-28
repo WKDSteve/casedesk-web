@@ -1,7 +1,7 @@
 // The view Arbeitszeit of casedesk.html. build/pack.mjs packs this file apart (part `view-time`, gzip) and main.js
 // runs it the first time the view is wanted (`showTime` there): the page loads nothing, it only unpacks what it
 // carries. The names of the comment `global` below (but TIME_CSS) come from main.js; `VIEW` is what it gives back.
-/* global TIME_CSS, WORKLINES_LUA, h, nt, $, st, errText, say, door, list, num, dropPreview, saveCopy, closeLog, openCase, chooseWorklog, worklogBlobs, formatDay, withTasksWeb, sendToTasks, renderWhere, renderSidebar, renderStatus, clearFieldError, fieldErrors, dialogClean, requestClose, dialog, navCommit, isoDay, dayDate, shiftAnchor, shiftFree, dayOffsets, hoursText, TIME_KINDS, MAX_TIME_DAYS, timeRangeOf, clockMinutes, workMinutes, chosenDoc, timeMatches, timeExportRows, timeCsv, timeMarkdown, monthSummary, monthMarkdown */
+/* global TIME_CSS, WORKLINES_LUA, h, nt, $, st, errText, say, door, list, num, dropPreview, saveCopy, closeLog, openCase, chooseWorklog, worklogBlobs, formatDay, withTasksWeb, sendToTasks, renderWhere, renderSidebar, renderStatus, clearFieldError, fieldErrors, dialogClean, requestClose, dialog, navCommit, isoDay, dayDate, shiftAnchor, shiftFree, dayOffsets, hoursText, TIME_KINDS, MAX_TIME_DAYS, timeRangeOf, clockMinutes, tasksUrl, chosenDoc, timeMatches, timeExportRows, timeCsv, timeMarkdown, monthSummary, monthMarkdown */
 
 // ── the work time ────────────────────────────────────────────────────────────────────────────────────────────────
 //
@@ -54,7 +54,11 @@ async function showTime({ kind, anchor, until } = {}) {
     );
     return;
   }
-  view.append(timeControls(kind, range), handTime());
+  view.append(
+    h('p', { class: 'hint', id: 'time-source' }, 'Das ist, was casedesk aus dem Worklog an tasks liefert, eine Vorschau. Der Kalender, der gilt, steht in tasks-web: ', h('a', { href: tasksUrl(), target: 'tasks-web' }, 'tasks-web öffnen'), '.'),
+    timeControls(kind, range),
+    handTime(),
+  );
   const filter = h('input', {
     id: 'time-filter',
     type: 'search',
@@ -68,7 +72,7 @@ async function showTime({ kind, anchor, until } = {}) {
     oninput: (ev) => {
       if (!timeShown) return;
       timeShown.filter = ev.target.value;
-      $('time-body')?.replaceChildren(...timeBody());
+      drawTime();
     },
   });
   view.append(h('search', { class: 'time-filter' }, h('label', { for: 'time-filter' }, 'Einträge filtern (Fall, Titel, Notiz, Art) '), filter));
@@ -103,12 +107,19 @@ async function showTime({ kind, anchor, until } = {}) {
   }
   if (!$('worktime')?.contains(out)) return;
   addHandTime(r, range);
+  try {
+    r.minutes = (await door('time_minutes', { entries: list(r.doc.entries) })).total;
+  } catch (e) {
+    out.replaceChildren(h('p', { class: 'hint' }, `Nicht gelesen: ${errText(e)}`));
+    return;
+  }
+  if (!$('worktime')?.contains(out)) return;
   // changed and removed entries live in this page only, until the next reading; the worklog stays as it is
   timeShown = { range, result: r, chosen: new Set(list(r.doc.entries).map((_, i) => i)), filter: filter.value, removed: new Set(), edited: new Set() };
-  out.replaceChildren(...timeBody());
+  await drawTime();
 }
 
-/** The hand-written entries of the range, added to the door's answer (the day lists and the minutes with them). */
+/** The hand-written entries of the range, added to the door's answer (the day lists with them). */
 function addHandTime(r, range) {
   if (!timeHand) return;
   const rows = timeHand.entries.map((e, i) => [e, timeHand.cases[i]]).filter(([e]) => e.date >= range.since && e.date <= range.until);
@@ -116,7 +127,23 @@ function addHandTime(r, range) {
   r.doc.entries = [...list(r.doc.entries), ...rows.map(([e]) => ({ ...e }))];
   r.cases = [...list(r.cases), ...rows.map(([, c]) => c)];
   r.doc.days = [...new Set([...list(r.doc.days), ...rows.map(([e]) => e.date)])].sort();
-  r.minutes = { ...r.minutes, work: (r.minutes?.work ?? 0) + rows.reduce((n, [e]) => n + clockMinutes(e.end) - clockMinutes(e.start), 0) };
+}
+
+/** The list drawn anew; the work time of each day is the core's sum over the entries shown, asked for first. */
+async function drawTime() {
+  const t = timeShown;
+  if (!t) return;
+  const turn = (t.turn = (t.turn ?? 0) + 1);
+  try {
+    const entries = list(t.result.doc.entries);
+    t.days = (await door('time_minutes', { entries: timeVisible().map((i) => entries[i]) })).days;
+  } catch (e) {
+    say(`Arbeitszeit: ${errText(e)}`);
+    t.days = {};
+  }
+  // a later change overtook this one, or the view is another one by now
+  if (t !== timeShown || turn !== t.turn) return;
+  $('time-body')?.replaceChildren(...timeBody());
 }
 
 /** Take over a file of hand-written time, and the month's summary of it. */
@@ -262,7 +289,7 @@ function timeBody() {
         removed.size
           ? h('button', { type: 'button', class: 'link', id: 'time-restore', onclick: () => {
             removed.clear();
-            $('time-body').replaceChildren(...timeBody());
+            drawTime();
           } }, 'Entfernte zurückholen')
           : null,
       ),
@@ -272,7 +299,7 @@ function timeBody() {
   for (const day of list(r.doc.days)) {
     const rows = entries.map((e, i) => [e, i]).filter(([e, i]) => e.date === day && shown.has(i));
     if (!rows.length) continue;
-    const dayWork = workMinutes(rows.map(([e]) => e));
+    const dayWork = timeShown.days?.[day] ?? 0;
     const line = h(
       'div',
       { class: 'time-line', 'aria-hidden': 'true' },
@@ -305,7 +332,7 @@ function timeBody() {
     // Alle / Keine: the entries shown; one hidden by the filter keeps its tick
     const all = (on) => () => {
       for (const i of visible) on ? chosen.add(i) : chosen.delete(i);
-      $('time-body').replaceChildren(...timeBody());
+      drawTime();
     };
     out.push(
       h(
@@ -390,7 +417,7 @@ function editTimeEntry(i) {
         if (next.start !== e.start || next.end !== e.end) next.certainty = 'manual';
         t.result.doc.entries[i] = next;
         t.edited.add(i);
-        $('time-body')?.replaceChildren(...timeBody());
+        drawTime();
         say(`Eintrag ${formatDay(e.date)} geändert (nur hier)`);
       },
     },
@@ -407,7 +434,7 @@ function editTimeEntry(i) {
 function removeTimeEntry(i) {
   timeShown.removed.add(i);
   timeShown.chosen.delete(i);
-  $('time-body')?.replaceChildren(...timeBody());
+  drawTime();
   say('Eintrag entfernt (nur hier)');
 }
 

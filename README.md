@@ -260,6 +260,9 @@ handle is kept.
 
 *Datei → Arbeitszeit …* shows the worklog of casedesk.nvim as calendar entries (the same worklog folder as the numbers):
 
+The view says what it is: a preview of what casedesk delivers to tasks; the calendar that counts is the one in tasks-web,
+which the view links to. Its sums come from the core (`time_minutes`), each minute once.
+
 - a range: a day (today first), its week, or a free one of up to 62 days, and *Zurück* and *Vor*;
 - *zusammengefasst* (one block per sitting of a case: gaps up to 30 minutes filled, the ends on the quarter hour,
   sittings under 5 minutes left out) or *genau* (every measured stretch to the minute); time entered by hand is a block

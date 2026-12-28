@@ -3184,7 +3184,7 @@ async function showReports(at = {}) {
 /** The view Arbeitszeit: a range of the worklog; without `kind`, `anchor`, `until` the one shown last. */
 async function showTime(range = {}) {
   try {
-    const view = await lazyView('time', () => ({ h, nt, $, st, errText, say, door, list, num, dropPreview, saveCopy, closeLog, openCase, chooseWorklog, worklogBlobs, formatDay, withTasksWeb, sendToTasks, renderWhere, renderSidebar, renderStatus, clearFieldError, fieldErrors, dialogClean, requestClose, dialog, navCommit, isoDay, dayDate, shiftAnchor, shiftFree, dayOffsets, hoursText, TIME_KINDS, MAX_TIME_DAYS, timeRangeOf, clockMinutes, workMinutes, chosenDoc, timeMatches, timeExportRows, timeCsv, timeMarkdown, monthSummary, monthMarkdown }));
+    const view = await lazyView('time', () => ({ h, nt, $, st, errText, say, door, list, num, dropPreview, saveCopy, closeLog, openCase, chooseWorklog, worklogBlobs, formatDay, withTasksWeb, sendToTasks, renderWhere, renderSidebar, renderStatus, clearFieldError, fieldErrors, dialogClean, requestClose, dialog, navCommit, isoDay, dayDate, shiftAnchor, shiftFree, dayOffsets, hoursText, TIME_KINDS, MAX_TIME_DAYS, timeRangeOf, clockMinutes, tasksUrl, chosenDoc, timeMatches, timeExportRows, timeCsv, timeMarkdown, monthSummary, monthMarkdown }));
     await view.show(range);
   } catch (e) {
     say(`Arbeitszeit: ${errText(e)}`);
