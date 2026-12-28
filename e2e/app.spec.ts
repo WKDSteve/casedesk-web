@@ -1757,7 +1757,10 @@ test.describe('the numbers of the monthly goal', () => {
     await expect(page.locator('#nr-chart-cases figcaption')).toHaveText('Fälle je Tag (bearbeitet)');
     await page.locator('input[name="nr-metric"][value="assigned"]').check();
     await page.locator('#nr-low').fill('2');
-    await page.locator('#nr-low').dispatchEvent('change');
+    // Tab leaves the field: the change draws the view anew, and the field moved to keeps the focus
+    await page.locator('#nr-low').press('Tab');
+    await expect(page.locator('#nr-months tbody tr').first().locator('td').last()).toContainText('von 2–30');
+    await expect(page.locator('#nr-high')).toBeFocused();
     await page.locator('#nr-high').fill('3');
     await page.locator('#nr-high').dispatchEvent('change');
     await expect(page.locator('#nr-months tbody tr').first().locator('td').last()).toHaveText('3 von 2–3, über dem Band nach Plan (+2 zur Untergrenze)');

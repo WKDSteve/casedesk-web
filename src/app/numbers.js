@@ -206,7 +206,12 @@ function numbersControls(kind, range, anchor) {
       }
       st.settings[key] = v;
       saveSettings();
-      refreshGoalMonth().then(() => showNumbers(here));
+      refreshGoalMonth().then(async () => {
+        // the view is drawn anew with new controls: the one the user has moved to meanwhile keeps the focus
+        const at = document.activeElement?.id;
+        await showNumbers(here);
+        if (at) document.getElementById(at)?.focus();
+      });
     } }));
   return h(
     'div',
