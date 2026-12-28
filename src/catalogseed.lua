@@ -22,9 +22,11 @@ return function(p, blobs)
   local index = require("casedesk.web.fingerprints").index(p.cases)
   local seen = {}
   for fp, ids in pairs(index.by_fingerprint) do
+    -- a case is named with its area, as the command names it (`casedesk.ui.common.case_label` with the two areas of
+    -- the work repo the page reads)
     local nrs = {}
     for i, id in ipairs(ids) do
-      nrs[i] = id:match("[^/]+$")
+      nrs[i] = id
     end
     seen[fp] = nrs
   end

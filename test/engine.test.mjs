@@ -710,7 +710,7 @@ describe('the door in wasmoon', () => {
     for (let i = 1; i <= 12; i++) cases.push({ id: `SAP/${i}`, prints: ['CommonException', ...(i <= 2 ? ['RareException', 'KnownError'] : []), ...(i === 1 ? ['OnceError'] : [])] });
     const catalog = ['[known]', 'literal = "KnownError"', 'title = "known already"', 'severity = "error"', ''].join('\n');
     const r = ok('plugin', { name: 'casedesk_catalogseed', code: 1, catalog: 2, cases }, [readFileSync(join(root, 'src', 'catalogseed.lua'), 'utf8'), catalog]);
-    assert.deepEqual(r.items, [{ literal: 'RareException', links: ['case:1', 'case:2'], cases: 2 }]);
+    assert.deepEqual(r.items, [{ literal: 'RareException', links: ['case:SAP/1', 'case:SAP/2'], cases: 2 }]);
   });
 
   test('time_manual: the lines of a hand-written month as manual entries, what is not read with its line', () => {

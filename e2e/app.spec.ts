@@ -2150,7 +2150,7 @@ test('catalog proposals from the cases: a fingerprint of two cases that the cata
   await expect(found).toContainText('RdpConnectionException · 2 Fälle');
   await found.getByRole('button', { name: 'Als bekannt markieren …' }).click();
   await expect(page.locator('#known-text')).toHaveValue('RdpConnectionException');
-  await expect(page.locator('#known-links')).toHaveValue('case:1100000, case:1268061');
+  await expect(page.locator('#known-links')).toHaveValue('case:SAP/1100000, case:SAP/1268061');
   await page.locator('#known-title').fill('RDP connection lost');
   await page.locator('#known-save').click();
   await expect(page.getByText('Eintrag [rdp-connection-lost] in log-patterns.conf geschrieben')).toBeVisible();
