@@ -163,6 +163,15 @@ describe('classic', () => {
   });
 });
 
+describe('what the pages carry', () => {
+  test('the Lua of this repository goes in without its comments, as the pinned sources do', async () => {
+    const b = await bundle();
+    for (const [name, source] of [['casedesk_web', b.modules.casedesk_web], ['newcase', b.newCase.lua], ['casemove', b.caseMove.lua], ['worklines', b.manualTime], ['catalogseed', b.catalogSeed]]) {
+      assert.doesNotMatch(source, /^\s*--/m, name);
+    }
+  });
+});
+
 describe('slim', () => {
   test('a comment alone on its lines goes, blanks at the ends of lines and empty lines go', () => {
     const js = '// head\n/**\n * a doc\n */\nfunction f(a) {\n\n    // inner\n    return a;   \n}\n';

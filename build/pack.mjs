@@ -265,7 +265,7 @@ const sha = (data) => createHash('sha256').update(data).digest('hex');
 /** The parts every engine page carries. */
 function engineParts(b) {
   return {
-    worker: Buffer.from(workerSource(), 'utf8'),
+    worker: Buffer.from(slimChecked(workerSource(), 'worker'), 'utf8'),
     wasm: readFileSync(join(wasmoonDir, 'glue.wasm')),
     bundle: Buffer.from(bundleJson(b), 'utf8'),
   };

@@ -141,6 +141,12 @@ export async function bundle(lock = readLock()) {
   const core = await coreBundler(casedeskDir, lock.casedesk_commit);
   const b = core.bundle({ casedeskDir, casedeskCommit: lock.casedesk_commit, libDir, libCommit: lock.lib_commit });
   const modules = { ...b.modules };
+  // the Lua sources go into the pages without their comments, those of this repository too
+  const strip = (bytes) => {
+    const text = bytes.toString('utf8');
+    return core.stripComments(text, core.lex(text).comments);
+  };
+  const own = (file) => strip(readFileSync(join(root, 'src', file)));
   const viewRequires = {};
   for (const [path, bytes] of gitFiles(libDir, lock.lib_commit, VIEW_MODULES)) {
     const name = moduleName(path);
@@ -152,13 +158,9 @@ export async function bundle(lock = readLock()) {
   }
   for (const [name, file] of Object.entries(OWN)) {
     if (modules[name]) throw new Error(`bundle: ${name} comes from a pinned repository and from this one`);
-    modules[name] = readFileSync(file, 'utf8');
+    modules[name] = strip(readFileSync(file));
   }
   const newSources = {};
-  const strip = (bytes) => {
-    const text = bytes.toString('utf8');
-    return core.stripComments(text, core.lex(text).comments);
-  };
   for (const [dir, commit, paths] of [[casedeskDir, lock.casedesk_commit, NEWCASE_MODULES], [libDir, lock.lib_commit, NEWCASE_LIB_MODULES]]) {
     for (const [path, bytes] of gitFiles(dir, commit, paths)) newSources[moduleName(path)] = strip(bytes);
   }
@@ -166,13 +168,13 @@ export async function bundle(lock = readLock()) {
   for (const [path, bytes] of gitFiles(casedeskDir, lock.casedesk_commit, NEWCASE_TEMPLATES.map((n) => `${TEMPLATE_DIR}${n}.md`))) {
     templates[path.slice(TEMPLATE_DIR.length)] = bytes.toString('utf8');
   }
-  const newCase = { lua: readFileSync(join(root, 'src', 'newcase.lua'), 'utf8'), sources: JSON.stringify({ modules: newSources, templates }) };
+  const newCase = { lua: own('newcase.lua'), sources: JSON.stringify({ modules: newSources, templates }) };
   const fixture = gitFiles(casedeskDir, lock.casedesk_commit, [FIXTURE]).get(FIXTURE).toString('utf8');
   const check = gitFiles(casedeskDir, lock.casedesk_commit, [REPORT_CHECK]).get(REPORT_CHECK).toString('utf8');
   const reportCheck = core.stripComments(check, core.lex(check).comments);
-  const caseMove = { lua: readFileSync(join(root, 'src', 'casemove.lua'), 'utf8'), rules: strip(gitFiles(casedeskDir, lock.casedesk_commit, [CASEMOVE_RULES]).get(CASEMOVE_RULES)) };
-  const manualTime = readFileSync(join(root, 'src', 'worklines.lua'), 'utf8');
-  const catalogSeed = readFileSync(join(root, 'src', 'catalogseed.lua'), 'utf8');
+  const caseMove = { lua: own('casemove.lua'), rules: strip(gitFiles(casedeskDir, lock.casedesk_commit, [CASEMOVE_RULES]).get(CASEMOVE_RULES)) };
+  const manualTime = own('worklines.lua');
+  const catalogSeed = own('catalogseed.lua');
   return { engine: { ...lock }, entry: b.entry, shim: b.shim, modules, report: b.report, viewRequires, fixture, reportCheck, newCase, caseMove, manualTime, catalogSeed };
 }
 
