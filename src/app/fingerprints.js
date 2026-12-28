@@ -2,7 +2,7 @@
 // whole log and the other cases that carry them (`:Case fingerprint`). build/pack.mjs packs this file apart (part
 // `view-fingerprints`, gzip) and main.js runs it the first time it is wanted (`showElsewhere`). The names of the comment
 // `global` below (but FINGERPRINTS_CSS) come from main.js; `VIEW` is what it gives back.
-/* global FINGERPRINTS_CSS, h, nt, num, list, $, st, say, door, size, dialog, childFile, childFolder, caseKey, caseItem, entryUnderCursor, formatWhen, pageLocale, openSearchHit, SEARCH_MAX_BYTES */
+/* global FINGERPRINTS_CSS, CATALOGSEED_LUA, h, bytesOf, knownDialog, nt, num, list, $, st, say, door, size, dialog, childFile, childFolder, caseKey, caseItem, entryUnderCursor, formatWhen, pageLocale, openSearchHit, SEARCH_MAX_BYTES */
 
 //
 // `:Case fingerprint` in the browser: the error fingerprints of the entry under the cursor (or of the whole log), and
@@ -139,6 +139,51 @@ async function showElsewhere(what) {
   );
 }
 
+/**
+ * "Vorschläge aus den Fällen …" (`:Case log catalog seed`): the fingerprints several cases carry that the catalog does
+ * not name, most cases first. A proposal opens "Als bekannt markieren" with the pattern and the cases filled in.
+ */
+async function showSuggestions() {
+  const c = st.catalog;
+  const title = 'Katalog-Vorschläge aus den Fällen';
+  if (!c) return say('Erst die Katalog-Datei wählen.');
+  if (!st.cases?.handles) return dialog(title, h('p', { class: 'hint', id: 'fp-no-work' }, 'Erst auf der Startseite das Arbeits-Repo wählen: gesucht wird in seinen Fällen.'));
+  const status = h('p', { class: 'hint', id: 'fp-status', role: 'status' }, 'Fälle lesen …');
+  const bar = h('progress', { id: 'fp-progress', value: 0, max: 1, 'aria-labelledby': 'fp-status' });
+  const out = h('div', { id: 'fp-results' });
+  const body = h('div', { class: 'fingerprints' }, status, bar, out);
+  dialog(title, body);
+  const alive = () => body.isConnected && $('dialog').open;
+  if (!(await fingerprintIndex(status, bar, alive))) return;
+  bar.remove();
+  const cases = [...fpCache.data.entries()].map(([id, x]) => ({ id, prints: x.prints }));
+  const seen = await bytesOf(c.handle);
+  const code = new TextEncoder().encode(CATALOGSEED_LUA);
+  const r = await door('plugin', { name: 'casedesk_catalogseed', code: 1, catalog: 2, cases }, [code, seen.slice()]);
+  if (!alive()) return;
+  const items = list(r.items);
+  status.textContent = `${num(cases.length)} Fälle gelesen (${formatWhen(fpCache.at, pageLocale())}).`;
+  out.replaceChildren(
+    items.length
+      ? h(
+          'ul',
+          { class: 'fp-matches' },
+          items.map((it) =>
+            h(
+              'li',
+              { dataset: { fingerprint: it.literal } },
+              h('h3', {}, nt(it.literal), h('span', { class: 'dim' }, ` · ${num(it.cases)} Fälle`)),
+              h('button', { type: 'button', class: 'link', onclick: () => {
+                $('dialog').close();
+                knownDialog({ seed: it.literal, links: list(it.links), seen });
+              } }, 'Als bekannt markieren …'),
+            ),
+          ),
+        )
+      : h('p', { class: 'hint', id: 'fp-nothing' }, 'Kein Fehlertext in zwei oder mehr Fällen, den der Katalog noch nicht kennt.'),
+  );
+}
+
 document.head.append(h('style', {}, FINGERPRINTS_CSS));
 
-const VIEW = { show: showElsewhere };
+const VIEW = { show: showElsewhere, suggest: showSuggestions };

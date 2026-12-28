@@ -172,7 +172,8 @@ export async function bundle(lock = readLock()) {
   const reportCheck = core.stripComments(check, core.lex(check).comments);
   const caseMove = { lua: readFileSync(join(root, 'src', 'casemove.lua'), 'utf8'), rules: strip(gitFiles(casedeskDir, lock.casedesk_commit, [CASEMOVE_RULES]).get(CASEMOVE_RULES)) };
   const manualTime = readFileSync(join(root, 'src', 'worklines.lua'), 'utf8');
-  return { engine: { ...lock }, entry: b.entry, shim: b.shim, modules, report: b.report, viewRequires, fixture, reportCheck, newCase, caseMove, manualTime };
+  const catalogSeed = readFileSync(join(root, 'src', 'catalogseed.lua'), 'utf8');
+  return { engine: { ...lock }, entry: b.entry, shim: b.shim, modules, report: b.report, viewRequires, fixture, reportCheck, newCase, caseMove, manualTime, catalogSeed };
 }
 
 /**

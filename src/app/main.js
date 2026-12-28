@@ -505,6 +505,10 @@ function catalogMenu() {
       disabled: !catalogWritable(),
       title: 'Die Meldung unter dem Cursor als neuen Eintrag in den Katalog schreiben',
     }),
+    item('Vorschläge aus den Fällen …', () => showSuggestions(), {
+      disabled: !c,
+      title: 'Fehler-Fingerprints aus mehreren Fällen, die noch nicht im Katalog stehen (:Case log catalog seed)',
+    }),
     item('Eintrag ändern …', () => showChangeKnown(), {
       disabled: !catalogWritable(),
       title: 'Den Katalogeintrag der bekannten Meldung unter dem Cursor ändern',
@@ -5402,7 +5406,7 @@ function showChangeKnown(id) {
 }
 
 /** The dialog of a catalog entry: a new one for the message `seed`, or the entry `item` to change. */
-function knownDialog({ seed = '', item = null }) {
+function knownDialog({ seed = '', item = null, links: seeded = [], seen = null }) {
   const c = st.catalog;
   const title = h('input', { id: 'known-title', type: 'text', size: '50', autocomplete: 'off', value: item?.title ?? '' });
   const kind = h('select', { id: 'known-kind' }, h('option', { value: 'literal' }, 'wörtlich'), h('option', { value: 'pattern' }, 'Lua-Muster'));
@@ -5413,7 +5417,7 @@ function knownDialog({ seed = '', item = null }) {
   explain.value = item?.explain ?? '';
   const severity = h('select', { id: 'known-severity' }, ['warn', 'error', 'info'].map((s) => h('option', { value: s }, s)));
   if (item?.severity) severity.value = item.severity;
-  const links = h('input', { id: 'known-links', type: 'text', size: '50', autocomplete: 'off', placeholder: 'KB0012345, case:1451858', value: list(item?.links).join(', ') });
+  const links = h('input', { id: 'known-links', type: 'text', size: '50', autocomplete: 'off', placeholder: 'KB0012345, case:1451858', value: list(item?.links ?? seeded).join(', ') });
   const submit = h('button', { type: 'submit', class: 'primary', id: 'known-save' }, item ? 'Änderung schreiben' : 'In den Katalog schreiben');
   const fields = () => [title.value, kind.value, text.value, explain.value, severity.value, links.value].join('\u0000');
   const start = fields();
@@ -5445,6 +5449,7 @@ function knownDialog({ seed = '', item = null }) {
             },
             (e) => fieldErrors([[text, errText(e)]]),
             item?.id,
+            seen,
           );
           if (written) {
             dialogDirty = null;
@@ -5457,7 +5462,7 @@ function knownDialog({ seed = '', item = null }) {
     },
     item
       ? h('p', { class: 'hint' }, 'Eintrag ', nt(`[${item.id}]`), ' in ', nt(c.name), ' ändern. ID, Datum, Task und Ticket bleiben.')
-      : h('p', { class: 'hint' }, 'Neuer Eintrag in ', nt(c.name), ' für die Meldung unter dem Cursor.'),
+      : h('p', { class: 'hint' }, 'Neuer Eintrag in ', nt(c.name), seen ? ' für einen Fehlertext aus den Fällen.' : ' für die Meldung unter dem Cursor.'),
     h('label', {}, 'Titel ', title),
     h('label', {}, 'Erkennen ', kind, ' ', text),
     h('label', {}, 'Erklärung ', explain),
@@ -5473,9 +5478,10 @@ function knownDialog({ seed = '', item = null }) {
  * Write `entry` into the catalog: a new entry, or the entry `id` changed. Whether the dialog may close; a refusal of
  * the core goes to `onRefused`.
  */
-async function writeKnown(entry, onRefused, id) {
+async function writeKnown(entry, onRefused, id, given) {
   const c = st.catalog;
-  const seen = st.open?.catalogBytes;
+  // the file the dialog was made for: the one a proposal was computed from, else the one the log was opened with
+  const seen = given ?? st.open?.catalogBytes;
   const changed = async () => {
     st.message = null;
     await reload();
@@ -5532,9 +5538,16 @@ function showProblems(problems) {
 /** "Eintrag in anderen Fällen …" / "Log in anderen Fällen …": `what` is `entry` or `log`. */
 async function showElsewhere(what) {
   if (!st.open) return;
+  await fingerprintsView((view) => view.show(what));
+}
+
+/** "Vorschläge aus den Fällen …" of the catalog menu. */
+const showSuggestions = () => fingerprintsView((view) => view.suggest());
+
+async function fingerprintsView(run) {
   try {
-    const view = await lazyView('fingerprints', () => ({ h, nt, num, list, $, st, say, door, size, dialog, childFile, childFolder, caseKey, caseItem, entryUnderCursor, formatWhen, pageLocale, openSearchHit, SEARCH_MAX_BYTES }));
-    await view.show(what);
+    const view = await lazyView('fingerprints', () => ({ h, bytesOf, knownDialog, nt, num, list, $, st, say, door, size, dialog, childFile, childFolder, caseKey, caseItem, entryUnderCursor, formatWhen, pageLocale, openSearchHit, SEARCH_MAX_BYTES }));
+    await run(view);
   } catch (e) {
     say(`Fingerprints: ${errText(e)}`);
   }

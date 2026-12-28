@@ -2129,3 +2129,37 @@ test('the references of an open case without Links.md: the view says so and name
   const writes = await clean(page, watch);
   for (const w of writes) for (const s of ['microsoft', 'Invented']) expect(w.json).not.toContain(s);
 });
+
+test('catalog proposals from the cases: a fingerprint of two cases that the catalog does not name, into the catalog with its cases', async ({ page }) => {
+  await spyOnIndexedDb(page);
+  await fakeCase(page, { name: 'WKDBook-Tricentis', tree: fingerprintWork(), catalog: { name: 'log-patterns.conf', text: CATALOG }, writable: true });
+  const watch = await watchPage(page, 'casedesk.html');
+  await page.goto(pageUrl('casedesk.html'));
+  await expect(page.locator('body')).toHaveAttribute('data-state', 'ready', { timeout: 30_000 });
+  await page.locator('#menubutton-catalog').click();
+  await expect(page.getByRole('menuitem', { name: 'Vorschläge aus den Fällen …' })).toBeDisabled();
+  await page.getByRole('menuitem', { name: 'Katalog-Datei wählen …' }).click();
+  await page.locator('#pick-work').click();
+  await expect(page.locator('#recent-cases > li')).toHaveCount(10);
+
+  await page.locator('#menubutton-catalog').click();
+  await page.getByRole('menuitem', { name: 'Vorschläge aus den Fällen …' }).click();
+  // two cases carry it; SharedError is in too many cases to say anything, the log of a case does not count
+  const found = page.locator('#fp-results li[data-fingerprint]');
+  await expect(found).toHaveCount(1);
+  await expect(found).toContainText('RdpConnectionException · 2 Fälle');
+  await found.getByRole('button', { name: 'Als bekannt markieren …' }).click();
+  await expect(page.locator('#known-text')).toHaveValue('RdpConnectionException');
+  await expect(page.locator('#known-links')).toHaveValue('case:1100000, case:1268061');
+  await page.locator('#known-title').fill('RDP connection lost');
+  await page.locator('#known-save').click();
+  await expect(page.getByText('Eintrag [rdp-connection-lost] in log-patterns.conf geschrieben')).toBeVisible();
+  const text = await page.evaluate(async () => {
+    const [h] = await (window as unknown as { showOpenFilePicker(): Promise<FileSystemFileHandle[]> }).showOpenFilePicker();
+    return (await h.getFile()).text();
+  });
+  expect(text.startsWith(CATALOG)).toBe(true);
+  expect(text.slice(CATALOG.length)).toContain('literal  = "RdpConnectionException"');
+  expect(watch.errors).toEqual([]);
+  expect(await violations(page)).toEqual([]);
+});

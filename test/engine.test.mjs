@@ -705,6 +705,14 @@ describe('the door in wasmoon', () => {
     assert.equal(call('goal', { cases: [], since: '2026-12-01', until: '2026-12-01', target: 30, worklogs: [4] }).code, 'bad_request');
   });
 
+  test('catalog proposals: the fingerprints of two or more cases the catalog does not name, the too common left out', () => {
+    const cases = [];
+    for (let i = 1; i <= 12; i++) cases.push({ id: `SAP/${i}`, prints: ['CommonException', ...(i <= 2 ? ['RareException', 'KnownError'] : []), ...(i === 1 ? ['OnceError'] : [])] });
+    const catalog = ['[known]', 'literal = "KnownError"', 'title = "known already"', 'severity = "error"', ''].join('\n');
+    const r = ok('plugin', { name: 'casedesk_catalogseed', code: 1, catalog: 2, cases }, [readFileSync(join(root, 'src', 'catalogseed.lua'), 'utf8'), catalog]);
+    assert.deepEqual(r.items, [{ literal: 'RareException', links: ['case:1', 'case:2'], cases: 2 }]);
+  });
+
   test('time_manual: the lines of a hand-written month as manual entries, what is not read with its line', () => {
     const file = [
       '# Zeitaufzeichnung Juli 2026',
