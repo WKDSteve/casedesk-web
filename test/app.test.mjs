@@ -3,6 +3,7 @@
 
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
+import { monthMarkdown, monthSummary } from '../src/app/util.js';
 import { absolutePath, baseOf, SHAPES, shapeStrokes, columnName, fileKind, fitScale, joinPath, parentOf, zoomStep, fileTimes, findCaseFolders, findWorkRepos, formatNumber, formatSize, formatWhen, inPool, relativePath, listTree, pageLocale, KeyReader, keyName, knownRefs, linkKind, listFiles, pieces, readNavState, viewHash, viewTitle, sameNavView, NAV_VERSION, rangeOf, shiftAnchor, dayOffsets, hoursText, dayDate, zipRows, timeRangeOf, clockMinutes, workMinutes, chosenDoc, timeMatches, timeExportRows, timeCsv, timeMarkdown, MAX_TIME_DAYS, shiftFree, timeRequest, timelineLayout, timelineClock } from '../src/app/util.js';
 
 
@@ -576,5 +577,14 @@ describe('timeRequest: a request of tasks-web for the work time, field by field'
     assert.match(bad({ away: 1 }), /^away/);
     assert.equal(timeRequest(null).ok, false);
   });
+});
+
+test('monthSummary: cases, hours and hours per case of hand-written entries', () => {
+  const e = (start, end, title) => ({ start, end, title });
+  const entries = [e('09:00', '11:00', 'Case123456'), e('11:00', '12:00', 'Meeting'), e('13:00', '14:00', 'Case654321'), e('14:00', '15:00', 'x')];
+  const cases = [null, null, 'SAP/654321', 'SAP/123456'];
+  assert.deepEqual(monthSummary(entries, cases), { cases: 2, minutes: 300, perCase: 120, byCase: [['123456', 180], ['654321', 60]] });
+  assert.match(monthMarkdown(entries, cases, 'Juli.md'), /- Fälle: 2\n- Stunden gesamt: .*\n- Schnitt je Fall: /);
+  assert.equal(monthSummary([], []).perCase, 0);
 });
 

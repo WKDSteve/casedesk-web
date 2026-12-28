@@ -705,6 +705,41 @@ describe('the door in wasmoon', () => {
     assert.equal(call('goal', { cases: [], since: '2026-12-01', until: '2026-12-01', target: 30, worklogs: [4] }).code, 'bad_request');
   });
 
+  test('time_manual: the lines of a hand-written month as manual entries, what is not read with its line', () => {
+    const file = [
+      '# Zeitaufzeichnung Juli 2026',
+      '',
+      '## KW 28',
+      'Mo, 13.07.:',
+      '08:30',
+      '  - Case123456:        2h 30m',
+      '  - Call mit dem Team:  0h 45m',
+      '  -',
+      '13:00 - 14:15 Meeting',
+      '17:00',
+      'etwas ohne Zeit',
+      'Di, 14.07.:',
+      '  - Case123456: 45m',
+      'Mi, 32.07.:',
+      '  - Case123456: 1h',
+    ].join('\r\n');
+    const r = ok('plugin', { name: 'casedesk_worklines', code: 1, file: 2, year: 1999, areas: { 123456: 'SAP' } }, [readFileSync(join(root, 'src', 'worklines.lua'), 'utf8'), file]);
+    assert.deepEqual(
+      r.entries.map((e) => [e.date, e.start, e.end, e.title, e.certainty]),
+      [
+        ['2026-07-13', '08:30', '11:00', 'Case123456', 'manual'],
+        ['2026-07-13', '11:00', '11:45', 'Call mit dem Team', 'manual'],
+        ['2026-07-13', '13:00', '14:15', 'Meeting', 'manual'],
+        ['2026-07-14', '09:00', '09:45', 'Case123456', 'manual'],
+      ],
+    );
+    assert.deepEqual(r.cases, ['SAP/123456', null, null, 'SAP/123456']);
+    assert.deepEqual(r.entries[0].tags, ['sap-123456']);
+    assert.deepEqual(r.days, ['2026-07-13', '2026-07-14']);
+    assert.deepEqual(r.problems.map((p) => p.line), [11, 14, 15]);
+    assert.equal(new Set(r.entries.map((e) => e.key)).size, 4);
+  });
+
   test('time_blocks: a day of the worklog as calendar entries, merged or exact, away and pauses on request', () => {
     const merged = ok('time_blocks', TIME_PARAMS, [TIME_LOG]);
     assert.equal(merged.kind, 'casedesk-web.time_blocks');

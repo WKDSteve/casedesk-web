@@ -1,7 +1,7 @@
 // The view Arbeitszeit of casedesk.html. build/pack.mjs packs this file apart (part `view-time`, gzip) and main.js
 // runs it the first time the view is wanted (`showTime` there): the page loads nothing, it only unpacks what it
 // carries. The names of the comment `global` below (but TIME_CSS) come from main.js; `VIEW` is what it gives back.
-/* global TIME_CSS, h, nt, $, st, errText, say, door, list, num, dropPreview, saveCopy, closeLog, openCase, chooseWorklog, worklogBlobs, formatDay, withTasksWeb, sendToTasks, renderWhere, renderSidebar, renderStatus, clearFieldError, fieldErrors, dialogClean, requestClose, dialog, navCommit, isoDay, dayDate, shiftAnchor, shiftFree, dayOffsets, hoursText, TIME_KINDS, MAX_TIME_DAYS, timeRangeOf, clockMinutes, workMinutes, chosenDoc, timeMatches, timeExportRows, timeCsv, timeMarkdown */
+/* global TIME_CSS, WORKLINES_LUA, h, nt, $, st, errText, say, door, list, num, dropPreview, saveCopy, closeLog, openCase, chooseWorklog, worklogBlobs, formatDay, withTasksWeb, sendToTasks, renderWhere, renderSidebar, renderStatus, clearFieldError, fieldErrors, dialogClean, requestClose, dialog, navCommit, isoDay, dayDate, shiftAnchor, shiftFree, dayOffsets, hoursText, TIME_KINDS, MAX_TIME_DAYS, timeRangeOf, clockMinutes, workMinutes, chosenDoc, timeMatches, timeExportRows, timeCsv, timeMarkdown, monthSummary, monthMarkdown */
 
 // ── the work time ────────────────────────────────────────────────────────────────────────────────────────────────
 //
@@ -17,6 +17,8 @@ const TIME_AREA = 'Zeit';
 /** The range on show, and how the day is cut (not kept: notes are off again with every visit of the page). */
 let timeRange = null;
 const timeOpts = { mode: 'merged', away: false, breaks: false, notes: false };
+/** The hand-written time taken over from a file (src/worklines.lua): in this page's memory only. */
+let timeHand = null;
 /** What the view shows: the range, the door's answer, the indices of the entries chosen. */
 let timeShown = null;
 
@@ -52,7 +54,7 @@ async function showTime({ kind, anchor, until } = {}) {
     );
     return;
   }
-  view.append(timeControls(kind, range));
+  view.append(timeControls(kind, range), handTime());
   const filter = h('input', {
     id: 'time-filter',
     type: 'search',
@@ -100,9 +102,65 @@ async function showTime({ kind, anchor, until } = {}) {
     return;
   }
   if (!$('worktime')?.contains(out)) return;
+  addHandTime(r, range);
   // changed and removed entries live in this page only, until the next reading; the worklog stays as it is
   timeShown = { range, result: r, chosen: new Set(list(r.doc.entries).map((_, i) => i)), filter: filter.value, removed: new Set(), edited: new Set() };
   out.replaceChildren(...timeBody());
+}
+
+/** The hand-written entries of the range, added to the door's answer (the day lists and the minutes with them). */
+function addHandTime(r, range) {
+  if (!timeHand) return;
+  const rows = timeHand.entries.map((e, i) => [e, timeHand.cases[i]]).filter(([e]) => e.date >= range.since && e.date <= range.until);
+  if (!rows.length) return;
+  r.doc.entries = [...list(r.doc.entries), ...rows.map(([e]) => ({ ...e }))];
+  r.cases = [...list(r.cases), ...rows.map(([, c]) => c)];
+  r.doc.days = [...new Set([...list(r.doc.days), ...rows.map(([e]) => e.date)])].sort();
+  r.minutes = { ...r.minutes, work: (r.minutes?.work ?? 0) + rows.reduce((n, [e]) => n + clockMinutes(e.end) - clockMinutes(e.start), 0) };
+}
+
+/** Take over a file of hand-written time, and the month's summary of it. */
+function handTime() {
+  const file = h('input', {
+    type: 'file',
+    id: 'time-hand-file',
+    accept: '.md,.txt,text/markdown,text/plain',
+    onchange: async (ev) => {
+      const picked = ev.target.files?.[0];
+      if (!picked) return;
+      const areas = {};
+      for (const a of list(st.cases?.areas)) for (const g of list(a.groups)) for (const c of list(g.cases)) areas[String(c.short)] = c.area;
+      try {
+        const code = new TextEncoder().encode(WORKLINES_LUA);
+        const r = await door('plugin', { name: 'casedesk_worklines', code: 1, file: 2, year: new Date().getFullYear(), areas }, [code, new Uint8Array(await picked.arrayBuffer())]);
+        const days = list(r.days);
+        if (!days.length) {
+          timeHand = null;
+          say(`${picked.name}: keine Zeiten gelesen.`);
+          return showTime(timeRange);
+        }
+        timeHand = { name: picked.name, entries: list(r.entries), cases: list(r.cases), problems: list(r.problems) };
+        await showTime({ kind: 'free', anchor: days[0], until: days.at(-1) === days[0] ? shiftAnchor('day', days[0], 1) : days.at(-1) });
+        say(`${picked.name}: ${num(timeHand.entries.length)} Einträge übernommen (nur hier)`);
+      } catch (e) {
+        say(`${picked.name}: nicht gelesen: ${errText(e)}`);
+      }
+    },
+  });
+  const box = h('div', { class: 'time-hand' }, h('label', { for: 'time-hand-file' }, 'Zeitaufzeichnung von Hand übernehmen (Monatsdatei) '), file);
+  if (timeHand) {
+    const sum = monthSummary(timeHand.entries, timeHand.cases);
+    box.append(
+      h('p', { class: 'hint small', id: 'time-hand-sum' }, `${timeHand.name}: ${num(sum.cases)} Fälle, ${hoursText(sum.minutes)} gesamt, ${hoursText(sum.perCase)} je Fall.`),
+      h('button', { type: 'button', id: 'time-hand-export', onclick: () => saveCopy(new File([monthMarkdown(timeHand.entries, timeHand.cases, timeHand.name)], `monatsuebersicht_${timeHand.entries[0].date.slice(0, 7)}.md`, { type: 'text/markdown;charset=utf-8' }), `monatsuebersicht_${timeHand.entries[0].date.slice(0, 7)}.md`) }, 'Monatsübersicht exportieren'),
+    );
+    if (timeHand.problems.length) {
+      box.append(
+        h('details', { id: 'time-hand-problems' }, h('summary', {}, `${num(timeHand.problems.length)} Zeilen nicht gelesen`), h('ul', {}, timeHand.problems.map((p) => h('li', {}, `Zeile ${p.line}: ${p.why}`)))),
+      );
+    }
+  }
+  return box;
 }
 
 /** The indices of the entries shown: not removed here, matching the filter. */
@@ -369,6 +427,9 @@ function timeRow(e, i, caseRef, chosen) {
     caseCell = c
       ? h('button', { type: 'button', class: 'link', translate: 'no', onclick: () => openCase(c) }, e.title || caseRef)
       : h('span', { translate: 'no', title: st.cases ? 'Der Fall ist nicht unter den Fällen des Arbeits-Repos.' : 'Zum Öffnen erst die Fälle des Arbeits-Repos laden (Startseite).' }, e.title || caseRef);
+  } else if (e.title) {
+    // hand-written time: what the line says, whether or not it names a case the page knows
+    caseCell = h('span', { translate: 'no' }, e.title);
   }
   return h(
     'tr',

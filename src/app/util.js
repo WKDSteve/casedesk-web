@@ -903,6 +903,43 @@ export function timeMatches(e, caseRef, query, words = {}) {
 }
 
 /**
+ * The month of hand-written entries: how many cases, how many minutes in all, how many per case. A case is the number in
+ * the entry's title (the door also names its area where the page knows it); time with no number counts in the total only.
+ */
+export function monthSummary(entries, cases = []) {
+  let minutes = 0;
+  let onCases = 0;
+  const perCaseMap = new Map();
+  entries.forEach((e, i) => {
+    const m = (clockMinutes(e.end) ?? 0) - (clockMinutes(e.start) ?? 0);
+    minutes += m;
+    const id = typeof cases[i] === 'string' ? cases[i].split('/')[1] : /(?<!\d)\d{5,}(?!\d)/.exec(e.title ?? '')?.[0];
+    if (!id) return;
+    onCases += m;
+    perCaseMap.set(id, (perCaseMap.get(id) ?? 0) + m);
+  });
+  const n = perCaseMap.size;
+  return { cases: n, minutes, perCase: n ? Math.round(onCases / n) : 0, byCase: [...perCaseMap].sort(([a], [b]) => a.localeCompare(b)) };
+}
+
+/** The month summary as Markdown: the three figures, then the minutes of each case. */
+export function monthMarkdown(entries, cases, name) {
+  const s = monthSummary(entries, cases);
+  return [
+    `# Monatsübersicht (${name})`,
+    '',
+    `- Fälle: ${s.cases}`,
+    `- Stunden gesamt: ${hoursText(s.minutes)}`,
+    `- Schnitt je Fall: ${hoursText(s.perCase)}`,
+    '',
+    '| Fall | Zeit |',
+    '| --- | --- |',
+    ...s.byCase.map(([id, m]) => `| ${id} | ${hoursText(m)} |`),
+    '',
+  ].join('\n');
+}
+
+/**
  * The rows of an export of the work time: the entries at `indices` (in that order) as plain fields, the minutes of an
  * entry with a start and an end, none of one for the whole day. `cases[i]` is the case of entry `i` (or null).
  */

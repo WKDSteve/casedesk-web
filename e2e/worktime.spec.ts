@@ -312,3 +312,29 @@ test('time entered by hand replaces the measured time it overlaps, and a day cou
   await expect(page.locator('#time-sum')).toHaveText('Summe: Arbeitszeit 2:00');
   await expect(page.locator('#time-body caption')).toHaveText('3.12.2026 · Arbeitszeit 2:00');
 });
+
+test('a hand-written month is taken over: entries in the view, what is not read with its line, the month summary exported', async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2026-12-03T18:00:00+01:00'));
+  await fakeCase(page, { name: 'WKDBook-Tricentis', tree: WORK });
+  await page.goto(pageUrl('casedesk.html'));
+  await expect(page.locator('body')).toHaveAttribute('data-state', 'ready', { timeout: 30_000 });
+  await page.locator('#menubutton-file').click();
+  await page.getByRole('menuitem', { name: 'Arbeitszeit …' }).click();
+  await page.locator('#time-pick').click();
+  await expect(page.locator('#time-body tbody tr')).toHaveCount(3);
+
+  const month = ['# Zeitaufzeichnung Juli 2026', '', 'Mo, 13.07.:', '08:30', '  - Case2000001: 1h 30m', '  - Meeting: 0h 30m', 'Unfug', 'Di, 14.07.:', '13:00 - 14:00 Call'].join('\n');
+  await page.locator('#time-hand-file').setInputFiles({ name: 'Juli.md', mimeType: 'text/markdown', buffer: Buffer.from(month) });
+  await expect(page.locator('#time-range')).toHaveText('13.7.2026 – 14.7.2026');
+  const rows = page.locator('#time-body tbody tr');
+  await expect(rows).toHaveCount(3);
+  await expect(rows.nth(0).locator('td')).toContainText(['', '08:30–10:00', 'Arbeitszeit', 'Case2000001', 'nachgetragen']);
+  await expect(page.locator('#time-hand-sum')).toHaveText('Juli.md: 1 Fälle, 3:00 gesamt, 1:30 je Fall.');
+  await page.locator('#time-hand-problems summary').click();
+  await expect(page.locator('#time-hand-problems li')).toHaveText(['Zeile 7: nicht gelesen']);
+
+  const download = page.waitForEvent('download');
+  await page.locator('#time-hand-export').click();
+  const text = readFileSync(await (await download).path(), 'utf8');
+  expect(text).toContain('- Fälle: 1\n- Stunden gesamt: 3:00\n- Schnitt je Fall: 1:30');
+});

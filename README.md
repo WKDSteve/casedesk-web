@@ -277,6 +277,14 @@ handle is kept.
   between them and a BOM, as Excel in German reads it; a field that would start a formula gets a `'` in front) or `.md`
   (the same columns as a table, the sum below).
 
+*Zeitaufzeichnung von Hand übernehmen* reads one Markdown file of a month (calls, meetings, mails noted by hand) and
+adds its lines to the view as *nachgetragen* entries, in this page's memory only. The lines it knows: a day header
+`Mo, 13.07.:` (the year from the file's first heading), a time of its own (the start of the day), `HH:MM - HH:MM Text`,
+and `- Text: 1h 30m`, which is placed after the entry before it (at the start of the day, else 09:00: the times of such a
+line are the page's, not the file's). Every other line is named with its number. A number of five digits or more is
+taken as the case. The text of a line is the title of its entry, so it goes to tasks-web with the entry: untick what
+should not. *Monatsübersicht exportieren* saves the number of cases, the hours in all and the hours per case.
+
 *In den Kalender von tasks übernehmen* hands the entries shown and ticked, with the changes, to tasks-web (as the tasks of a case, below): one
 `time_import` of a `time-blocks/1` document into the area `Zeit` of the vault tasks-web has open. tasks-web shows the
 change and asks; a second import of the same days replaces the entries from here and keeps what was changed by hand
