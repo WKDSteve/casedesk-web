@@ -1408,6 +1408,10 @@ async function previewAsset(e, section, button, { replace = false, virtual = nul
   } else if (canWrite() && kind === 'image' && file.size <= MAX_IMAGE_BYTES) {
     actions.append(h('button', { type: 'button', id: 'as-mark', onclick: () => openMarkup(e, section, file) }, 'Markieren …'));
   }
+  // a Markdown file of the case is edited here (not one in the trash, in a zip or too large to show whole)
+  if (!virtual && canWrite() && section !== 'trash' && kind === 'text' && /\.(md|markdown)$/i.test(e.name) && file.size <= MAX_PREVIEW_TEXT) {
+    actions.append(h('button', { type: 'button', id: 'as-edit', onclick: () => editFileDialog(e, section) }, 'Bearbeiten …'));
+  }
   if (virtual) {
     // nothing of the case to restore or remove
   } else if (canWrite() && section === 'trash') {
@@ -3725,6 +3729,163 @@ function createFileDialog(dirPath) {
   dialog('Datei erstellen', form, () => name.value !== '' || text.value !== '');
   $('dialog').classList.add('wide');
   name.focus();
+}
+
+// ── editing a Markdown file of the case ──────────────────────────────────────────────────────────────
+//
+// The whole file in a field, saved on a click and only over the file as it was read: one that changed on the disk
+// meanwhile (Neovim has it open too) is never written over. What is not text of the file goes back as it came: the
+// byte order mark and the ends of its lines.
+
+/**
+ * A text file as the page may write it back: `text` with `\n` ends, `bom` and `eol` to put around it again. `problem`
+ * for one the page must not write: not UTF-8, or line ends of more than one kind (they would all become one).
+ */
+function textShape(bytes) {
+  let text;
+  try {
+    text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
+  } catch {
+    return { problem: 'kein UTF-8' };
+  }
+  const bom = text.charCodeAt(0) === 0xfeff;
+  if (bom) text = text.slice(1);
+  const count = (mark) => text.split(mark).length - 1;
+  const crlf = count('\r\n');
+  if (count('\r') !== crlf || (crlf > 0 && crlf !== count('\n'))) return { problem: 'Zeilenenden verschiedener Art' };
+  return { text: crlf ? text.replaceAll('\r\n', '\n') : text, bom, eol: crlf ? '\r\n' : '\n' };
+}
+
+/** Write `text` over the file of `handle`, whole or not at all: the browser writes a copy and puts it in place on `close`. */
+async function writeOver(handle, text) {
+  const w = await handle.createWritable();
+  try {
+    await w.write(text);
+    await w.close();
+  } catch (err) {
+    try {
+      await w.abort?.();
+    } catch {
+      // a stream that is closed already cannot be aborted: the file is as it was either way
+    }
+    throw err;
+  }
+}
+
+/** Bearbeiten …: the Markdown file `e` of the case in a field, with the view of what was typed on a switch. */
+async function editFileDialog(e, section) {
+  if (!(await caseWritable())) return;
+  const path = await casePath(e, section);
+  const read = async () => {
+    try {
+      return new Uint8Array(await (await e.handle.getFile()).arrayBuffer());
+    } catch (err) {
+      throw new Error(`${path} ist nicht mehr lesbar (${errText(err)})`);
+    }
+  };
+  let before;
+  let shape;
+  try {
+    before = await read();
+    shape = textShape(before);
+  } catch (err) {
+    return say(errText(err));
+  }
+  if (shape.problem) return say(`${path}: ${shape.problem}. Die Seite ändert diese Datei nicht (in Neovim bearbeiten).`);
+
+  const text = h('textarea', { id: 'edit-text', spellcheck: 'true', translate: 'no', 'aria-describedby': 'edit-problem' });
+  text.value = shape.text;
+  // what the field holds for the text read: a field keeps its own ends of lines
+  let start = text.value;
+  const problem = h('p', { id: 'edit-problem', class: 'field-error', role: 'alert' });
+  const box = h('div', { class: 'edit-box' }, text);
+  const shown = h('div', { class: 'doc-body edit-preview', id: 'edit-preview', tabindex: '0', role: 'region', 'aria-label': 'Vorschau' });
+  // a link or a button of the view leads nowhere here: it would leave what was typed
+  shown.addEventListener(
+    'click',
+    (ev) => {
+      if (!ev.target.closest?.('a, button, summary')) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+    },
+    true,
+  );
+  const pictures = windowPictures();
+  const rendered = h('input', { type: 'checkbox', switch: true, role: 'switch', id: 'edit-rendered' });
+  rendered.addEventListener('change', async () => {
+    if (!rendered.checked) {
+      pictures.next();
+      box.replaceChildren(text);
+      return text.focus();
+    }
+    const view = await door('doc_view', { name: e.name, blob: 1 }, [new TextEncoder().encode(text.value)]).catch(() => null);
+    if (!rendered.checked) return;
+    shown.replaceChildren(...(view ? docNodes(view, { entry: e, section, pictures, drawn: pictures.next() }) : [h('p', { class: 'hint' }, 'Keine Vorschau für diesen Text.')]));
+    box.replaceChildren(shown);
+  });
+  const reload = h(
+    'button',
+    {
+      type: 'button',
+      id: 'edit-reload',
+      hidden: true,
+      onclick: () =>
+        busy(async () => {
+          before = await read();
+          const now = textShape(before);
+          if (now.problem) throw new Error(`${path}: ${now.problem}. Die Seite ändert diese Datei nicht.`);
+          shape = now;
+          text.value = shape.text;
+          start = text.value;
+          problem.textContent = '';
+          reload.hidden = true;
+          if (rendered.checked) rendered.click();
+        }, (err) => (problem.textContent = errText(err))),
+    },
+    'Stand der Platte laden (verwirft die Eingabe)',
+  );
+  const form = h(
+    'form',
+    {
+      class: 'new-file edit-file',
+      id: 'edit-form',
+      onsubmit: async (ev) => {
+        ev.preventDefault();
+        if (text.value === start) {
+          dialogDirty = null;
+          $('dialog').close();
+          return say(`${path}: nichts geändert`);
+        }
+        if (!(await caseWritable())) return;
+        await busy(
+          async () => {
+            // the file as it is on the disk now: only the one that was read is written over
+            if (!sameBytes(await read(), before)) {
+              problem.textContent = `${path} hat sich auf der Platte geändert, seit sie hier geöffnet wurde: nichts gespeichert. Die Eingabe steht noch im Feld (kopieren), dann den Stand der Platte laden.`;
+              reload.hidden = false;
+              return;
+            }
+            await writeOver(e.handle, (shape.bom ? String.fromCharCode(0xfeff) : '') + text.value.replaceAll('\n', shape.eol));
+            dialogDirty = null;
+            $('dialog').close();
+            say(`${path} gespeichert`);
+            await rescan(section, path);
+          },
+          (err) => (problem.textContent = 'Nicht gespeichert: ' + errText(err)),
+        );
+      },
+    },
+    h('div', { class: 'row' }, h('label', { class: 'switch' }, rendered, ' Vorschau'), h('span', { class: 'hint' }, shape.eol === '\n' ? '' : 'Zeilenenden CRLF bleiben. ', shape.bom ? 'BOM bleibt.' : '')),
+    h('label', { for: 'edit-text', class: 'sr' }, 'Text der Datei'),
+    box,
+    problem,
+    h('div', { class: 'buttons' }, h('button', { type: 'submit', class: 'primary', id: 'edit-save' }, 'Speichern'), reload, h('button', { type: 'button', id: 'edit-cancel', onclick: requestClose }, 'Abbrechen')),
+  );
+  dialog(h('span', {}, 'Bearbeiten: ', h('span', { translate: 'no' }, path)), form, () => text.value !== start);
+  $('dialog').classList.add('wide');
+  $('dialog').addEventListener('close', pictures.free, { once: true });
+  text.focus();
+  text.setSelectionRange(0, 0);
 }
 
 // ── zoom of a picture ────────────────────────────────────────────────────────────────────────────────────────────

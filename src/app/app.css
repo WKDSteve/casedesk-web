@@ -1545,6 +1545,28 @@ kbd {
   }
 }
 
+/* ── editing a Markdown file: the field, or the view of what was typed in its place ── */
+
+.edit-file .row .hint {
+  margin: 0;
+}
+
+.edit-file textarea {
+  display: block;
+  box-sizing: border-box;
+  min-height: 55vh;
+}
+
+.edit-preview {
+  box-sizing: border-box;
+  min-height: 55vh;
+  max-height: 55vh;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 6px 8px;
+}
+
 /* ── zoom of a picture ── */
 
 .zoom-bar {

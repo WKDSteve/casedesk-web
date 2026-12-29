@@ -443,13 +443,20 @@ the whole file as it would be, and only *Schreiben* writes it. A file that chang
 
 ### Writing into the case
 
-The page writes into the case folder (or, for a new case, into the work repo) only when you ask it to; apart from the files of the menu *Fall* above, only new files. Chrome asks once per folder for the
+The page writes into the case folder (or, for a new case, into the work repo) only when you ask it to; apart from the files of the menu *Fall* above and a Markdown file you edit, only new files. Chrome asks once per folder for the
 right to write (a click on *Schreiben erlauben* when the page needs it); without it the page reads as before.
 
 - **Add files**: *Dateien hinzufügen* in the asset view, or drag files onto it; they land in the folder chosen beside the
   button (a delivery folder under `assets/`). A name that is taken gets `-2`, `-3`, … — nothing is overwritten.
 - **Create a file**: *Datei erstellen* asks for a name, a kind (Markdown, text, JSON) and the folder, and gives a large
   field to write it in. A JSON text is checked as you type; closing with unsaved text asks first.
+- **Edit a Markdown file**: *Bearbeiten …* at a Markdown file of the case (not one in the trash or in a zip) opens the
+  whole file in a field; the switch *Vorschau* shows what was typed as the page draws it (its links lead nowhere
+  there). *Speichern* writes the file whole, and only over the file as it was when the editor opened: one that changed
+  on the disk meanwhile (Neovim has it open too) is not written over; the page says so, what was typed stays in the
+  field, and *Stand der Platte laden* takes the file as it is now. The byte order mark and the line ends (CRLF) of
+  the file go back as they came. A file that is not UTF-8, or has line ends of more than one kind, is left to Neovim.
+  Closing with text typed asks first.
 - **Mark a picture**: *Markieren* on a picture opens it with pen, highlighter (*Textmarker*), rectangle, arrow, text, a
   black bar to hide something and an eraser that takes whole marks (the eraser end of a pen too), with undo and redo
   (Ctrl+Z, Ctrl+Y or Ctrl+Shift+Z, 100 steps). *Als Kopie speichern* writes `name.markiert.png` beside it; the picture
