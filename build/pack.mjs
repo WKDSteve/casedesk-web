@@ -35,7 +35,7 @@ export const APP_PART_IDS = ['worker', 'wasm', 'bundle'];
  * Arbeitszeit and Berichte (src/app/<id>.js and <id>.css). They keep the page under its budget; each is one more
  * part of casedesk.html.
  */
-export const LAZY_VIEWS = ['refs', 'numbers', 'time', 'reports', 'fingerprints', 'similar', 'knowledge', 'newcase', 'casemove'];
+export const LAZY_VIEWS = ['refs', 'numbers', 'time', 'reports', 'fingerprints', 'similar', 'knowledge', 'newcase', 'casemove', 'video'];
 /**
  * What the build puts into a lazy view beside its style, from the bundle: the view Berichte carries the check of the
  * time reports (casedesk.web.report_check), which no other page needs and the bundle leaves out.
@@ -44,6 +44,8 @@ export const LAZY_BUILD_NAMES = { reports: ['REPORT_CHECK'], newcase: ['NEWCASE_
 /** The id of a lazy view's part: apart from the ids of the views themselves (`#numbers`), which would hide it. */
 export const lazyPartId = (id) => `view-${id}`;
 export const CASE_PART_IDS = [...APP_PART_IDS, ...LAZY_VIEWS.map(lazyPartId)];
+/** The policy of casedesk.html: that of an engine page, and it plays recordings the person's own folder holds (`blob:`; no address of any network). */
+export const CASE_CSP = `${CSP_WASM_WORKER}; media-src blob:`;
 export const PAGES = ['casedesk.html', 'sla.html', 'probe.html', 'engine-check.html'];
 
 /** The scripts of casedesk.html, in order: appkit-web's folder modules, then this repository's. */
@@ -333,7 +335,7 @@ export function app(b) {
     js,
     partIds: CASE_PART_IDS,
     parts,
-    csp: CSP_WASM_WORKER,
+    csp: CASE_CSP,
     title: 'casedesk',
     lang: 'de',
     comment:

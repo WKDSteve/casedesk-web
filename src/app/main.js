@@ -1214,12 +1214,25 @@ function dropPreviewUrls() {
 /** The view the history shows now. */
 const shownView = () => navShown?.view;
 
+/** The player of the recording the preview shows, to be freed with it; the view `video` once it was unpacked. */
+let previewPlayer = null;
+let videoView = null;
+
+/** Recordings of the case (src/app/video.js, packed apart). */
+async function videoPart() {
+  videoView = await lazyView('video', () => ({ h, $, st, list, errText, relativePath, fileKind, recordingPlace, stampText, chaptersPath }));
+  return videoView;
+}
+
 function dropPreview() {
   globalThis.CSS?.highlights?.delete(HIT_HIGHLIGHT);
   if (previewUrl) URL.revokeObjectURL(previewUrl);
   previewUrl = null;
   for (const u of previewUrls) URL.revokeObjectURL(u);
   previewUrls = [];
+  previewPlayer?.free();
+  previewPlayer = null;
+  videoView?.closeCard();
   // the next view says its own links (showPaneLinks); the side bar is drawn by whoever draws next
   st.docLinks = null;
 }
@@ -1332,6 +1345,14 @@ function showAssets(section = 'assets') {
   $('log').replaceChildren(view);
   renderSidebar();
   renderStatus();
+  const recordings = [...buttons].filter(([e]) => fileKind(e.name).kind === 'recording');
+  if (recordings.length) {
+    videoPart()
+      .then((v) => {
+        if (view.isConnected) v.watchList(recordings, entries, (e) => pathInCase(e, section));
+      })
+      .catch((err) => say(`Aufnahmen: keine Kacheln (${errText(err)})`));
+  }
   // the drawings are what one came for: the first one is shown at once
   if (section === 'diagrams') {
     const first = files.find((e) => fileKind(e.name).kind === 'image');
@@ -1429,6 +1450,12 @@ async function previewAsset(e, section, button, { replace = false, virtual = nul
       previewUrl = URL.createObjectURL(new Blob([file], { type: mime }));
       out.push(...zoomView(h('img', { class: 'asset-image', src: previewUrl, alt: e.name, draggable: 'false' }), e.name));
     }
+  } else if (kind === 'recording') {
+    const entries = virtual ? [] : sectionEntries(st.folder, section);
+    const player = await (await videoPart()).preview(e, file, entries, virtual ? null : pathInCase(e, section));
+    if (seq !== previewSeq) return player.free();
+    previewPlayer = player;
+    out.push(player.node);
   } else if (kind === 'text' && /\.(md|markdown)$/i.test(e.name) && file.size <= MAX_PREVIEW_TEXT) {
     // Markdown: drawn from the core's reader, the source on the switch
     const bytes = new Uint8Array(await file.arrayBuffer());
@@ -1874,6 +1901,17 @@ async function followRef(ref, ctx, from) {
   if (inCase !== null && f && !ctx.workPath) {
     const hit = list(f.all).find((x) => x.kind === 'file' && x.path === inCase);
     if (!hit) return say(`Link: ${inCase} gibt es im Fall nicht`);
+    if (fileKind(hit.name).kind === 'recording') {
+      const at = recordingPlace(ref);
+      if (!at) return say(`Link ${ref}: die Zeit ist nicht lesbar (Beispiel: ${hit.name}#t=312)`);
+      // a window over the view would keep the player from being used
+      if (from?.closest('dialog')?.open) $('dialog').close();
+      try {
+        return await (await videoPart()).open(hit, at.start, from);
+      } catch (err) {
+        return say(`${inCase}: nicht lesbar (${errText(err)})`);
+      }
+    }
     // from a window over the view: the window goes, the file view under it shows the target
     if (from?.closest('dialog')?.open) $('dialog').close();
     showAssets('all');
@@ -2542,6 +2580,7 @@ const SEARCH_MAX_SHOWN = 500;
 const SEARCH_KINDS = [
   ['', 'alle'],
   ['image', 'Bilder'],
+  ['recording', 'Aufnahmen (Video, Ton)'],
   ['pdf', 'PDF'],
   ['text', 'Text und Logs'],
   ['office', 'Word, Excel, PowerPoint'],
@@ -3540,6 +3579,33 @@ async function moveFile(fromPath, toPath) {
   return joinPath(toDirPath, free);
 }
 
+/** The case path of a file of the tabs Assets and Ganzer Fall, which documents can name; null in the others. */
+const pathInCase = (e, section) => (section === 'all' ? e.path : section === 'assets' ? joinPath(ASSETS, e.path) : null);
+
+/**
+ * The chapters of the recording just moved from `from` to `now` go along, unless another recording of the same name
+ * (`x.webm` and `x.mp4`) stays behind with them. Answers what to say of it.
+ */
+async function moveChapters(from, now) {
+  const beside = chaptersPath(from);
+  if (!beside) return '';
+  try {
+    const names = await namesIn(await folderAt(parentOf(from)));
+    if (!names.includes(baseOf(beside)) || names.some((n) => chaptersPath(n) === baseOf(beside))) return '';
+    const to = await moveFile(beside, chaptersPath(now));
+    return to === chaptersPath(now) ? ', mit den Kapiteln' : `; die Kapitel heißen jetzt ${to}`;
+  } catch (e) {
+    return `; die Kapitel blieben liegen: ${beside} (${errText(e)})`;
+  }
+}
+
+/** Let go of a recording before it is moved: a file still open for playing may not let itself be moved. */
+function releaseRecording(e) {
+  if (fileKind(e.name).kind !== 'recording') return;
+  previewPlayer?.free();
+  videoView?.close();
+}
+
 /** The case path of an entry of a section: `assets/…`, `Research/Diagrams/…`, the trash's `_Papierkorb/…`. */
 async function casePath(e, section) {
   if (section === 'diagrams') return joinPath('Research', DIAGRAMS_DIR, e.path);
@@ -3598,9 +3664,11 @@ function askRemove(e, section, file) {
         await busy(async () => {
           const from = await casePath(e, section);
           const to = (await door('file_rule', { op: 'trash', path: from })).path;
+          releaseRecording(e);
           const now = await moveFile(from, to);
+          const more = await moveChapters(from, now);
           $('dialog').close();
-          say(`${e.name} liegt jetzt in ${parentOf(now)}/ (zurückholen: Reiter Papierkorb).`);
+          say(`${e.name} liegt jetzt in ${parentOf(now)}/${more} (zurückholen: Reiter Papierkorb).`);
           await rescan(section);
         });
       },
@@ -3624,8 +3692,10 @@ async function restoreFile(e) {
   await busy(async () => {
     const from = await casePath(e, 'trash');
     const to = (await door('file_rule', { op: 'restore', path: from })).path;
+    releaseRecording(e);
     const now = await moveFile(from, to);
-    say(`${e.name} ist zurück: ${now}`);
+    const more = await moveChapters(from, now);
+    say(`${e.name} ist zurück: ${now}${more}`);
     await rescan(now.startsWith(`${ASSETS}/`) ? 'assets' : 'trash', now);
   });
 }
@@ -5817,6 +5887,7 @@ async function loadChildren(nodes, force = false) {
 // ── rendering ────────────────────────────────────────────────────────────────────────────────────────────────────
 
 function renderWhere() {
+  videoView?.caseChanged();
   const parts = [];
   if (st.folder) parts.push(st.folder.caseName);
   if (st.open) parts.push(st.open.paths.map((p) => p.split('/').at(-1)).join(' + '));

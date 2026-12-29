@@ -1,0 +1,110 @@
+/* The view of recordings (src/app/video.js): packed with it into the part `view-video`, put into the head when it first opens. */
+.recording video {
+  display: block;
+  width: 100%;
+  max-height: 60vh;
+  background: #000;
+}
+
+.recording h3 {
+  font-size: 14px;
+  margin: 12px 0 4px;
+}
+
+.recording ol,
+.recording ul,
+.video-card ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.recording .jump {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.recording .jump[aria-current] {
+  background: var(--cursor);
+  font-weight: 600;
+}
+
+.recording .at,
+.video-card .at {
+  color: var(--key);
+  font-family: var(--mono);
+}
+
+.video-float {
+  position: fixed;
+  inset: auto 16px 16px auto;
+  width: min(480px, 100vw - 32px);
+  max-height: calc(100dvh - 32px);
+  overflow: auto;
+  margin: 0;
+  padding: 8px 12px 12px;
+  color: var(--fg);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow: 0 8px 28px rgb(0 0 0 / 0.35);
+}
+
+.video-float video {
+  max-height: 40dvh;
+}
+
+/* a narrow window: the player keeps to the lower half, the text above it stays in reach */
+@media (width < 700px) {
+  .video-float {
+    inset: auto 8px 8px 8px;
+    width: auto;
+    max-height: 48dvh;
+  }
+
+  .video-float video {
+    max-height: 26dvh;
+  }
+}
+
+.video-float .close {
+  min-width: 24px;
+  min-height: 24px;
+  border: 0;
+  color: inherit;
+  background: none;
+  font-size: 20px;
+  cursor: pointer;
+}
+
+.video-card {
+  position: fixed;
+  inset: auto;
+  width: min(320px, 100vw - 16px);
+  max-height: calc(100dvh - 16px);
+  overflow: auto;
+  margin: 0;
+  padding: 8px 12px;
+  color: var(--fg);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow: 0 4px 16px rgb(0 0 0 / 0.25);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.video-card video {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  background: #000;
+}
+
+.video-card p {
+  margin: 6px 0;
+}
+
+.video-card .card-title {
+  font-weight: 600;
+}

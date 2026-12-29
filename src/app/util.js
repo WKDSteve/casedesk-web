@@ -126,25 +126,87 @@ const IMAGE_TYPES = {
   bmp: 'image/bmp',
   svg: 'image/svg+xml',
 };
-const TEXT_TYPES = new Set(['txt', 'md', 'log', 'out', 'json', 'jsonl', 'ndjson', 'xml', 'csv', 'tsv', 'conf', 'ini', 'yaml', 'yml', 'lua', 'ps1', 'bat', 'sql', 'html', 'htm']);
+// what a browser may play; whether it knows the codec inside, only playing it says (the endings of appkit's video-time.ts)
+const RECORDING_TYPES = {
+  webm: 'video/webm',
+  mp4: 'video/mp4',
+  m4v: 'video/mp4',
+  mov: 'video/quicktime',
+  ogv: 'video/ogg',
+  mkv: 'video/x-matroska',
+  mp3: 'audio/mpeg',
+  m4a: 'audio/mp4',
+  ogg: 'audio/ogg',
+  oga: 'audio/ogg',
+  opus: 'audio/ogg',
+  wav: 'audio/wav',
+  flac: 'audio/flac',
+};
+const TEXT_TYPES = new Set(['txt', 'md', 'vtt', 'log', 'out', 'json', 'jsonl', 'ndjson', 'xml', 'csv', 'tsv', 'conf', 'ini', 'yaml', 'yml', 'lua', 'ps1', 'bat', 'sql', 'html', 'htm']);
 const OFFICE_TYPES = new Set(['doc', 'docx', 'dot', 'dotx', 'xls', 'xlsx', 'ppt', 'pptx', 'odt', 'ods', 'odp', 'rtf', 'msg', 'eml']);
 const ARCHIVE_TYPES = new Set(['zip', 'gz', '7z', 'tar', 'tgz', 'rar', 'cab']);
 
 /**
  * What the asset view does with a file, by its name: `image` (shown as a picture, an SVG too, always through an
- * `<img>` so that it can run no script), `text` (its first bytes), `pdf`, `office`, `archive` (only a copy to open
- * with the system app) or `other`. `mime` is the type a picture is shown with.
+ * `<img>` so that it can run no script), `recording` (video or sound, played), `text` (its first bytes), `pdf`,
+ * `office`, `archive` (only a copy to open with the system app) or `other`. `mime` is the type a picture is shown or a
+ * recording played with.
  * @param {string} name
- * @returns {{ kind: 'image' | 'text' | 'pdf' | 'office' | 'archive' | 'other', mime: string | null, ext: string }}
+ * @returns {{ kind: 'image' | 'recording' | 'text' | 'pdf' | 'office' | 'archive' | 'other', mime: string | null, ext: string }}
  */
 export function fileKind(name) {
   const ext = (String(name).match(/\.(\w+)$/)?.[1] ?? '').toLowerCase();
   if (Object.hasOwn(IMAGE_TYPES, ext)) return { kind: 'image', mime: IMAGE_TYPES[ext], ext };
+  if (Object.hasOwn(RECORDING_TYPES, ext)) return { kind: 'recording', mime: RECORDING_TYPES[ext], ext };
   if (TEXT_TYPES.has(ext)) return { kind: 'text', mime: null, ext };
   if (ext === 'pdf') return { kind: 'pdf', mime: 'application/pdf', ext };
   if (OFFICE_TYPES.has(ext)) return { kind: 'office', mime: null, ext };
   if (ARCHIVE_TYPES.has(ext)) return { kind: 'archive', mime: null, ext };
   return { kind: 'other', mime: null, ext };
+}
+
+/** A place in a recording as text: `mm:ss`, from one hour on `h:mm:ss`. */
+export function stampText(seconds) {
+  const s = Number.isFinite(seconds) ? Math.max(0, Math.floor(seconds)) : 0;
+  const two = (n) => String(n).padStart(2, '0');
+  const hours = Math.floor(s / 3600);
+  return `${hours ? `${hours}:` : ''}${two(Math.floor(s / 60) % 60)}:${two(s % 60)}`;
+}
+
+/** The seconds of a media fragment's time (`312`, `12.5`, `5:12`, `npt:1:02:03`), or null. */
+function fragmentSeconds(text) {
+  const t = text.replace(/^npt:/, '');
+  if (/^\d+(?:\.\d*)?$/.test(t)) return Number(t);
+  const m = /^(?:(\d+):)?(\d+):([0-5]\d(?:\.\d+)?)$/.exec(t);
+  if (!m || (m[1] !== undefined && Number(m[2]) > 59)) return null;
+  return Number(m[1] ?? 0) * 3600 + Number(m[2]) * 60 + Number(m[3]);
+}
+
+/**
+ * The place a link names in a recording: `meeting.webm#t=312` (a media fragment; of a range its start), without a time
+ * the beginning (`timed` false). Null for another kind of file or a time that cannot be read.
+ * @param {string} href
+ * @returns {{ file: string, start: number, timed: boolean } | null}
+ */
+export function recordingPlace(href) {
+  const [file, ...rest] = String(href).split('#');
+  if (fileKind(file.split('?')[0]).kind !== 'recording') return null;
+  const part = rest.join('#').split('&').find((p) => p.startsWith('t='));
+  if (part === undefined) return { file, start: 0, timed: false };
+  let time;
+  try {
+    time = decodeURIComponent(part.slice(2));
+  } catch {
+    return null;
+  }
+  const from = time.split(',')[0];
+  const start = from === '' && time !== '' ? 0 : fragmentSeconds(from);
+  return start === null ? null : { file, start, timed: true };
+}
+
+/** The file with the chapters of a recording, beside it: `meeting.webm` -> `meeting.chapters.vtt`; null for any other file. */
+export function chaptersPath(path) {
+  return fileKind(path).kind === 'recording' ? path.replace(/\.\w+$/, '.chapters.vtt') : null;
 }
 
 // numbers by value; no `sensitivity: 'base'`: `resume` and `résumé` are two folders and must not compare equal

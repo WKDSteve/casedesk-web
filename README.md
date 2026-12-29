@@ -359,6 +359,27 @@ and PowerPoint files and Markdown are shown as described below, a zip as describ
 from `file://` cannot start a program). A file is read only when it is clicked; nothing of it goes into the browser's
 storage.
 
+#### Recordings: time marks and chapters
+
+A video or sound file (`.webm`, `.mp4`, `.m4v`, `.mov`, `.ogv`, `.mkv`, `.mp3`, `.m4a`, `.ogg`, `.oga`, `.opus`, `.wav`,
+`.flac`) plays in the preview, as far as Chrome knows the codec inside; else *Kopie speichern* stays.
+
+- A **time mark** is a Markdown link with the second: `[05:12](assets/videos/meeting.webm#t=312)` (`#t=5:12` works too).
+  A click in a document of the case plays the place in a player over the page, so that the text stays readable. Another
+  mark leads the same player on; Escape in the player, or its ×, closes it and gives the focus back to the mark.
+- **Chapters** lie beside the recording, as WebVTT in `<name>.chapters.vtt` (`meeting.webm` → `meeting.chapters.vtt`):
+  one cue per chapter, its first line of text the title. Cues that overlap or cannot be read are left out and counted.
+  The page shows chapters, it does not write them.
+- In the file list a **card** shows a still, the length, the chapters and the time marks of the case that name the
+  recording: when the pointer rests on the name, or on keyboard focus. It is a glance: a click or Enter shows the same in
+  the preview, all of it, each entry a button that plays its place (so also with a finger, which opens no card).
+- *Entfernen …* and *Zurückholen* take the chapters along, unless another recording of the same name (`x.webm`, `x.mp4`)
+  stays with them.
+
+The time marks are read from the Markdown files of the case (up to 300, each up to 512 kB) when a card or a preview of a
+recording first needs them. The recording is played from the disk, never read into memory as a whole; for that the policy
+of `casedesk.html` allows media from `blob:`, and still no address of any network.
+
 #### Zips
 
 A click on a `.zip` lists what it holds: the folders and files with size and date, without unpacking it. A file in it

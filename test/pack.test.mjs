@@ -10,7 +10,7 @@ import { before, describe, test } from 'node:test';
 import { LuaFactory } from 'wasmoon';
 import { CSP_WASM_WORKER, verify, verifyShell } from 'appkit-web/pack';
 import { bundle, moduleName, root, vimNames } from '../build/bundle.mjs';
-import { APP_PART_IDS, APP_SCRIPTS, CASE_PART_IDS, classic, LAZY_VIEWS, lazyNames, lazySource, lex, PAGES, PART_IDS, pages, significant, slim, slimChecked, sums, iconLinks } from '../build/pack.mjs';
+import { APP_PART_IDS, APP_SCRIPTS, CASE_CSP, CASE_PART_IDS, classic, LAZY_VIEWS, lazyNames, lazySource, lex, PAGES, PART_IDS, pages, significant, slim, slimChecked, sums, iconLinks } from '../build/pack.mjs';
 import { WebEngine } from '../src/engine.js';
 
 const built = await pages();
@@ -58,7 +58,9 @@ describe('the pages', () => {
   test('casedesk.html: a shell that loads nothing, the policy of an engine page, the three engine parts and the view References', () => {
     const html = built['casedesk.html'];
     assert.deepEqual(verifyShell(html, { partIds: CASE_PART_IDS }), []);
-    assert.ok(html.includes(`content="${CSP_WASM_WORKER}"`));
+    // the policy of an engine page and nothing more than playing what the page itself read from the disk
+    assert.equal(CASE_CSP, `${CSP_WASM_WORKER}; media-src blob:`);
+    assert.ok(html.includes(`content="${CASE_CSP}"`));
     for (const id of CASE_PART_IDS) {
       assert.equal(html.split(`<script id="${id}" type="application/octet-stream">`).length, 2, id);
     }
