@@ -561,6 +561,53 @@ local function route_set(p)
   return patch_sidecar(open_sidecar(p), p, { routed_to = p.target })
 end
 
+--- What `:Case close` asks once a case lies in `state` (`offer_solution` and `offer_routing_target` of casedesk.nvim):
+--- a case filed away without a solution says why it has none (`outcome`, one of `config.case_outcomes`), and one
+--- handed on says to whom. `ask_solution` and `ask_route` are the two questions of the core; the page adds that a
+--- case whose outcome is recorded is not asked again.
+local function closing_info(p)
+  local core = require("casedesk.web.similar")
+  local meta = env.require("casedesk.meta")
+  local c = config()
+  local dir = open_sidecar(p)
+  local m, err = read_sidecar(dir)
+  if err then
+    return { error = c.meta_filename .. " ist nicht lesbar: " .. tostring(err) }
+  end
+  local state = opt(p.state)
+  local function among(states)
+    for _, s in ipairs(states or {}) do
+      if s == state then
+        return true
+      end
+    end
+    return false
+  end
+  local solution = core.solution_file(p.entries, c.solution_dirname, c.solution_filename)
+  local outcome = opt(meta.text(m, "outcome"))
+  local routed = opt(meta.text(m, "routed_to"))
+  return {
+    outcomes = c.case_outcomes,
+    outcome = outcome or vim.NIL,
+    solution = solution or vim.NIL,
+    routed_to = routed or vim.NIL,
+    ask_solution = among(c.solution_reminder_states) and not solution and not outcome,
+    ask_route = among(c.routing_prompt_states) and not routed,
+  }
+end
+
+--- Why the case has no solution: one of `config.case_outcomes` into the sidecar, as `:Case close` records it.
+local function outcome_set(p)
+  local known = false
+  for _, o in ipairs(config().case_outcomes) do
+    known = known or o == p.outcome
+  end
+  if not known then
+    return { error = "Ausgang wählen" }
+  end
+  return patch_sidecar(open_sidecar(p), p, { outcome = p.outcome })
+end
+
 local function product_info(p)
   local dir = open_sidecar(p)
   local m, err = read_sidecar(dir)
@@ -809,6 +856,8 @@ local ops = {
   tags_set = tags_set,
   route_info = route_info,
   route_set = route_set,
+  closing_info = closing_info,
+  outcome_set = outcome_set,
   product_info = product_info,
   product_set = product_set,
   sla_info = sla_info,

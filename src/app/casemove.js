@@ -13,7 +13,7 @@
 // is thrown away, between step 3 and 4 the deciding step is taken (the copy was checked), after it the rest of the
 // original goes.
 
-/* global CASEMOVE_CSS, CASEMOVE_LUA, CASEMOVE_RULES, h, st, say, door, list, errText, dialog, grantAccess, loadCases, openCase, searchCases, goStart, trashName */
+/* global CASEMOVE_CSS, CASEMOVE_LUA, CASEMOVE_RULES, h, st, say, door, list, errText, dialog, grantAccess, loadCases, openCase, searchCases, goStart, trashName, afterMove */
 
 /** Bytes compared at a time. */
 const CHUNK = 4 * 1024 * 1024;
@@ -456,6 +456,8 @@ async function ask() {
           closeDialog();
           await shown(c, to !== 'trash');
           say(`Fall ${c.short} liegt jetzt unter ${pathText(plan.to, c.short)}${r.files ? ` (${r.files} Dateien kopiert und verglichen)` : ''}.${leftText(r.left)}`);
+          // what `:Case close` asks next: the solution or why there is none, and to whom a case went
+          if (to !== 'trash') await afterMove(to);
         } catch (e) {
           moving = false;
           go.disabled = cancel.disabled = choice.disabled = false;

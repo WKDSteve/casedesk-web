@@ -508,6 +508,60 @@ async function showRoute(folder, chosen) {
   );
 }
 
+/**
+ * Why a case has no solution, and to whom it went: what `:Case close` asks. From the menu the outcome of the open
+ * case; `after` a move (`state` is where the case lies now) only what the core would ask there, else nothing.
+ */
+async function showOutcome(folder, { state, after = false } = {}) {
+  const places = await newCall({ op: 'solution_places' });
+  const current = await sidecarOf(folder);
+  const info = await newCall({ op: 'closing_info', ...current, entries: await solutionFiles(folder.handle, places), state: state ?? folder.case?.state ?? null });
+  if (info.error) {
+    if (after) return;
+    throw new Error(info.error);
+  }
+  const solution = after ? info.ask_solution : !info.solution;
+  const route = after && info.ask_route;
+  if (after && !solution && !route) return;
+  if (!after && info.solution) return say(`Der Fall hat eine Lösung (${info.solution}): ein Ausgang ohne Lösung wird nicht festgehalten.`);
+  const close = () => document.getElementById('dialog').close();
+  const again = () => showOutcome(folder, { state, after });
+  const pick = (outcome) =>
+    busy(async () => {
+      const now = await sidecarOf(folder);
+      const plan = await newCall({ op: 'outcome_set', ...now, outcome });
+      showSidecarWrite('Ausgang festhalten', folder, 'outcome', plan, now.sidecar, `${current.short}: ${outcome} festgehalten.`, again);
+    });
+  const where = state ?? folder.case?.state;
+  dialog(
+    after ? ['Fall ', h('span', { translate: 'no' }, current.short), ' ist ', h('span', { translate: 'no' }, where)] : 'Ausgang festhalten',
+    h(
+      'div',
+      { id: 'outcome-ask' },
+      h('style', {}, NEWCASE_CSS),
+      solution
+        ? [
+            h('p', { id: 'outcome-why' }, after ? 'Der Fall hat keine dokumentierte Lösung. Jetzt schreiben, oder festhalten, warum es keine gibt:' : 'Warum der Fall keine Lösung hat:', info.outcome ? ` (bisher: ${info.outcome})` : ''),
+            h(
+              'div',
+              { class: 'buttons', role: 'group', 'aria-labelledby': 'outcome-why' },
+              h('button', { type: 'button', id: 'outcome-solution', class: after ? 'primary' : '', onclick: () => busy(() => showSolution(folder)) }, 'Lösung jetzt schreiben …'),
+              list(info.outcomes).map((o, i) => h('button', { type: 'button', id: `outcome-${i}`, onclick: () => pick(o) }, o)),
+            ),
+          ]
+        : null,
+      route
+        ? [
+            h('p', { id: 'outcome-route-why' }, 'An welche Abteilung der Fall ging, steht noch nicht im Fall:'),
+            h('div', { class: 'buttons' }, h('button', { type: 'button', id: 'outcome-route', 'aria-describedby': 'outcome-route-why', onclick: () => busy(() => showRoute(folder)) }, 'Route setzen …')),
+          ]
+        : null,
+      solution && route ? h('p', { class: 'hint' }, 'Das andere bleibt im Menü Fall: Route setzen …, Ausgang festhalten …, Lösung festhalten ….') : null,
+      h('div', { class: 'buttons' }, h('button', { type: 'button', id: 'outcome-later', autofocus: true, onclick: close }, after ? 'Später entscheiden' : 'Abbrechen')),
+    ),
+  );
+}
+
 async function showProduct(folder, typed) {
   const { sidecar } = await sidecarOf(folder);
   const info = await newCall({ op: 'product_info', sidecar });
@@ -641,6 +695,11 @@ const VIEW = {
   swat: inCase((folder) => showSwat(folder)),
   tags: inCase((folder) => showTags(folder)),
   route: inCase((folder) => showRoute(folder)),
+  outcome: inCase((folder) => showOutcome(folder)),
+  /** After a move of the open case to `state`: silent where nothing is to ask. */
+  async afterMove(state) {
+    if (st.folder?.handle) await showOutcome(st.folder, { state, after: true });
+  },
   product: inCase((folder) => showProduct(folder)),
   sla: inCase((folder) => showSlaLog(folder)),
   solution: inCase((folder) => showSolution(folder)),

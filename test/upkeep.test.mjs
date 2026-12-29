@@ -79,6 +79,42 @@ test('route: only a department casedesk knows', () => {
   assert.match(call({ op: 'route_set', sidecar: SIDECAR, short: '7', target: 'nobody' }).error, /Abteilung/);
 });
 
+test('after a move: a case filed away without a solution is asked for it or for its outcome, one handed on for the department', () => {
+  const ask = (state, sidecar = SIDECAR, entries = []) => call({ op: 'closing_info', sidecar, short: '7', entries, state });
+  // the states of casedesk.nvim's areas (test/engine.test.mjs holds the list)
+  const states = ['Open', 'Closed', 'Reassigned', 'Solved', 'Assigned', 'Unassigned', 'OtherAgent', 'T2'];
+  const wantSolution = states.filter((s) => ask(s).ask_solution);
+  const wantRoute = states.filter((s) => ask(s).ask_route);
+  assert.deepEqual(wantSolution, ['Closed', 'Solved']);
+  assert.deepEqual(wantRoute, ['Reassigned']);
+  // an open case is asked nothing, and a state the page does not name neither
+  assert.deepEqual([ask('Open').ask_solution, ask('Open').ask_route, ask(null).ask_solution, ask(null).ask_route], [false, false, false, false]);
+
+  const info = ask('Solved');
+  assert.ok(info.outcomes.length > 0);
+  assert.deepEqual([info.outcome, info.solution, info.routed_to], [null, null, null]);
+  // a solution anywhere the core looks for one answers the question
+  const solved = ask('Solved', SIDECAR, ['Solutions/UNCONFIRMED-Solution.md']);
+  assert.equal(solved.ask_solution, false);
+  assert.equal(solved.solution, 'Solutions/UNCONFIRMED-Solution.md');
+
+  // the outcome goes into the sidecar, every other field stays, and the case is not asked again
+  const outcome = info.outcomes[0];
+  const set = call({ op: 'outcome_set', sidecar: SIDECAR, short: '7', outcome });
+  assert.deepEqual(JSON.parse(set.text), { ...JSON.parse(SIDECAR), outcome });
+  assert.equal(ask('Solved', set.text).ask_solution, false);
+  assert.equal(ask('Solved', set.text).outcome, outcome);
+  // only an outcome casedesk knows, and never over a sidecar that does not read
+  assert.match(call({ op: 'outcome_set', sidecar: SIDECAR, short: '7', outcome: 'something else' }).error, /Ausgang/);
+  assert.match(call({ op: 'outcome_set', sidecar: '', short: '7', outcome }).error, /corrupt/);
+  assert.match(ask('Solved', '').error, /nicht lesbar/);
+
+  // a case that says where it went is not asked for the department again
+  const routed = call({ op: 'route_set', sidecar: SIDECAR, short: '7', target: 'PSO' }).text;
+  assert.equal(ask('Reassigned', routed).ask_route, false);
+  assert.equal(ask('Reassigned', routed).routed_to, 'PSO');
+});
+
 test('SLA log: the entry casedesk.nvim writes, a reply moves last_reply_sent, a bad time is refused', () => {
   const r = call({ op: 'sla_log', sidecar: SIDECAR, short: '7', action: 'reply', when: '-20m', now: NOW, zone: ZONE });
   const doc = JSON.parse(r.text);

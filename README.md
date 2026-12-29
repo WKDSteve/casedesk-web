@@ -406,6 +406,11 @@ move, so the case rises to the top of the cases touched last. Chrome makes no fi
 shortcut, `.lnk` or `.url`, among them): a case that holds one is not moved, the page names the file and the case
 stays where it was.
 
+After a move the page asks what `:Case close` asks: a case filed away without a solution (casedesk's
+`solution_reminder_states`) may get its solution now or the reason it has none (*Ausgang festhalten …*), and one handed
+on (`routing_prompt_states`) the department it went to. *Später entscheiden* leaves the case as it is; each of the
+three stays in the menu *Fall*.
+
 *Datei → Papierkorb und Umzüge …* lists the cases in the trash (*Zurückholen* puts one back into the state it came
 from) and the moves that stopped (*Bereinigen* removes the rest of an undecided copy or of an original whose move was
 decided). The start page says so when a move stopped.
@@ -428,6 +433,8 @@ the whole file as it would be, and only *Schreiben* writes it. A file that chang
 - *SWAT-Stand setzen …*: a ticket of `SWAT/Technicals.md` or a new number, and its stand, dated today.
 - *Tags setzen …*: root causes from casedesk's vocabulary (`-` clears); another word is refused.
 - *Route setzen …*: the department the case went to.
+- *Ausgang festhalten …*: why a case has no solution, one of casedesk's outcomes, into `outcome` of `.case.json`; or
+  *Lösung jetzt schreiben …*. A case that has a solution is not asked.
 - *Produkt setzen …*: the product of the case, free text, as the form of the info card sets it; an empty input takes the
   field away. The card shows it and the search over cases knows it.
 - *SLA-Aktion eintragen …*: what was done in ServiceNow, when (empty: now; `-20m`, `14:30`, `2026-11-24 14:30`), for

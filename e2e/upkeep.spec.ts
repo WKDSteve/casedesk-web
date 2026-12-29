@@ -118,6 +118,32 @@ test('route: the department goes into .case.json, a changed sidecar is not overw
   await clean(page, watch);
 });
 
+test('outcome: why the case has no solution goes into .case.json; a case with a solution is not asked', async ({ page }) => {
+  const watch = await open(page, { '.case.json': SIDECAR }, 'Ausgang festhalten …');
+  await expect(page.locator('#dialog h2')).toHaveText('Ausgang festhalten');
+  await expect(page.locator('#outcome-route')).toHaveCount(0);
+  const outcome = (await page.locator('#outcome-0').textContent())!;
+  await page.locator('#outcome-0').click();
+  await expect(page.locator('#outcome-plan pre')).toContainText('"outcome":');
+  // back leads to the question again, nothing written
+  await page.locator('#outcome-back').click();
+  await expect(page.locator('#outcome-ask')).toBeVisible();
+  expect((await files(page))['.case.json']).toBe(SIDECAR);
+  await page.locator('#outcome-0').click();
+  await overwrite(page, '.case.json');
+  await page.locator('#outcome-write').click();
+  await expect(page.locator('#status')).toContainText('hat sich geändert');
+  expect((await files(page))['.case.json']).toBe('changed elsewhere\n');
+  expect(outcome.length).toBeGreaterThan(3);
+  await clean(page, watch);
+});
+
+test('outcome: a case that has a solution is told so and asked nothing', async ({ page }) => {
+  await open(page, { '.case.json': SIDECAR, 'Solution/Solution.md': '# 7 - Solution\n' }, 'Ausgang festhalten …');
+  await expect(page.locator('#status')).toContainText('Der Fall hat eine Lösung (Solution/Solution.md)');
+  await expect(page.locator('#dialog')).not.toBeVisible();
+});
+
 test('product: set, changed and taken away again, on the card as soon as it is there', async ({ page }) => {
   const watch = await open(page, { '.case.json': SIDECAR }, 'Produkt setzen …');
   await expect(page.locator('#overview dd[data-key="product"]')).toHaveCount(0);

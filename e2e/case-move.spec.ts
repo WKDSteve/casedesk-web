@@ -3,6 +3,7 @@
 // folder is copied, compared and only then removed, and a move that died on the way is settled. Every name and text
 // is invented.
 
+import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
 import { caseRead, fakeCase, pageUrl, violations, watchPage } from './page';
 
@@ -76,6 +77,8 @@ test('a case is closed, put into the trash of its area and taken back: whole at 
   await expect(page.locator('#move-error')).toHaveText('Bitte ein Ziel wählen.');
   await box.getByLabel('Solved').check();
   await page.locator('#move-go').click();
+  // Solved without a solution: the page asks, and later is an answer
+  await page.locator('#outcome-later').click();
   await expect(page.locator('#dialog')).not.toBeVisible();
   await expect(page.locator('#status')).toContainText(`Fall 77 liegt jetzt unter ${CS}/Solved/77/`);
   let all = await files(page);
@@ -193,5 +196,80 @@ test('a move that was decided but not cleaned up is named on the start page and 
   expect(inside(all, `${CS}/Solved/77`)).toEqual(names);
   expect(inside(all, `${CS}/Open/77`)).toEqual(['.casedesk-outgoing.json', 'late.md']);
   await page.locator('#moves-close').click();
+  await clean(page, watch);
+});
+
+test('after a move the page asks what :Case close asks: the solution or the outcome, and the department of a case handed on', async ({ page }) => {
+  const SAP = 'Cases/SAP_Support/Cases';
+  const tree = { ...REPO, ...under(`${SAP}/Open/88`, { ...CASE, '.case.json': JSON.stringify({ case: '88', title: 'Ein zweiter erfundener Fall' }) }) };
+  const watch = await start(page, tree);
+  await page.locator('#recent-cases .link', { hasText: '77' }).click();
+  await caseRead(page);
+  await fileMenu(page, 'Fall verschieben …');
+  await page.locator('#move-case').getByLabel('Solved').check();
+  await page.locator('#move-go').click();
+
+  // filed away without a solution: write it now, or say why there is none
+  const ask = page.locator('#outcome-ask');
+  await expect(ask).toBeVisible();
+  await expect(page.locator('#dialog h2')).toHaveText('Fall 77 ist Solved');
+  await expect(page.locator('#outcome-solution')).toBeVisible();
+  await expect(page.locator('#outcome-route')).toHaveCount(0);
+  await expect(page.locator('#outcome-later')).toBeFocused();
+  expect(await new AxeBuilder({ page }).include('#dialog').analyze().then((r) => r.violations)).toEqual([]);
+  const outcome = (await page.locator('#outcome-0').textContent())!;
+  await page.locator('#outcome-0').click();
+  await expect(page.locator('#outcome-plan pre')).toContainText('"outcome":');
+  // nothing is written before the button
+  expect(JSON.parse((await files(page))[`${CS}/Solved/77/.case.json`]!).outcome).toBeUndefined();
+  await page.locator('#outcome-write').click();
+  await expect(page.locator('#status')).toContainText(`77: ${outcome} festgehalten.`);
+  expect(JSON.parse((await files(page))[`${CS}/Solved/77/.case.json`]!)).toEqual({ case: '77', title: 'Ein erfundener Fall', outcome });
+
+  // a case whose outcome is recorded is not asked again: back to Open (nothing to ask there), then to Closed
+  for (const to of [/Open/, 'Closed']) {
+    await fileMenu(page, 'Fall verschieben …');
+    await page.locator('#move-case').getByLabel(to).check();
+    await page.locator('#move-go').click();
+    await expect(page.locator('#status')).toContainText('Fall 77 liegt jetzt unter');
+    await expect(page.locator('#dialog')).not.toBeVisible();
+  }
+
+  // a case handed on: the department, through the form of Route setzen
+  await fileMenu(page, 'Startseite');
+  await page.locator('#recent-cases .link', { hasText: '88' }).click();
+  await caseRead(page);
+  await fileMenu(page, 'Fall verschieben …');
+  await page.locator('#move-case').getByLabel('Reassigned').check();
+  await page.locator('#move-go').click();
+  await expect(page.locator('#dialog h2')).toHaveText('Fall 88 ist Reassigned');
+  await expect(page.locator('#outcome-solution')).toHaveCount(0);
+  await page.locator('#outcome-route').click();
+  await page.locator('#route-target').selectOption('PSO');
+  await page.getByRole('button', { name: 'Prüfen …' }).click();
+  await page.locator('#route-write').click();
+  await expect(page.locator('#status')).toContainText('Weitergegeben an PSO.');
+  expect(JSON.parse((await files(page))[`${SAP}/Reassigned/88/.case.json`]!).routed_to).toBe('PSO');
+  await clean(page, watch);
+});
+
+test('later is an answer: the case stays as it is, and the trash asks nothing', async ({ page }) => {
+  const watch = await start(page, REPO);
+  await page.locator('#recent-cases .link', { hasText: '77' }).click();
+  await caseRead(page);
+  await fileMenu(page, 'Fall verschieben …');
+  await page.locator('#move-case').getByLabel('Solved').check();
+  await page.locator('#move-go').click();
+  const before = (await files(page))[`${CS}/Solved/77/.case.json`];
+  await page.locator('#outcome-later').click();
+  await expect(page.locator('#dialog')).not.toBeVisible();
+  expect((await files(page))[`${CS}/Solved/77/.case.json`]).toBe(before);
+  // the move itself is still what the status says
+  await expect(page.locator('#status')).toContainText(`Fall 77 liegt jetzt unter ${CS}/Solved/77/`);
+  await fileMenu(page, 'Fall verschieben …');
+  await page.locator('#move-case').getByLabel(/Papierkorb/).check();
+  await page.locator('#move-go').click();
+  await expect(page.locator('#recent-cases .link', { hasText: '77' })).toHaveCount(0);
+  await expect(page.locator('#dialog')).not.toBeVisible();
   await clean(page, watch);
 });
