@@ -3,6 +3,7 @@
 // by side, a running month as such, an invalid report refused with the core's reasons and not shown in part, Back
 // through the views. The reports are the invented ones of casedesk.nvim's tests at the pin; one is made invalid here.
 
+import AxeBuilder from '@axe-core/playwright';
 import { expect, test } from '@playwright/test';
 import { reportFixtures } from '../build/bundle.mjs';
 import { fakeCase, idbWrites, OWN_DB, pageUrl, spyOnIndexedDb, violations, watchPage } from './page';
@@ -180,4 +181,82 @@ test('the time reports: a difference over the threshold is marked with text, one
   await expect(page.locator('.report-over')).toHaveCount(0);
   await expect(page.locator('#report-days td.over')).toHaveCount(0);
   expect(watch.errors, 'errors of the page').toEqual([]);
+});
+
+test('the time reports: the words of a month stand with the names the report carries, one without a name as "unbekannt", an older report as it was', async ({ page }) => {
+  await fakeCase(page, {
+    name: 'REPORTS',
+    tree: {
+      // the names of the report: `work` and its category have one, `customer_call` has none
+      '2026/2026-12.json': month('2026-12', (doc) => {
+        doc.time_types = [{ type: 'work', category: 'work_time', label: { de: 'Arbeit', en: 'Work' } }];
+        doc.time_categories = [{ category: 'work_time', label: { de: 'Arbeitszeit', en: 'Work time' } }];
+      }),
+      // a type of the vault under a category the report has no name for
+      '2026/2026-10.json': month('2026-10', (doc) => {
+        doc.totals.by_type = { focus: 630 };
+        doc.totals.by_category = { deep: 630 };
+        doc.time_types = [{ type: 'focus', category: 'deep', label: { de: 'Fokus', en: 'Focus' } }];
+        doc.time_categories = [];
+      }),
+      // a report from before the names: no list at all
+      '2026/2026-09.json': month('2026-09', () => {}),
+      // a list that is no list of names: the core refuses the report, the page shows nothing of it
+      '2026/2026-08.json': month('2026-08', (doc) => {
+        doc.time_types = [{ type: 'work', label: 'Arbeit' }];
+      }),
+    },
+  });
+  const watch = await watchPage(page, 'casedesk.html');
+  await page.goto(pageUrl('casedesk.html'));
+  await expect(page.locator('body')).toHaveAttribute('data-state', 'ready', { timeout: 30_000 });
+  await page.locator('#menubutton-file').click();
+  await page.getByRole('menuitem', { name: 'Berichte …' }).click();
+  await page.locator('#reports-pick').click();
+  const open = async (name: string) => {
+    await page.getByRole('button', { name }).click();
+    await expect(page.locator('#report-title')).toContainText(name);
+  };
+  const cells = (id: string, row: number) => page.locator(`#${id} tbody tr`).nth(row).locator('th, td');
+
+  await open('Dezember 2026');
+  await expect(page.locator('#report-types thead th')).toHaveText(['Name', 'Wort', 'Kategorie', 'Kalender']);
+  await expect(page.locator('#report-types tbody tr')).toHaveCount(2);
+  await expect(cells('report-types', 0)).toHaveText(['Arbeit', 'work', 'Arbeitszeit', '8:00']);
+  // no name in the report: "unbekannt" in words, the word beside it, never a name the page made up
+  await expect(cells('report-types', 1)).toHaveText(['unbekannt', 'customer_call', '–', '2:30']);
+  await expect(page.locator('#report-categories thead th')).toHaveText(['Name', 'Wort', 'Kalender']);
+  await expect(cells('report-categories', 0)).toHaveText(['Arbeitszeit', 'work_time', '10:30']);
+  // the name is the row's header, the word is not translated by the browser
+  await expect(page.getByRole('rowheader', { name: 'Arbeit', exact: true })).toBeVisible();
+  await expect(page.locator('#report-types td.report-word').first()).toHaveAttribute('translate', 'no');
+  // serious and critical findings in both colour schemes, as e2e/a11y.spec.ts scans the other views
+  for (const scheme of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme: scheme });
+    const { violations: found } = await new AxeBuilder({ page }).include('#reports-view').analyze();
+    expect(found.filter((v) => v.impact === 'serious' || v.impact === 'critical').map((v) => `${v.id}: ${v.help}`), `axe on a month with names, ${scheme}`).toEqual([]);
+  }
+
+  await page.goBack();
+  await open('Oktober 2026');
+  // the type has a name, its category has none in the report: the category's word stands for it
+  await expect(cells('report-types', 0)).toHaveText(['Fokus', 'focus', 'deep', '10:30']);
+  await expect(cells('report-categories', 0)).toHaveText(['unbekannt', 'deep', '10:30']);
+
+  await page.goBack();
+  await open('September 2026');
+  // before the names: the words as they are, and no "unbekannt" for a report that never had names
+  await expect(page.locator('#report-types thead th')).toHaveText(['Wort', 'Kalender']);
+  await expect(cells('report-types', 0)).toHaveText(['work', '8:00']);
+  await expect(cells('report-categories', 0)).toHaveText(['work_time', '10:30']);
+  await expect(page.locator('.report-unknown')).toHaveCount(0);
+
+  await page.goBack();
+  await open('August 2026');
+  await expect(page.locator('.report-refused')).toContainText('time_types');
+  await expect(page.locator('#report-types')).toHaveCount(0);
+
+  expect(watch.requests, 'requests that left the page').toEqual([]);
+  expect(watch.errors, 'errors of the page').toEqual([]);
+  expect(await violations(page), 'violations of the policy').toEqual([]);
 });

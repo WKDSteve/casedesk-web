@@ -246,7 +246,11 @@ report folder (`Zeit/REPORTS` of the vault, a folder per year in it) or one year
 `jahr.json` has them: the time of the worklog, of the calendar and booked in ServiceNow side by side with the
 difference (calendar minus booked), the cases taken on, worked and closed and the time per case; a month still running
 says *läuft bis* its last day. A month opens to its days, each with its cases (`<Bereich>/<Nummer>` only), the same
-three times and the difference, the sums by type and category and how complete each source is. A difference the core
+three times and the difference, the sums by type and category and how complete each source is. The words of these sums
+(`work`, `customer_call`, `work_time`) stand with the names the report carries for them (`time_types`,
+`time_categories`, written by casedesk.nvim from the tasks engine): the name, the word beside it, for a type its
+category. The page has no list of names of its own: a word the report has no name for is *unbekannt* (with the word),
+and a report without the two fields, one from before them, shows its words as they are. A difference the core
 marks as over the report's threshold (`over`, the threshold in `thresholds.diff_min`) is shown with an `!` (and the word
 for a screen reader) on the day, the case, the month and the sum, with a note above the table naming the threshold; the
 page only reads these fields, a report without them has no note and no mark. Unknown is a dash, never

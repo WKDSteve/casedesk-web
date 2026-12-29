@@ -79,6 +79,17 @@
   font-style: italic;
 }
 
+/* the word of the report beside its name, and a word the report has no name for (said in words: "unbekannt") */
+.report-table td.report-word {
+  color: var(--dim);
+  font-family: var(--mono);
+}
+
+.report-table .report-unknown {
+  font-style: italic;
+  font-weight: normal;
+}
+
 .report-refused {
   padding: 0.5rem 0.75rem;
   border-inline-start: 4px solid var(--error);

@@ -29,6 +29,20 @@ const minText = (v) => (typeof v === 'number' ? `${Math.floor(v / 60)}:${String(
 const diffText = (v) => (typeof v === 'number' ? `${v > 0 ? '+' : v < 0 ? '−' : '±'}${minText(Math.abs(v))}` : '–');
 const countText = (v) => (typeof v === 'number' ? num(v) : '–');
 
+/**
+ * The names a report carries for its words (`time_types`, `time_categories` of zeit-report/1, the core has checked
+ * them): word -> `{ name, category }`. `null` for a report without the list (one from before it, or written without
+ * the tasks engine): its words are shown as they are. The page keeps no list of names of its own.
+ */
+function reportNames(rows, key) {
+  if (!Array.isArray(rows)) return null;
+  const names = new Map();
+  for (const r of rows) if (typeof r?.[key] === 'string' && typeof r.label?.de === 'string' && r.label.de !== '') names.set(r[key], { name: r.label.de, category: r.category });
+  return names;
+}
+/** A word with its name; one the report has no name for is "unbekannt", in words and not by its look alone. */
+const namedWord = (names, word) => names.get(word)?.name ?? h('span', { class: 'report-unknown' }, 'unbekannt');
+
 async function reportsFolder() {
   if (reportsDir === undefined) {
     reportsDir = null;
@@ -191,10 +205,26 @@ function monthBody(doc) {
     dayRows.push(h('tr', { class: 'report-day' }, h('th', { scope: 'row' }, formatDay(d.date)), timeCells(d, doc.thresholds)));
     for (const k of list(d.cases)) dayRows.push(h('tr', { class: 'report-case' }, h('th', { scope: 'row', translate: 'no' }, k.case), timeCells(k, doc.thresholds)));
   }
-  const split = (title, id, obj) => {
+  const types = reportNames(doc.time_types, 'type');
+  const categories = reportNames(doc.time_categories, 'category');
+  /**
+   * The sums by word. With the names of the report: the name first, its word beside it, for a type its category too.
+   * `names` null (a report without them): the words as they are, as before.
+   */
+  const split = (title, id, obj, names, ofTypes) => {
     const entries = Object.entries(obj ?? {});
     if (!entries.length) return null;
-    return tableBox(id, title, ['Wort', 'Kalender'], entries.map(([w, v]) => h('tr', {}, h('th', { scope: 'row', translate: 'no' }, w), h('td', { class: 'num' }, minText(v)))));
+    if (!names) return tableBox(id, title, ['Wort', 'Kalender'], entries.map(([w, v]) => h('tr', {}, h('th', { scope: 'row', translate: 'no' }, w), h('td', { class: 'num' }, minText(v)))));
+    const category = (w) => {
+      const c = names.get(w)?.category;
+      return h('td', {}, typeof c === 'string' ? (categories?.get(c)?.name ?? h('span', { translate: 'no' }, c)) : '–');
+    };
+    return tableBox(
+      id,
+      title,
+      ['Name', 'Wort', ...(ofTypes ? ['Kategorie'] : []), 'Kalender'],
+      entries.map(([w, v]) => h('tr', {}, h('th', { scope: 'row' }, namedWord(names, w)), h('td', { class: 'report-word', translate: 'no' }, w), ofTypes ? category(w) : null, h('td', { class: 'num' }, minText(v)))),
+    );
   };
   return [
     summary,
@@ -203,8 +233,8 @@ function monthBody(doc) {
     h('p', { class: 'hint small' }, BOOKED_HINT),
     overHint(doc.thresholds),
     tableBox('report-days', 'Tage und Fälle: die drei Zeiten nebeneinander, Differenz = Kalender − gebucht', ['Tag / Fall', ...TIME_HEAD], dayRows),
-    split('Je Zeit-Typ', 'report-types', t.by_type),
-    split('Je Kategorie', 'report-categories', t.by_category),
+    split('Je Zeit-Typ', 'report-types', t.by_type, types, true),
+    split('Je Kategorie', 'report-categories', t.by_category, categories, false),
   ].filter(Boolean);
 }
 
