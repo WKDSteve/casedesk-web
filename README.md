@@ -432,6 +432,14 @@ the whole file as it would be, and only *Schreiben* writes it. A file that chang
   field away. The card shows it and the search over cases knows it.
 - *SLA-Aktion eintragen …*: what was done in ServiceNow, when (empty: now; `-20m`, `14:30`, `2026-11-24 14:30`), for
   *Pending* until when. It goes into `sla_log` of `.case.json`; the clocks are shown by `sla.html`.
+- *Lösung festhalten …*: the solution of the case as `:Case solution` creates it, `Solution/Solution.md` from
+  casedesk's template: the status (*Gelöst*, *Workaround*, *Offen*) and a field for each section (*Problem*,
+  *Ursache*, *Lösung*, *Verifikation*, *Schlagworte*, *Referenzen*); a field left empty leaves its heading empty.
+  The file is read back as the search over solutions reads it: a line in a field that would be taken for a heading
+  (it starts with `#` and a space) would end the section there and is said at the field. A case that has a
+  solution already, in `Solution/`, `Solutions/` or as `Solution.md` beside the other files, also an unconfirmed
+  one (`UNCONFIRMED-…`), gets no second one: the page names the file, opens it and changes nothing. Taking a
+  solution over into the shared collection (`:Case promote`) stays with Neovim.
 
 ### Writing into the case
 

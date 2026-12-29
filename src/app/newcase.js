@@ -1,7 +1,7 @@
 // What the page writes into cases, packed apart (LAZY_VIEWS): the new case (:Case new -form) and a link into the open
-// case (:Case links add): a form, what would be written, then the writing. What is written comes from casedesk.nvim (NEWCASE_SOURCES, run by NEWCASE_LUA behind the door
+// case (:Case links add), its upkeep and its solution (:Case solution): a form, what would be written, then the writing. What is written comes from casedesk.nvim (NEWCASE_SOURCES, run by NEWCASE_LUA behind the door
 // `plugin`); this part only asks, shows and writes, and never over anything that is there.
-/* global NEWCASE_CSS, NEWCASE_LUA, NEWCASE_SOURCES, h, st, say, door, list, errText, dialog, dialogClean, requestClose, busy, grantAccess, childFolder, childFile, writeWhole, fieldErrors, clearFieldError, loadCases, openCase, searchCases, readFolderAgain, refreshOverview */
+/* global NEWCASE_CSS, NEWCASE_LUA, NEWCASE_SOURCES, h, st, say, door, list, errText, dialog, dialogClean, requestClose, busy, grantAccess, childFolder, childFile, writeWhole, fieldErrors, clearFieldError, loadCases, openCase, searchCases, readFolderAgain, refreshOverview, openCaseFile */
 
 const newCall = (params) => {
   const enc = new TextEncoder();
@@ -401,7 +401,7 @@ function upkeepForm(title, id, fields, check, next) {
     fields.flatMap(([label, input, hint]) => [h('label', {}, `${label} `, input), ...(hint ? [hint] : [])]),
     h('div', { class: 'buttons' }, h('button', { type: 'submit', class: 'primary' }, 'Prüfen …'), h('button', { type: 'button', onclick: requestClose }, 'Abbrechen')),
   );
-  dialog(title, h('div', {}, h('style', {}, NEWCASE_CSS), form), () => fields.some(([, input]) => input.tagName === 'INPUT' && input.value !== input.defaultValue));
+  dialog(title, h('div', {}, h('style', {}, NEWCASE_CSS), form), () => fields.some(([, input]) => ['INPUT', 'TEXTAREA'].includes(input.tagName) && input.value !== input.defaultValue));
   for (const [, input] of fields) input.addEventListener('input', () => clearFieldError(input));
   fields[0][1].focus();
 }
@@ -529,6 +529,62 @@ async function showProduct(folder, typed) {
   );
 }
 
+/** The Markdown files of the case a solution may be, in the places the core names (the names compare without case). */
+async function solutionFiles(dir, places) {
+  const dirs = list(places.dirs).map((d) => d.toLowerCase());
+  const out = [];
+  for await (const e of dir.values()) {
+    const low = e.name.toLowerCase();
+    if (e.kind === 'file' && low === String(places.file).toLowerCase()) out.push(e.name);
+    if (e.kind !== 'directory' || !dirs.includes(low)) continue;
+    for await (const f of e.values()) if (f.kind === 'file' && f.name.toLowerCase().endsWith('.md')) out.push(`${e.name}/${f.name}`);
+  }
+  return out;
+}
+
+/** Fall → Lösung festhalten …: `:Case solution` where the case has none yet; one that is there is shown, never written over. */
+async function showSolution(folder, values = {}) {
+  const places = await newCall({ op: 'solution_places' });
+  const info = await newCall({ op: 'solution_info', ...(await sidecarOf(folder)), entries: await solutionFiles(folder.handle, places) });
+  if (info.error) throw new Error(info.error);
+  if (info.exists) {
+    say(`Der Fall hat schon eine Lösung: ${info.exists}${info.unconfirmed ? ' (unbestätigt)' : ''}${info.canonical ? '' : `, nicht unter ${info.name}`}. Die Seite ändert sie nicht.`);
+    return openCaseFile(info.exists);
+  }
+  const status = selectOf('solution-status', list(info.statuses).map((s) => [s, s]), values.status ?? info.status ?? undefined);
+  const hints = { keywords: 'mit Komma getrennt; ein Treffer hier zählt in der Suche mehr', references: 'Links und Quellen, eine je Zeile' };
+  const areas = list(info.sections).map((s) => {
+    const hint = hints[s.key] ? h('p', { id: `solution-${s.key}-hint`, class: 'field-hint' }, hints[s.key]) : null;
+    const area = h('textarea', { id: `solution-${s.key}`, rows: s.key === 'keywords' ? '2' : '4', ...(hint ? { 'aria-describedby': hint.id } : {}) });
+    area.value = values[s.key] ?? '';
+    return [s, area, hint];
+  });
+  const field = (key) => (key === 'status' ? status : areas.find(([s]) => s.key === key)?.[1]);
+  upkeepForm(
+    'Lösung festhalten',
+    'solution',
+    [[info.status_label, status], ...areas.map(([s, area, hint]) => [s.label, area, hint])],
+    () => [],
+    async () => {
+      const sections = Object.fromEntries(areas.map(([s, area]) => [s.key, area.value]));
+      const given = { status: status.value, ...sections };
+      const plan = await newCall({ op: 'solution_plan', ...(await sidecarOf(folder)), entries: await solutionFiles(folder.handle, places), status: status.value, sections });
+      if (plan.error && field(plan.at)) return fieldErrors([[field(plan.at), plan.error]]);
+      const empty = list(plan.empty);
+      showWrite('Lösung festhalten', folder, {
+        id: 'solution',
+        name: plan.name,
+        before: null,
+        text: plan.text,
+        error: plan.error,
+        intro: 'Neu angelegt wird ',
+        done: `${plan.name} geschrieben, Status ${plan.status}${empty.length ? `; noch leer: ${empty.join(', ')}` : ''}.`,
+        back: () => showSolution(folder, given),
+      });
+    },
+  );
+}
+
 /** The zone of this computer as `casedesk.sla.calendar.from_transitions` takes it, two years each way. */
 function zoneOf(now) {
   const offset = (at) => -new Date(at * 1000).getTimezoneOffset() * 60;
@@ -587,6 +643,7 @@ const VIEW = {
   route: inCase((folder) => showRoute(folder)),
   product: inCase((folder) => showProduct(folder)),
   sla: inCase((folder) => showSlaLog(folder)),
+  solution: inCase((folder) => showSolution(folder)),
   async addLink() {
     if (!st.folder?.handle) return say('Erst einen Fall öffnen.');
     await showLinkForm();

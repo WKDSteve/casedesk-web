@@ -1,4 +1,4 @@
-// The upkeep of the open case (State.md, SWAT stand, tags, route, SLA log): src/newcase.lua runs casedesk.nvim's own
+// The upkeep of the open case (State.md, SWAT stand, tags, route, SLA log, the solution): src/newcase.lua runs casedesk.nvim's own
 // modules in the page's VM. The same requests run against casedesk.nvim at the pinned commit in Neovim, and both must
 // write the same (CASEDESK_WEB_COMPARE=1 makes a missing nvim an error). Every case here is invented.
 
@@ -96,6 +96,73 @@ test('an empty file is a file: State.md gets the blocks, not the scaffold; an em
   assert.match(call({ op: 'route_set', sidecar: '', short: '7', target: 'PSO' }).error, /corrupt/);
 });
 
+const SOLUTION = (status, body) =>
+  [
+    '# 7 - `GPO blocks the agent` - Solution',
+    '',
+    '<!-- casedesk:solution — Abschnitte bitte behalten: `:Cases solutions` sucht feldweise darüber. -->',
+    '',
+    '## Status',
+    '',
+    status,
+    '',
+    ...['Problem', 'Ursache', 'Lösung', 'Verifikation', 'Schlagworte', 'Referenzen'].flatMap((label) => [`## ${label}`, '', ...(body[label] ? [body[label], ''] : [])]),
+  ]
+    .join('\n')
+    .replace(/\n+$/, '\n');
+
+test('Solution: the form of a case without one, the file with what was typed under its headings, an existing one never planned', () => {
+  const ask = { sidecar: SIDECAR, short: '7' };
+  assert.deepEqual(call({ op: 'solution_places' }), { dirs: ['Solution', 'Solutions'], file: 'Solution.md' });
+
+  const info = call({ op: 'solution_info', ...ask, entries: [] });
+  assert.equal(info.name, 'Solution/Solution.md');
+  assert.deepEqual(info.statuses, ['Gelöst', 'Workaround', 'Offen']);
+  assert.equal(info.status, 'Offen');
+  assert.deepEqual(info.sections.map((s) => [s.key, s.label]), [['problem', 'Problem'], ['cause', 'Ursache'], ['solution', 'Lösung'], ['verification', 'Verifikation'], ['keywords', 'Schlagworte'], ['references', 'Referenzen']]);
+
+  // the places a solution may be in, as the core picks among them: the name without case, the canonical one first
+  assert.deepEqual(call({ op: 'solution_info', ...ask, entries: ['Solutions/b.md', 'solution/SOLUTION.md'] }), { name: 'Solution/Solution.md', exists: 'solution/SOLUTION.md', canonical: true, unconfirmed: false });
+  assert.deepEqual(call({ op: 'solution_info', ...ask, entries: ['Solutions/UNCONFIRMED-Solution.md'] }), { name: 'Solution/Solution.md', exists: 'Solutions/UNCONFIRMED-Solution.md', canonical: false, unconfirmed: true });
+  assert.equal(call({ op: 'solution_info', ...ask, entries: ['Solution.md'] }).exists, 'Solution.md');
+
+  const typed = { problem: ' \n\nThe agent does not start.\r\n\r\nNo session.  ', solution: 'Set the policy.', keywords: 'gpo, autologon', verification: '', references: '   ' };
+  const plan = call({ op: 'solution_plan', ...ask, entries: [], status: 'Gelöst', sections: typed });
+  assert.equal(plan.text, SOLUTION('Gelöst', { Problem: 'The agent does not start.\n\nNo session.', Lösung: 'Set the policy.', Schlagworte: 'gpo, autologon' }));
+  assert.equal(plan.name, 'Solution/Solution.md');
+  assert.equal(plan.status, 'Gelöst');
+  assert.deepEqual(plan.keywords, ['gpo', 'autologon']);
+  assert.deepEqual(plan.empty, ['Ursache', 'Verifikation', 'Referenzen']);
+
+  // nothing typed: the file `:Case solution` creates
+  assert.equal(call({ op: 'solution_plan', ...ask, entries: [], status: 'Offen', sections: {} }).text, SOLUTION('Offen', {}));
+
+  // a line the search would read as a heading ends the section there: refused at its field, for every level
+  for (const line of ['# a comment of a script', '## Lösung', '### more']) {
+    const refused = call({ op: 'solution_plan', ...ask, entries: [], status: 'Gelöst', sections: { cause: `first\n${line}\nlast` } });
+    assert.equal(refused.at, 'cause', line);
+    assert.match(refused.error, /Überschrift/);
+    assert.equal(refused.text, undefined);
+  }
+  // indented, or without the space, it is text
+  const kept = call({ op: 'solution_plan', ...ask, entries: [], status: 'Gelöst', sections: { cause: 'first\n  # a comment\n#hashtag' } });
+  assert.match(kept.text, /## Ursache\n\nfirst\n  # a comment\n#hashtag\n\n## Lösung/);
+  // also as the first line of a field: its indent is kept, so the advice of the message works there too
+  const first = call({ op: 'solution_plan', ...ask, entries: [], status: 'Gelöst', sections: { solution: '\n  \n    # set by the script\n    reg add x  \n\n' } });
+  assert.match(first.text, /## Lösung\n\n    # set by the script\n    reg add x\n\n## Verifikation/);
+  assert.equal(call({ op: 'solution_plan', ...ask, entries: [], status: 'Gelöst', sections: { solution: '# set by the script' } }).at, 'solution');
+  // a case without a sidecar: the headline of the core with an empty title (`render.headline`), nothing made up
+  assert.match(call({ op: 'solution_plan', sidecar: null, short: '7', entries: [], status: 'Offen', sections: {} }).text, /^# 7 - `` - Solution\n/);
+
+  assert.deepEqual(call({ op: 'solution_plan', ...ask, entries: [], status: 'Erledigt', sections: {} }), { error: 'Status wählen', at: 'status' });
+  const taken = call({ op: 'solution_plan', ...ask, entries: ['Solutions/old.md'], status: 'Offen', sections: {} });
+  assert.match(taken.error, /schon eine Lösung: Solutions\/old\.md/);
+  assert.equal(taken.text, undefined);
+  // a sidecar that does not read: no headline is made up
+  assert.match(call({ op: 'solution_info', sidecar: '', short: '7', entries: [] }).error, /^\.case\.json ist nicht lesbar: /);
+  assert.match(call({ op: 'solution_plan', sidecar: '', short: '7', entries: [], status: 'Offen', sections: {} }).error, /^\.case\.json ist nicht lesbar: /);
+});
+
 const haveNvim = () => {
   try {
     execFileSync('nvim', ['--version'], { stdio: 'ignore' });
@@ -147,6 +214,7 @@ test('casedesk.nvim at the pin writes the same in Neovim', { skip: !haveNvim() &
         'calendar.use(calendar.from_transitions({ { at = 0, offset = 0 } }, in_.now))',
         'assert(actions.record({ dir = case, short = "7" }, "reply", { at = actions.parse_when("-20m", in_.now) }))',
         'out.sidecar = read(case .. "/.case.json")',
+        'out.solution = read(assert(require("casedesk.solution").create({ dir = case, short = "7" })))',
         'local f = assert(io.open(dir .. "/out.json", "wb")); f:write(vim.json.encode(out)); f:close()',
       ].join('\n'),
     );
@@ -160,6 +228,8 @@ test('casedesk.nvim at the pin writes the same in Neovim', { skip: !haveNvim() &
     sidecar = call({ op: 'route_set', sidecar, short: '7', target: 'PSO' }).text;
     sidecar = call({ op: 'sla_log', sidecar, short: '7', action: 'reply', when: '-20m', now: NOW, zone: ZONE }).text;
     assert.deepEqual(JSON.parse(sidecar), JSON.parse(nvim.sidecar));
+    // `:Case solution` on a case without one, and the form of the page left as it opens
+    assert.equal(call({ op: 'solution_plan', sidecar: SIDECAR, short: '7', entries: [], status: 'Offen', sections: {} }).text, nvim.solution);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

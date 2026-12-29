@@ -1,4 +1,4 @@
--- What the page writes into a case: `:Case new` and `:Case links add` without Neovim. The modules of casedesk.nvim
+-- What the page writes into a case: `:Case new`, `:Case links add`, the upkeep and `:Case solution` without Neovim. The modules of casedesk.nvim
 -- that do it (blueprint, templates, checklist, plan, caselinks) run here as they are, from the sources the build packs
 -- with this file, in an environment of their own: what they read of a disk they get from what the page hands in, what
 -- they write is kept and handed back for the page to write. Loaded once by the door `plugin` (src/casedesk_web.lua), which calls the function it returns.
@@ -637,6 +637,164 @@ local function sla_log(p)
   end)
 end
 
+--- Where a case may hold its solution: the folder of `config.solution_dirname`, the same name with an `s` (the
+--- corpus has both) and a file of `config.solution_filename` beside the other files of the case.
+local function solution_places()
+  local c = config()
+  return { dirs = { c.solution_dirname, c.solution_dirname .. "s" }, file = c.solution_filename }
+end
+
+--- The file a solution is written to, relative to the case folder (`casedesk.solution.path`).
+local function solution_target(solution, dir)
+  return solution.path(dir):sub(#dir + 2)
+end
+
+--- `:Case solution` before it writes: the solution the case has (`exists`, as the page listed it in `entries`; the
+--- core picks among the places), or what the form asks for: the statuses, the one the template starts with and the
+--- sections in the order of the file.
+local function solution_info(p)
+  local solution = env.require("casedesk.solution")
+  local core = require("casedesk.web.similar")
+  local c = config()
+  local dir = open_sidecar(p)
+  -- the headline of the file is made of the sidecar: one that does not read makes no solution
+  local _, err = read_sidecar(dir)
+  if err then
+    return { error = c.meta_filename .. " ist nicht lesbar: " .. tostring(err) }
+  end
+  local name = solution_target(solution, dir)
+  local path, canonical = core.solution_file(p.entries, c.solution_dirname, c.solution_filename)
+  if path then
+    return { name = name, exists = path, canonical = canonical, unconfirmed = core.unconfirmed(path) }
+  end
+  for file, text in pairs(sources.templates) do
+    add_file("casedesk/templates/" .. file, text)
+  end
+  local lines = solution.template_lines({ short = opt(p.short) or "", dir = dir })
+  local sections = {}
+  for _, key in ipairs(solution.SECTIONS) do
+    if key ~= "status" then
+      sections[#sections + 1] = { key = key, label = solution.LABELS[key] }
+    end
+  end
+  return {
+    name = name,
+    statuses = c.solution_statuses,
+    status = solution.parse(table.concat(lines, "\n")).status,
+    status_label = solution.LABELS.status,
+    sections = sections,
+  }
+end
+
+--- The new `Solution/Solution.md` of `:Case solution` (`casedesk.solution.template_lines`: the headline of the case
+--- and the template), with the status chosen and what the form holds under the heading of each section. What comes out
+--- is read back as `:Cases solutions` reads it (`casedesk.solution.parse`): a section that would not be found again
+--- as it was typed (a line in it reads as a heading) is refused at its field (`at`).
+local function solution_plan(p)
+  local solution = env.require("casedesk.solution")
+  local core = require("casedesk.web.similar")
+  local c = config()
+  local dir = open_sidecar(p)
+  -- the headline of the file is made of the sidecar: one that does not read makes no solution
+  local _, err = read_sidecar(dir)
+  if err then
+    return { error = c.meta_filename .. " ist nicht lesbar: " .. tostring(err) }
+  end
+  local taken = core.solution_file(p.entries, c.solution_dirname, c.solution_filename)
+  if taken then
+    return { error = "Der Fall hat schon eine Lösung: " .. taken }
+  end
+  local known = false
+  for _, s in ipairs(c.solution_statuses) do
+    known = known or s == p.status
+  end
+  if not known then
+    return { error = "Status wählen", at = "status" }
+  end
+  local bodies = { status = p.status }
+  local typed = type(p.sections) == "table" and p.sections or {}
+  for _, key in ipairs(solution.SECTIONS) do
+    local text = key ~= "status" and typed[key] or nil
+    if type(text) == "string" then
+      -- empty lines around it and spaces at its end go; the indent of its first line stays (an indented line is
+      -- text or code, never a heading)
+      text = text:gsub("\r", ""):gsub("%s+$", "")
+      while text:match("^[ \t]*\n") do
+        text = text:gsub("^[ \t]*\n", "", 1)
+      end
+      if text ~= "" then
+        bodies[key] = text
+      end
+    end
+  end
+
+  for file, text in pairs(sources.templates) do
+    add_file("casedesk/templates/" .. file, text)
+  end
+  local lines = solution.template_lines({ short = opt(p.short) or "", dir = dir })
+  local key_of = {}
+  for _, key in ipairs(solution.SECTIONS) do
+    key_of["## " .. solution.LABELS[key]] = key
+  end
+  local function is_status(line)
+    for _, s in ipairs(c.solution_statuses) do
+      if vim.trim(line) == s then
+        return true
+      end
+    end
+    return false
+  end
+  local out, placed, i = {}, {}, 1
+  while i <= #lines do
+    local key = key_of[lines[i]]
+    out[#out + 1] = lines[i]
+    i = i + 1
+    if key and bodies[key] then
+      placed[key] = true
+      out[#out + 1] = ""
+      for _, l in ipairs(vim.split(bodies[key], "\n", { plain = true })) do
+        out[#out + 1] = l
+      end
+      -- what the template holds under this heading: empty lines, and the status it starts with; another line stays
+      while i <= #lines and not lines[i]:match("^#+%s") do
+        if not (vim.trim(lines[i]) == "" or (key == "status" and is_status(lines[i]))) then
+          out[#out + 1] = lines[i]
+        end
+        i = i + 1
+      end
+      if i <= #lines then
+        out[#out + 1] = ""
+      end
+    end
+  end
+  for _, key in ipairs(solution.SECTIONS) do
+    if bodies[key] and not placed[key] then
+      return { error = "Die Vorlage hat keinen Abschnitt " .. solution.LABELS[key], at = key }
+    end
+  end
+
+  local text = table.concat(out, "\n") .. "\n"
+  local parsed = solution.parse(text)
+  for _, key in ipairs(solution.SECTIONS) do
+    if key ~= "status" and (parsed.sections[key] or "") ~= vim.trim(bodies[key] or "") then
+      return {
+        error = "Eine Zeile, die wie eine Überschrift beginnt (#, ## … und ein Leerzeichen), liest die Suche als Überschrift: der Abschnitt wäre dort zu Ende. Die Zeile einrücken oder umschreiben.",
+        at = key,
+      }
+    end
+  end
+  if parsed.status ~= p.status then
+    return { error = "Der Status wäre nicht mehr zu lesen", at = "status" }
+  end
+  local empty = {}
+  for _, key in ipairs(solution.SECTIONS) do
+    if not bodies[key] then
+      empty[#empty + 1] = solution.LABELS[key]
+    end
+  end
+  return { name = solution_target(solution, dir), text = text, status = parsed.status, keywords = parsed.keywords, empty = empty }
+end
+
 local ops = {
   links_add = links_add,
   sections = function()
@@ -655,6 +813,9 @@ local ops = {
   product_set = product_set,
   sla_info = sla_info,
   sla_log = sla_log,
+  solution_places = solution_places,
+  solution_info = solution_info,
+  solution_plan = solution_plan,
 }
 
 return function(p, blobs)

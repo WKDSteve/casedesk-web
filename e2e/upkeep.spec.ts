@@ -1,6 +1,7 @@
-// casedesk.html keeping up an invented case in memory (Fall → State.md, SWAT-Stand, Tags, Route, SLA-Aktion): what
+// casedesk.html keeping up an invented case in memory (Fall → State.md, SWAT-Stand, Tags, Route, SLA-Aktion, Lösung): what
 // casedesk.nvim writes, shown first, written on the button, and never over a file that changed meanwhile.
 
+import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
 import { caseRead, fakeCase, pageUrl, violations, watchPage } from './page';
 
@@ -168,4 +169,114 @@ test('SLA action: a pending needs its date, the entry is shown, then written', a
   expect(doc.sla_log).toHaveLength(1);
   expect(doc.last_reply_sent).toBe(doc.sla_log[0].at);
   await clean(page, watch);
+});
+
+const SOLVED = [
+  '# 7 - `Invented` - Solution',
+  '',
+  '<!-- casedesk:solution — Abschnitte bitte behalten: `:Cases solutions` sucht feldweise darüber. -->',
+  '',
+  '## Status',
+  '',
+  'Gelöst',
+  '',
+  '## Problem',
+  '',
+  'The agent does not start.',
+  '',
+  '## Ursache',
+  '',
+  'A policy blocks the logon.',
+  '# not a heading any more',
+  '',
+  '## Lösung',
+  '',
+  '## Verifikation',
+  '',
+  '## Schlagworte',
+  '',
+  'gpo, autologon',
+  '',
+  '## Referenzen',
+  '',
+].join('\n');
+
+const solutionAgain = async (page: Page) => {
+  await page.locator('#menubutton-case').click();
+  await page.getByRole('menuitem', { name: 'Lösung festhalten …' }).click();
+};
+
+test('the solution: the sections of the core as a form, a line that would end a section said at its field, the file shown, then written once', async ({ page }) => {
+  const watch = await open(page, { '.case.json': SIDECAR }, 'Lösung festhalten …');
+  // the form is the core's: its statuses, the one the template starts with, its sections in the order of the file
+  await expect(page.locator('#solution-status option')).toHaveText(['Gelöst', 'Workaround', 'Offen']);
+  await expect(page.locator('#solution-status')).toHaveValue('Offen');
+  await expect(page.locator('#solution-form textarea')).toHaveCount(6);
+  for (const [id, label] of [['status', 'Status'], ['problem', 'Problem'], ['cause', 'Ursache'], ['solution', 'Lösung'], ['verification', 'Verifikation'], ['keywords', 'Schlagworte'], ['references', 'Referenzen']]) {
+    await expect(page.locator(`#solution-${id}`)).toHaveAccessibleName(label);
+  }
+  await expect(page.locator('#solution-keywords')).toHaveAccessibleDescription(/Komma/);
+  for (const scheme of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme: scheme });
+    const { violations: found } = await new AxeBuilder({ page }).include('#dialog').analyze();
+    expect(found.filter((v) => v.impact === 'serious' || v.impact === 'critical').map((v) => `${v.id}: ${v.help}`), `axe on the form, ${scheme}`).toEqual([]);
+  }
+
+  await page.locator('#solution-status').selectOption('Gelöst');
+  await page.locator('#solution-problem').fill('The agent does not start.');
+  await page.locator('#solution-cause').fill('A policy blocks the logon.\n# not a heading any more');
+  await page.locator('#solution-keywords').fill('gpo, autologon');
+  await page.getByRole('button', { name: 'Prüfen …' }).click();
+  // the search would read the line as a heading: said at the field, nothing planned, what was typed stays
+  await expect(page.locator('#solution-cause-error')).toContainText('Überschrift');
+  await expect(page.locator('#solution-cause')).toHaveAttribute('aria-invalid', 'true');
+  await expect(page.locator('#solution-plan')).toHaveCount(0);
+  await expect(page.locator('#solution-problem')).toHaveValue('The agent does not start.');
+
+  await page.locator('#solution-cause').fill('A policy blocks the logon.\n  # not a heading any more');
+  await page.getByRole('button', { name: 'Prüfen …' }).click();
+  await expect(page.locator('#solution-plan')).toContainText('Neu angelegt wird Solution/Solution.md');
+  expect(await page.locator('#solution-plan pre').textContent()).toBe(SOLVED.replace('\n# not', '\n  # not'));
+  expect((await files(page))['Solution/Solution.md']).toBeUndefined();
+
+  // back to the form: what was typed is there again
+  await page.locator('#solution-back').click();
+  await expect(page.locator('#solution-status')).toHaveValue('Gelöst');
+  await expect(page.locator('#solution-keywords')).toHaveValue('gpo, autologon');
+  await page.getByRole('button', { name: 'Prüfen …' }).click();
+  await page.locator('#solution-write').click();
+  await expect(page.locator('#status')).toContainText('Solution/Solution.md geschrieben, Status Gelöst; noch leer: Lösung, Verifikation, Referenzen.');
+  expect((await files(page))['Solution/Solution.md']).toBe(SOLVED.replace('\n# not', '\n  # not'));
+
+  // the case has its solution now: the form does not come again, the file is not touched
+  await solutionAgain(page);
+  await expect(page.locator('#status')).toContainText('Der Fall hat schon eine Lösung: Solution/Solution.md. Die Seite ändert sie nicht.');
+  await expect(page.locator('#solution-form')).toHaveCount(0);
+  expect((await files(page))['Solution/Solution.md']).toBe(SOLVED.replace('\n# not', '\n  # not'));
+  await clean(page, watch);
+});
+
+test('the solution: one in an older place counts, an unconfirmed one is named so, and nothing is written beside it', async ({ page }) => {
+  const watch = await open(page, { '.case.json': SIDECAR, 'solutions/UNCONFIRMED-Reply.md': '# 7\n\n## Lösung\n\nthe old fix\n' }, 'Lösung festhalten …');
+  await expect(page.locator('#status')).toContainText('Der Fall hat schon eine Lösung: solutions/UNCONFIRMED-Reply.md (unbestätigt), nicht unter Solution/Solution.md.');
+  await expect(page.locator('#solution-form')).toHaveCount(0);
+  expect(Object.keys(await files(page)).sort()).toEqual(['.case.json', 'solutions/UNCONFIRMED-Reply.md']);
+  await clean(page, watch);
+});
+
+test('a solution that appeared while the preview was open is not written over', async ({ page }) => {
+  await open(page, { '.case.json': SIDECAR }, 'Lösung festhalten …');
+  await page.locator('#solution-problem').fill('typed here');
+  await page.getByRole('button', { name: 'Prüfen …' }).click();
+  await expect(page.locator('#solution-write')).toBeEnabled();
+  await page.evaluate(async () => {
+    const root = await (window as unknown as { showDirectoryPicker(): Promise<FileSystemDirectoryHandle> }).showDirectoryPicker();
+    const dir = await root.getDirectoryHandle('Solution', { create: true });
+    const w = await (await dir.getFileHandle('Solution.md', { create: true })).createWritable();
+    await w.write('written in Neovim\n');
+    await w.close();
+  });
+  await page.locator('#solution-write').click();
+  await expect(page.locator('#status')).toContainText('hat sich geändert');
+  expect((await files(page))['Solution/Solution.md']).toBe('written in Neovim\n');
 });

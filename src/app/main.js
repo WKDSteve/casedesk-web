@@ -425,7 +425,7 @@ function caseMenu() {
     item('Assets …', () => showAssets('assets'), { disabled: !f, title: 'Alle Ordner und Dateien unter assets/ ansehen' }),
     item('Diagramme …', () => showAssets('diagrams'), { disabled: !f, title: 'Die Zeichnungen unter Research/Diagrams/' }),
     item('Link hinzufügen …', () => showUpkeep('addLink'), { disabled: !f?.handle, title: 'Einen Link mit Zweck in die Links.md eintragen wie :Case links add' }),
-    ...[['State.md aktualisieren …', 'state', 'wie :Case state'], ['SWAT-Stand setzen …', 'swat', 'wie :Case swat state'], ['Tags setzen …', 'tags', 'wie :Case tag'], ['Route setzen …', 'route', 'wie :Case route'], ['Produkt setzen …', 'product', 'wie die Infokarte'], ['SLA-Aktion eintragen …', 'sla', 'wie :Case sla log']].map(([label, action, title]) => item(label, () => showUpkeep(action), { disabled: !f?.handle, title })),
+    ...[['State.md aktualisieren …', 'state', 'wie :Case state'], ['SWAT-Stand setzen …', 'swat', 'wie :Case swat state'], ['Tags setzen …', 'tags', 'wie :Case tag'], ['Route setzen …', 'route', 'wie :Case route'], ['Produkt setzen …', 'product', 'wie die Infokarte'], ['SLA-Aktion eintragen …', 'sla', 'wie :Case sla log'], ['Lösung festhalten …', 'solution', 'wie :Case solution: Solution/Solution.md anlegen']].map(([label, action, title]) => item(label, () => showUpkeep(action), { disabled: !f?.handle, title })),
     item('Referenzen …', () => showRefs(true), { disabled: !f, title: 'Die Links dieses Falls: Links.md mit Zweck, dazu die aus Summary, Replies, Research und Activity Stream' }),
     item('Whiteboard …', () => showBoards(), { disabled: !f, title: `Die Tafeln unter Research/${WHITEBOARD_DIR}/ (Format von tasks-desktop)` }),
     item('Activity Stream …', () => showStream(), {
@@ -2611,7 +2611,7 @@ function lazyView(id, ctx) {
 /** What the page writes into cases (src/app/newcase.js, packed apart): `action` of its VIEW. */
 async function showUpkeep(action) {
   try {
-    const view = await lazyView('newcase', () => ({ h, st, say, door, list, errText, dialog, dialogClean, requestClose, busy, grantAccess, childFolder, childFile, writeWhole, fieldErrors, clearFieldError, loadCases, openCase, searchCases, readFolderAgain, refreshOverview }));
+    const view = await lazyView('newcase', () => ({ h, st, say, door, list, errText, dialog, dialogClean, requestClose, busy, grantAccess, childFolder, childFile, writeWhole, fieldErrors, clearFieldError, loadCases, openCase, searchCases, readFolderAgain, refreshOverview, openCaseFile }));
     await view[action]();
   } catch (e) {
     say('Nicht geöffnet: ' + errText(e));

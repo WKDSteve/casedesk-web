@@ -10,3 +10,35 @@
   white-space: pre-wrap;
   font-size: 0.85em;
 }
+
+/* Fall → Lösung festhalten: a section of the solution is a field of several lines under its name */
+/* a width of its own: the dialog takes the width of what is in it, and a long message under a field would widen it */
+#solution-form {
+  inline-size: min(72ch, 90vw - 34px);
+}
+
+#solution-form textarea {
+  display: block;
+  box-sizing: border-box;
+  inline-size: 100%;
+  margin-block-start: 2px;
+  font: inherit;
+  /* a field is at least 16 px: a browser that zooms into a smaller one does not get the chance */
+  font-size: max(16px, 1em);
+  color: inherit;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 3px 6px;
+}
+
+#solution-form .field-hint {
+  margin: -4px 0 8px;
+  color: var(--dim);
+  font-size: 0.9em;
+}
+
+#solution-plan pre {
+  white-space: pre-wrap;
+  font-size: 0.85em;
+}

@@ -43,11 +43,13 @@ export const NEWCASE_MODULES = [
   'caselinks', 'links', 'worknote',
   // the upkeep of the open case (State.md, SWAT stand, tags, route, SLA log)
   'state_file', 'swats', 'tags', 'meta', 'fs_entry', 'sla/actions',
+  // `:Case solution`: the solution of the open case, written from the template
+  'solution', 'synonyms',
 ].map((m) => `lua/casedesk/${m}.lua`);
 export const NEWCASE_LIB_MODULES = ['lua/lib/lua/strings/patterns.lua'];
 export const TEMPLATE_DIR = 'lua/casedesk/templates/';
-/** The templates of the default blueprint (test/newcase.test.mjs checks that none is missing). */
-export const NEWCASE_TEMPLATES = ['Diagrams', 'JQL', 'KB', 'Links', 'Notes', 'Reply', 'Research', 'SAP', 'SWAT', 'Summary', 'Task', 'Terminologie', 'WorkNote'];
+/** The templates of the default blueprint (test/newcase.test.mjs checks that none is missing), and the one of `:Case solution`. */
+export const NEWCASE_TEMPLATES = ['Diagrams', 'JQL', 'KB', 'Links', 'Notes', 'Reply', 'Research', 'SAP', 'SWAT', 'Solution', 'Summary', 'Task', 'Terminologie', 'WorkNote'];
 
 /**
  * The rules of a case that moves to another state by a copy of its folder (`casedesk.web.lifecycle`): pure, but left
