@@ -441,7 +441,9 @@ while it moves. Nothing is deleted for good: what goes into the trash is taken b
 the times the files were changed (a browser cannot set them): every file of a moved case carries the time of the
 move, so the case rises to the top of the cases touched last. Chrome makes no file of some kinds this way (a
 shortcut, `.lnk` or `.url`, among them): a case that holds one is not moved, the page names the file and the case
-stays where it was.
+stays where it was. One move runs at a time, also across tabs of the page. When a file of the old folder cannot be
+removed after the move was decided (another program holds it open), the page says that the case has moved; *Bereinigen*
+removes the rest later.
 
 After a move the page asks what `:Case close` asks: a case filed away without a solution (casedesk's
 `solution_reminder_states`) may get its solution now or the reason it has none (*Ausgang festhalten …*), and one handed

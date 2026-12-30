@@ -518,4 +518,121 @@ describe('the move of a case folder (spike)', () => {
     await run(disk, await planOf('restore', 'Closed'));
     assert.deepEqual(treeOf(disk.root), { ...under('Closed'), [`${AREA}/_Papierkorb/Closed/`]: '', ...OTHER });
   });
+
+  /** A door that holds the answer of one `next` back until `release` is called: a run that looked, then got slow. */
+  function slowNext() {
+    let release;
+    let looked;
+    const held = new Promise((r) => (release = r));
+    const seen = new Promise((r) => (looked = r));
+    const slow = async (method, params) => {
+      const answer = await door(method, params);
+      if (params.op === 'next') {
+        looked();
+        await held;
+      }
+      return answer;
+    };
+    return { door: slow, release, seen };
+  }
+
+  test('a second run of the same case is refused while one is at work: it neither copies nor cleans up', async () => {
+    const plan = await planOf('Closed');
+    const disk = diskOf(under('Open'));
+    const slow = slowNext();
+    const first = moveCase({ root: new DirHandle(disk, disk.root), plan, name: '300001', door: slow.door, now: 'now' });
+    await slow.seen;
+    await assert.rejects(run(disk, plan), (e) => e instanceof MoveStopped && /another move is running/.test(e.message));
+    await assert.rejects(settle(disk, plan), (e) => e instanceof MoveStopped && /another move is running/.test(e.message));
+    assert.equal(disk.writes, 0);
+    slow.release();
+    assert.deepEqual(await first, { moved: true, files: 6 });
+    // and the next one is free to run again
+    assert.deepEqual(await settle(disk, plan), { step: 'none', where: 'to' });
+  });
+
+  test('a run that looked before the move was decided never removes the copy that is the case by now', async () => {
+    const plan = await planOf('Closed');
+    const mark = async (role) => (await door('case_move', { op: 'mark', role, from: plan.from, to: plan.to, at: 'now' })).text;
+    const disk = diskOf({ ...under('Open', { ...CASE, [MARK_OUT]: await mark('outgoing') }), ...under('Closed', { ...CASE, [MARK_IN]: await mark('incoming') }) });
+    const slow = slowNext();
+    const late = settleCaseMove({ root: new DirHandle(disk, disk.root), plan, name: '300001', door: slow.door });
+    await slow.seen;
+    // somebody else (another browser, another machine on a synced folder) decides and removes part of the original
+    folderOf(disk, 'Closed').delete(MARK_IN);
+    folderOf(disk, 'Open').delete('Notes.md');
+    slow.release();
+    await assert.rejects(late, (e) => e instanceof MoveStopped && /decided meanwhile/.test(e.message));
+    assert.deepEqual(folderOn(disk, plan, 'to'), CASE);
+  });
+
+  test('a copy that is gone just before the decision: the original is not removed', async () => {
+    const plan = await planOf('Closed');
+    const disk = diskOf(under('Open'));
+    const onStep = (step) => {
+      if (step === 'remove') disk.root.get('Cases').get('SAP_Support').get('Cases').get('Closed').delete('300001');
+    };
+    await assert.rejects(moveCase({ root: new DirHandle(disk, disk.root), plan, name: '300001', door, now: 'now', onStep }), (e) => e instanceof MoveStopped && /the copy is not there/.test(e.message));
+    const { [MARK_OUT]: _out, ...rest } = folderOn(disk, plan, 'from');
+    assert.deepEqual(rest, CASE);
+  });
+
+  test('a file of the original that another program holds: the case is moved, and the error says that it was', async () => {
+    const plan = await planOf('Closed');
+    const disk = diskOf(under('Open'));
+    const root = new DirHandle(disk, disk.root);
+    const { removeEntry } = DirHandle.prototype;
+    DirHandle.prototype.removeEntry = async function (name, options) {
+      if (this.path.endsWith('Open/300001/assets') && name === 'app.log') throw Object.assign(new Error('the file is held open'), { name: 'NoModificationAllowedError' });
+      return removeEntry.call(this, name, options);
+    };
+    try {
+      const held = (e) => e.name === 'NoModificationAllowedError' && e.decided === true;
+      await assert.rejects(moveCase({ root, plan, name: '300001', door, now: 'now' }), held);
+      assert.deepEqual(folderOn(disk, plan, 'to'), CASE);
+      assert.equal((await caseOn(disk, plan)).where, 'to');
+      await assert.rejects(settle(disk, plan), held);
+    } finally {
+      DirHandle.prototype.removeEntry = removeEntry;
+    }
+    assert.deepEqual(await settle(disk, plan), { step: 'finish', where: 'to' });
+    assert.deepEqual(treeOf(disk.root), { ...under('Closed'), [`${AREA}/Open/`]: '' });
+  });
+
+  const otherFolder = (disk) => disk.root.get('Cases').get('SAP_Support').get('Cases').get('Closed').get('300001');
+
+  test('a copy that lost a file after it was compared is not taken: the original stays whole, the copy goes', async () => {
+    const plan = await planOf('Closed');
+    const disk = diskOf(under('Open'));
+    const onStep = (step) => {
+      if (step === 'remove') otherFolder(disk).delete('Notes.md');
+    };
+    await assert.rejects(moveCase({ root: new DirHandle(disk, disk.root), plan, name: '300001', door, now: 'now', onStep }), (e) => e instanceof MoveStopped && /copy does not hold/.test(e.message));
+    assert.deepEqual(treeOf(disk.root), { ...under('Open'), [`${AREA}/Closed/`]: '' });
+  });
+
+  test('settling takes no copy that lost a file while it was compared', async () => {
+    const plan = await planOf('Closed');
+    const mark = async (role) => (await door('case_move', { op: 'mark', role, from: plan.from, to: plan.to, at: 'now' })).text;
+    const disk = diskOf({ ...under('Open', { ...CASE, [MARK_OUT]: await mark('outgoing') }), ...under('Closed', { ...CASE, [MARK_IN]: await mark('incoming') }) });
+    let reads = 0;
+    disk.onRead = (path) => {
+      // the third look at the last file of the original comes after the bytes were compared
+      if (path.endsWith('Open/300001/assets/app.log') && (reads += 1) === 3) otherFolder(disk).delete('Notes.md');
+    };
+    assert.deepEqual(await settle(disk, plan), { step: 'drop_new', where: 'from' });
+    assert.deepEqual(treeOf(disk.root), { ...under('Open'), [`${AREA}/Closed/`]: '' });
+  });
+
+  test('a move that was decided elsewhere is called that, not a copy that is gone', async () => {
+    const plan = await planOf('Closed');
+    const disk = diskOf(under('Open'));
+    const onStep = (step) => {
+      if (step === 'remove') otherFolder(disk).delete(MARK_IN);
+    };
+    await assert.rejects(moveCase({ root: new DirHandle(disk, disk.root), plan, name: '300001', door, now: 'now', onStep }), (e) => e instanceof MoveStopped && /decided meanwhile/.test(e.message));
+    assert.deepEqual(folderOn(disk, plan, 'to'), CASE);
+    const { [MARK_OUT]: _out, ...rest } = folderOn(disk, plan, 'from');
+    assert.deepEqual(rest, CASE);
+  });
 });

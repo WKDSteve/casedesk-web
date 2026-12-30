@@ -260,7 +260,10 @@ test('later is an answer: the case stays as it is, and the trash asks nothing', 
   await fileMenu(page, 'Fall verschieben …');
   await page.locator('#move-case').getByLabel('Solved').check();
   await page.locator('#move-go').click();
+  // the question comes once the move is over: only then is there a state to compare with
+  await expect(page.locator('#outcome-later')).toBeVisible();
   const before = (await files(page))[`${CS}/Solved/77/.case.json`];
+  expect(before).toBeDefined();
   await page.locator('#outcome-later').click();
   await expect(page.locator('#dialog')).not.toBeVisible();
   expect((await files(page))[`${CS}/Solved/77/.case.json`]).toBe(before);
@@ -271,5 +274,22 @@ test('later is an answer: the case stays as it is, and the trash asks nothing', 
   await page.locator('#move-go').click();
   await expect(page.locator('#recent-cases .link', { hasText: '77' })).toHaveCount(0);
   await expect(page.locator('#dialog')).not.toBeVisible();
+  await clean(page, watch);
+});
+
+test('a move that runs in another tab holds this one off; nothing is written', async ({ page, context }) => {
+  const watch = await start(page, REPO);
+  await page.locator('#recent-cases .link', { hasText: '77' }).click();
+  await caseRead(page);
+  // the lock a second tab of the page holds while it moves a case: tabs of a file:// page share it
+  const other = await context.newPage();
+  await other.goto(pageUrl('casedesk.html'));
+  await other.evaluate(() => new Promise<void>((held) => void navigator.locks.request('casedesk-case-move', () => (held(), new Promise(() => {})))));
+  await fileMenu(page, 'Fall verschieben …');
+  await page.locator('#move-case').getByLabel('Solved').check();
+  await page.locator('#move-go').click();
+  await expect(page.locator('#move-error')).toContainText('Ein anderer Umzug läuft gerade');
+  expect(Object.keys(await files(page)).sort()).toEqual(Object.keys(REPO).sort());
+  await page.locator('#move-cancel').click();
   await clean(page, watch);
 });
