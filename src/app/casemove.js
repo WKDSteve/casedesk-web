@@ -11,7 +11,7 @@
 // `next`), never this file: the original until step 4, the copy after it, at every moment exactly one. A move that
 // stopped anywhere (the tab closed, the drive gone, an error) is settled by `settleCaseMove`: before step 3 the copy
 // is thrown away, between step 3 and 4 the deciding step is taken (the copy was checked), after it the rest of the
-// original goes.
+// original goes. One run at a time: two over the same folders would undo each other's work.
 
 /* global CASEMOVE_CSS, CASEMOVE_LUA, CASEMOVE_RULES, h, st, say, door, list, errText, dialog, grantAccess, loadCases, openCase, searchCases, goStart, trashName, afterMove */
 
@@ -20,6 +20,28 @@ const CHUNK = 4 * 1024 * 1024;
 
 /** A move that the rules stop: nothing was changed by the call that throws it (but what `settle` had to tidy). */
 export class MoveStopped extends Error {}
+
+/** A run is at work in this page. */
+let running = false;
+
+/**
+ * Run `fn` as the only move of the page, or refuse. The flag holds within the page; the Web Lock, where the browser has
+ * one, holds across its other tabs.
+ */
+async function alone(fn) {
+  const busy = () => new MoveStopped('another move is running');
+  if (running) throw busy();
+  running = true;
+  try {
+    if (!globalThis.navigator?.locks) return await fn();
+    return await navigator.locks.request('casedesk-case-move', { ifAvailable: true }, (lock) => {
+      if (!lock) throw busy();
+      return fn();
+    });
+  } finally {
+    running = false;
+  }
+}
 
 /** The folder at `parts` below `root`, made when `create`; null when it is not there. */
 async function dirAt(root, parts, create = false) {
@@ -149,6 +171,8 @@ async function removeMarked(parent, name, mark) {
   const dir = await childDir(parent, name);
   if (!dir) return;
   const inside = await names(dir);
+  // a folder with files and no mark is not a copy any more but the case
+  if (inside.length && !inside.includes(mark)) throw new MoveStopped('the move was decided meanwhile');
   for (const n of inside) if (n !== mark) await dir.removeEntry(n, { recursive: true });
   if (inside.includes(mark)) await dir.removeEntry(mark);
   await parent.removeEntry(name);
@@ -226,12 +250,30 @@ async function dropFile(dir, name) {
 }
 
 /**
+ * Before the deciding step: stops when the copy is gone or has lost its mark (decided by somebody else), and answers
+ * whether it still is what `listed` saw before the bytes were compared.
+ */
+async function copyStands(toDir, name, plan, listed) {
+  const copy = await childDir(toDir, name);
+  const inside = copy ? await names(copy) : [];
+  if (!inside.length) throw new MoveStopped('the copy is not there any more');
+  if (!inside.includes(plan.mark_in)) throw new MoveStopped('the move was decided meanwhile');
+  return sameList(keyOf(listed), keyOf(await filesOf(copy, [plan.mark_in, plan.mark_out])));
+}
+
+/**
  * The deciding step and what follows it: the mark of the copy goes (the copy is the case), then of the original what
- * `gone` allows. Answers the paths of the original that stayed.
+ * `gone` allows. Answers the paths of the original that stayed. An error after the deciding step (a file another
+ * program holds open) carries `decided`: the case is at the new place all the same.
  */
 async function finish(fromDir, toDir, name, plan, gone) {
   await dropFile(await childDir(toDir, name), plan.mark_in);
-  return removeOriginal(fromDir, name, plan.mark_out, gone);
+  try {
+    return await removeOriginal(fromDir, name, plan.mark_out, gone);
+  } catch (e) {
+    e.decided = true;
+    throw e;
+  }
 }
 
 /** The copy of a move that is not taken goes, and the mark of the original with it: the case stays where it was. */
@@ -263,7 +305,11 @@ async function dropEmpty(parent, name) {
  * move was decided only those files go that the copy holds byte for byte: what was changed or added there since stays
  * beside its mark, and `left` names it (nothing is deleted in doubt).
  */
-export async function settleCaseMove({ root, plan, name, door }) {
+export function settleCaseMove(run) {
+  return alone(() => settleNow(run));
+}
+
+async function settleNow({ root, plan, name, door }) {
   const at = await look(root, plan, name, door);
   const marks = [plan.mark_in, plan.mark_out];
   if (at.step === 'drop_new') {
@@ -278,9 +324,10 @@ export async function settleCaseMove({ root, plan, name, door }) {
       // not decided yet, and the original may have been worked on since (Neovim does not know the marks): the copy
       // is taken only if it still is the case, and the case was not written while the two were compared
       const before = await filesOf(from, marks);
+      const made = await filesOf(copy, marks);
       const why = await differs(from, copy, marks);
       const after = await filesOf(from, marks);
-      if (why || !sameList(keyOf(before), keyOf(after))) {
+      if (why || !sameList(keyOf(before), keyOf(after)) || !(await copyStands(at.toDir, name, plan, made))) {
         await dropCopy(at.fromDir, at.toDir, name, plan);
         return { step: 'drop_new', where: 'from' };
       }
@@ -311,8 +358,12 @@ export async function settleCaseMove({ root, plan, name, door }) {
  * where it was. `now` is the time for the marks (ISO), `onStep` hears `copy`, `check`, `decide`, `remove`. `left` in
  * the answer names files of the original that were written after the last look and so were not removed.
  */
-export async function moveCase({ root, plan, name, door, now, onStep = () => {} }) {
-  const settled = await settleCaseMove({ root, plan, name, door });
+export function moveCase(run) {
+  return alone(() => moveNow(run));
+}
+
+async function moveNow({ root, plan, name, door, now, onStep = () => {} }) {
+  const settled = await settleNow({ root, plan, name, door });
   if (settled.where === 'to') return { moved: settled.step === 'finish', files: 0, ...(settled.left ? { left: settled.left } : {}) };
   if (settled.where === null) throw new MoveStopped(settled.why ?? 'the case cannot be moved');
   const from = await childDir(await dirAt(root, plan.from), name);
@@ -341,6 +392,8 @@ export async function moveCase({ root, plan, name, door, now, onStep = () => {} 
   onStep('check');
   const after = await filesOf(from, marks);
   if (!sameList(keyOf(before), keyOf(after))) await giveUp('the case changed while it was copied');
+  // the copy as it is compared now: the deciding step is taken only while it still is that
+  const made = await filesOf(copy, marks);
   const why = await differs(from, copy, marks);
   if (why) await giveUp(why);
 
@@ -356,6 +409,10 @@ export async function moveCase({ root, plan, name, door, now, onStep = () => {} 
 
   // the deciding step (the mark of the copy goes), then of the original what still is as it was listed
   onStep('remove');
+  if (!(await copyStands(toDir, name, plan, made))) {
+    await dropCopy(await dirAt(root, plan.from), toDir, name, plan);
+    throw new MoveStopped('the copy does not hold what the case holds');
+  }
   const left = await finish(await dirAt(root, plan.from), toDir, name, plan, asListed(last));
   if (left.length) return { moved: true, files: after.length, left };
   return { moved: true, files: after.length };
@@ -380,6 +437,9 @@ const STEPS = {
 /** Why a move was stopped, for a person (the rules and this file say it in English). */
 const WHY = [
   [/does not make the file (.+)$/, 'Chrome legt eine Datei dieser Art nicht an (etwa eine Verknüpfung, .lnk oder .url): $1. Die Kopie wurde verworfen, der Fall liegt unverändert am alten Ort. Ohne diese Datei lässt er sich verschieben.'],
+  [/another move is running/, 'Ein anderer Umzug läuft gerade (auch in einem zweiten Tab). Bitte warten, bis er fertig ist.'],
+  [/decided meanwhile/, 'Der Umzug wurde inzwischen an anderer Stelle entschieden. Es wurde nichts entfernt; „Papierkorb und Umzüge“ zeigt den Stand.'],
+  [/copy is not there/, 'Die Kopie ist verschwunden, bevor der Umzug entschieden war. Der Fall liegt unverändert am alten Ort.'],
   [/changed while/, 'Der Fall wurde während des Umzugs geändert. Er liegt unverändert am alten Ort; bitte noch einmal versuchen, wenn niemand mehr daran schreibt.'],
   [/copy (does not hold|of .* is not the file)/, 'Die Kopie stimmt nicht mit dem Original überein. Sie wurde verworfen, der Fall liegt unverändert am alten Ort.'],
   [/in both folders/, 'Den Fall gibt es an beiden Orten. Das räumt die Seite nicht selbst auf: bitte die zwei Ordner von Hand vergleichen.'],
@@ -398,6 +458,9 @@ const leftText = (left) => (list(left).length ? ` Nicht entfernt, weil seit dem 
 
 const closeDialog = () => document.getElementById('dialog').close();
 const pathText = (parts, name) => `${[...list(parts), name].join('/')}/`;
+
+/** What to say when the move was decided and the old folder could not be removed whole. */
+const heldText = (plan, short, e) => `Fall ${short} liegt jetzt unter ${pathText(plan.to, short)}. Der alte Ordner ließ sich nicht ganz entfernen (${errText(e)}): „Papierkorb und Umzüge“ räumt den Rest ab, sobald keine Datei mehr offen ist.`;
 
 /** Writing below the work repo, asked inside a click (Chrome grants it only there). */
 async function mayWrite() {
@@ -449,16 +512,21 @@ async function ask() {
         moving = true;
         go.disabled = cancel.disabled = choice.disabled = true;
         bar.hidden = false;
-        try {
-          const plan = await rules('case_move', { op: 'plan', area: c.area, state: c.state, short: c.short, to });
-          const r = await moveCase({ root: st.work.handle, plan, name: c.short, door: rules, now: new Date().toISOString(), onStep: (s) => (status.textContent = STEPS[s] ?? s) });
+        let plan;
+        /** The case is at its new place: show it there, say so, ask what `:Case close` asks. */
+        const moved = async (text) => {
           moving = false;
           closeDialog();
           await shown(c, to !== 'trash');
-          say(`Fall ${c.short} liegt jetzt unter ${pathText(plan.to, c.short)}${r.files ? ` (${r.files} Dateien kopiert und verglichen)` : ''}.${leftText(r.left)}`);
-          // what `:Case close` asks next: the solution or why there is none, and to whom a case went
+          say(text);
           if (to !== 'trash') await afterMove(to);
+        };
+        try {
+          plan = await rules('case_move', { op: 'plan', area: c.area, state: c.state, short: c.short, to });
+          const r = await moveCase({ root: st.work.handle, plan, name: c.short, door: rules, now: new Date().toISOString(), onStep: (s) => (status.textContent = STEPS[s] ?? s) });
+          await moved(`Fall ${c.short} liegt jetzt unter ${pathText(plan.to, c.short)}${r.files ? ` (${r.files} Dateien kopiert und verglichen)` : ''}.${leftText(r.left)}`);
         } catch (e) {
+          if (e?.decided) return moved(heldText(plan, c.short, e));
           moving = false;
           go.disabled = cancel.disabled = choice.disabled = false;
           bar.hidden = true;
@@ -544,7 +612,7 @@ async function showMoves() {
   const allowed = Boolean(st.settings.caseMove);
   const found = await findMoves();
   const error = h('p', { id: 'moves-error', class: 'field-error', role: 'alert' });
-  const act = (label, id, fn) => {
+  const act = (label, id, move, fn) => {
     // the button by name: after the first await an event has no currentTarget any more
     const button = h(
       'button',
@@ -557,13 +625,16 @@ async function showMoves() {
           if (!st.settings.caseMove) return;
           if (!(await mayWrite())) return void (error.textContent = 'Kein Schreibrecht für das Arbeits-Repo: Chrome hat es nicht erlaubt.');
           button.disabled = true;
-          try {
-            const text = await fn();
+          const reread = async (text) => {
             st.cases = null;
             await loadCases();
             await showMoves();
             say(text);
+          };
+          try {
+            await reread(await fn());
           } catch (e) {
+            if (e?.decided) return reread(heldText(move.plan, move.short, e));
             button.disabled = false;
             error.textContent = `Nicht fertig geworden. ${whyText(e)}`;
           }
@@ -581,7 +652,7 @@ async function showMoves() {
       m.plan ? h('span', { class: 'dim' }, ' · Umzug ', h('span', { translate: 'no' }, `${pathText(m.plan.from, m.short)} → ${pathText(m.plan.to, m.short)}`)) : null,
       ' ',
       m.plan
-        ? act('Bereinigen', `moves-settle-${i}`, async () => {
+        ? act('Bereinigen', `moves-settle-${i}`, m, async () => {
             const r = await settleCaseMove({ root: st.work.handle, plan: m.plan, name: m.short, door: rules });
             if (!r.where) throw new MoveStopped(r.why ?? 'nothing to move');
             return `Fall ${m.short} liegt ganz unter ${pathText(r.where === 'to' ? m.plan.to : m.plan.from, m.short)}${leftText(r.left)}`;
@@ -596,7 +667,7 @@ async function showMoves() {
       h('span', { translate: 'no' }, `${t.area} ${t.short}`),
       h('span', { class: 'dim' }, ' · war ', h('span', { translate: 'no' }, t.state)),
       ' ',
-      act('Zurückholen', `moves-restore-${i}`, async () => {
+      act('Zurückholen', `moves-restore-${i}`, t, async () => {
         const r = await moveCase({ root: st.work.handle, plan: t.plan, name: t.short, door: rules, now: new Date().toISOString() });
         return `Fall ${t.short} liegt wieder unter ${pathText(t.plan.to, t.short)}${leftText(r.left)}`;
       }),
