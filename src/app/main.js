@@ -399,6 +399,7 @@ function fileMenu() {
   out.push(item('Suchen …', () => showSearch(), { disabled: !st.cases, title: 'Über alle Fälle: Felder, liegengebliebene, Volltext' }));
   out.push(item('Referenzen …', () => showRefs(), { disabled: !st.cases, title: 'Die Links aller Fälle nach Ziel, Art, Fundort und Fall' }));
   out.push(item('Wissen …', () => showKnowledge(), { disabled: !st.work, title: 'Workflow, Terminologie, MyDomains und Notes des Arbeits-Repos' }));
+  out.push(item('Nachschlagen …', () => showLookup(), { disabled: pickerSupport(window) !== 'ok', title: 'Befehle von casedesk.nvim, Cheat Sheets und Workflows aus gewählten Ordnern' }));
   const recent = st.recentList ?? [];
   if (recent.length) {
     out.push(sep(), note('Zuletzt benutzt'));
@@ -3024,6 +3025,16 @@ async function showKnowledge(opts = {}) {
     await view.show(opts);
   } catch (e) {
     say(`Wissen: ${errText(e)}`);
+  }
+}
+
+/** The view Nachschlagen (src/app/lookup.js, packed apart): commands, cheat sheets and workflows from picked folders. */
+async function showLookup(opts = {}) {
+  try {
+    const view = await lazyView('lookup', () => ({ h, nt, num, $, st, door, say, size, errText, goStart, grantAccess, closeLog, navCommit, dropPreview, shownView, renderSidebar, renderStatus, childFile, childFolder, listTree, busy, docNodes, mdSwitch, pickFolder, permissionOf, displayName }));
+    await view.show(opts);
+  } catch (e) {
+    say(`Nachschlagen: ${errText(e)}`);
   }
 }
 
@@ -7017,7 +7028,7 @@ let navPending = null;
 /** Make the view on show the entry of the history: a new entry, or the same view drawn again in its place. */
 function navCommit(view, extra = {}, { replace = false } = {}) {
   const f = st.folder;
-  const caseBound = view !== 'start' && view !== 'area' && view !== 'numbers' && view !== 'time' && view !== 'reports' && view !== 'search' && view !== 'refs' && view !== 'knowledge';
+  const caseBound = view !== 'start' && view !== 'area' && view !== 'numbers' && view !== 'time' && view !== 'reports' && view !== 'search' && view !== 'refs' && view !== 'knowledge' && view !== 'lookup';
   const raw = { cd: NAV_VERSION, view, ...extra };
   if (caseBound && f) Object.assign(raw, { folder: f.id ?? null, token: f.token ?? null, ident: f.case ?? null });
   const state = readNavState(raw) ?? { cd: NAV_VERSION, view: 'start' };
@@ -7081,6 +7092,7 @@ async function restoreNow(state, my) {
     if (state.view === 'search') return st.cases ? showSearch() : goStart();
     if (state.view === 'refs') return st.cases ? showRefs() : goStart();
     if (state.view === 'knowledge') return showKnowledge({ ask: false, file: state.file });
+    if (state.view === 'lookup') return showLookup();
     if (state.view === 'numbers') return showNumbers({ kind: state.kind, anchor: state.anchor, until: state.until });
     if (state.view === 'time') return showTime({ kind: state.kind, anchor: state.anchor, until: state.until });
     if (state.view === 'reports') return showReports({ year: state.year, month: state.month });

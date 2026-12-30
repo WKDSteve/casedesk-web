@@ -1,0 +1,57 @@
+/* The view Nachschlagen (src/app/lookup.js): packed with it into the part `view-lookup`. */
+
+.lookup {
+  padding: 24px 32px;
+  overflow-wrap: anywhere;
+}
+
+.lookup h1 {
+  font-size: 20px;
+  margin: 0 0 8px;
+}
+
+.lookup h2 {
+  font-size: 15px;
+  margin: 20px 0 6px;
+}
+
+.lookup form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 12px 0;
+}
+
+.lookup input[type='search'] {
+  flex: 1 1 16rem;
+}
+
+.lookup-sources,
+.lookup-commands {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.lookup-sources li,
+.lookup-command {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 0;
+}
+
+.lookup-command p {
+  flex: 1 1 100%;
+  margin: 0;
+}
+
+.lookup-piece {
+  padding: 4px 0;
+}
+
+.lookup-piece summary {
+  cursor: pointer;
+}
