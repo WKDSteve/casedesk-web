@@ -2358,6 +2358,24 @@ async function readMeta(dir, name) {
   }
 }
 
+/**
+ * What the door needs to know of a case folder with the mark of a given-up original: the mark's text and the names in
+ * the trash folder of the same case. Nothing when one of them cannot be read.
+ */
+async function readMove(root, layout, f) {
+  try {
+    const mark = await childFile(f.handle, layout.mark_out);
+    let dir = await areaFolder(root, list(layout.areas).find((a) => a.name === f.area));
+    for (const part of [await trashName(), f.state, f.name]) dir = dir && (await childFolder(dir, part));
+    if (!mark || !dir) return {};
+    const bin = [];
+    for await (const h of dir.values()) bin.push(h.name);
+    return { out: await (await mark.getFile()).text(), bin };
+  } catch {
+    return {};
+  }
+}
+
 /** The reading of the cases that runs while `st.casesBusy` is set. */
 let casesRead = null;
 
@@ -2399,7 +2417,11 @@ async function readCases() {
       const read = await inPool(
         todo,
         CASE_READERS,
-        async (f) => ({ meta: await readMeta(f.handle, layout.meta), files: await fileTimes(f.handle) }),
+        async (f) => {
+          const files = await fileTimes(f.handle);
+          const moved = files.some(([path]) => path === layout.mark_out) ? await readMove(w.handle, layout, f) : {};
+          return { meta: await readMeta(f.handle, layout.meta), files, ...moved };
+        },
         (done) => {
           st.casesBusy.done = done;
           renderCasesProgress();
@@ -2411,7 +2433,7 @@ async function readCases() {
       const params = todo.map((f, i) => {
         let meta = null;
         if (read[i].meta) meta = blobs.push(read[i].meta);
-        return { area: f.area, state: f.state, name: f.name, meta, files: read[i].files };
+        return { area: f.area, state: f.state, name: f.name, meta, files: read[i].files, out: read[i].out, bin: read[i].bin };
       });
       const answer = await door('cases', { found: params }, blobs);
       // another work repo chosen (or this one forgotten) while these were read: their cases are not the ones wanted

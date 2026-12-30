@@ -293,3 +293,29 @@ test('a move that runs in another tab holds this one off; nothing is written', a
   await page.locator('#move-cancel').click();
   await clean(page, watch);
 });
+
+test('a file held open after the decision: the page says the case has moved, not that it has not', async ({ page }) => {
+  const watch = await start(page, REPO);
+  await page.locator('#recent-cases .link', { hasText: '77' }).click();
+  await caseRead(page);
+  await fileMenu(page, 'Fall verschieben …');
+  await page.evaluate(async () => {
+    const root = await (window as unknown as { showDirectoryPicker(): Promise<object> }).showDirectoryPicker();
+    const proto = Object.getPrototypeOf(root) as { removeEntry(name: string, o?: { recursive?: boolean }): Promise<void> };
+    const remove = proto.removeEntry;
+    proto.removeEntry = async function (name: string, o?: { recursive?: boolean }) {
+      if (name === 'trace.log') throw new DOMException('held open', 'NoModificationAllowedError');
+      return remove.call(this, name, o);
+    };
+  });
+  await page.locator('#move-case').getByLabel(/Papierkorb/).check();
+  await page.locator('#move-go').click();
+  await expect(page.locator('#dialog')).not.toBeVisible();
+  await expect(page.locator('#status')).toContainText(`Fall 77 liegt jetzt unter ${CS}/_Papierkorb/Open/77/`);
+  await expect(page.locator('#status')).toContainText('ließ sich nicht ganz entfernen');
+  expect(inside(await files(page), `${CS}/_Papierkorb/Open/77`)).toEqual(names);
+  // the rest under Open is not the case any more: it is in no list, and the start page names the move
+  await expect(page.locator('#recent-cases .link', { hasText: '77' })).toHaveCount(0);
+  await expect(page.locator('#moving-notice')).toBeVisible();
+  await clean(page, watch);
+});

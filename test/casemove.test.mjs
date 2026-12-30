@@ -599,6 +599,37 @@ describe('the move of a case folder (spike)', () => {
     assert.deepEqual(treeOf(disk.root), { ...under('Closed'), [`${AREA}/Open/`]: '' });
   });
 
+  test('what a move into the trash left behind is no case in the list; anything less certain stays one', async () => {
+    const mark = async (to) => (await door('case_move', { op: 'mark', role: 'outgoing', from: (await planOf('trash')).from, to: (await planOf(to)).to, at: 'now' })).text;
+    const listed = (extra) => {
+      const found = [{ area: 'SAP', state: 'Open', name: '300001', files: [['.casedesk-outgoing.json', 1], ['late.md', 2]], ...extra }];
+      const r = engine.call('cases', JSON.stringify({ params: { found } }), []);
+      const doc = JSON.parse(r.text);
+      return [doc.areas.reduce((n, a) => n + a.count, 0), doc.moving];
+    };
+    const out = await mark('trash');
+    assert.deepEqual(listed({ out, bin: ['.case.json', 'Notes.md'] }), [0, 1]);
+    // no case in the trash, a copy there that was not decided, a mark that names another target, a broken one
+    for (const extra of [{}, { out }, { out, bin: [] }, { out, bin: [MARK_IN, 'Notes.md'] }, { out: await mark('Closed'), bin: ['Notes.md'] }, { out: '{', bin: ['Notes.md'] }]) {
+      assert.deepEqual(listed(extra), [1, 0], JSON.stringify(extra));
+    }
+  });
+
+  test('a copy that is gone while a stopped move is settled: the original is not removed', async () => {
+    const plan = await planOf('Closed');
+    const mark = async (role) => (await door('case_move', { op: 'mark', role, from: plan.from, to: plan.to, at: 'now' })).text;
+    const disk = diskOf({ ...under('Open', { ...CASE, [MARK_OUT]: await mark('outgoing') }), ...under('Closed', { ...CASE, [MARK_IN]: await mark('incoming') }) });
+    let reads = 0;
+    disk.onRead = (path) => {
+      // the last file of the original is read three times: listed, compared, listed again
+      if (!path.endsWith('Open/300001/assets/app.log') || (reads += 1) !== 3) return;
+      disk.root.get('Cases').get('SAP_Support').get('Cases').get('Closed').delete('300001');
+    };
+    await assert.rejects(settle(disk, plan), (e) => e instanceof MoveStopped && /the copy is not there/.test(e.message));
+    const { [MARK_OUT]: _out, ...rest } = folderOn(disk, plan, 'from');
+    assert.deepEqual(rest, CASE);
+  });
+
   const otherFolder = (disk) => disk.root.get('Cases').get('SAP_Support').get('Cases').get('Closed').get('300001');
 
   test('a copy that lost a file after it was compared is not taken: the original stays whole, the copy goes', async () => {
