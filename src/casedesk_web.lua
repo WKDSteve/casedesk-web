@@ -1184,6 +1184,7 @@ local function case_layout()
     schema = M.SCHEMA,
     areas = cases.areas(),
     meta = cases.META,
+    mark_out = cases.MOVE_OUT,
     recent = cases.RECENT,
   }
 end
@@ -1826,7 +1827,8 @@ end
 --- What the page found below the root of the work repo, as cases: each area by state, and the ones
 --- touched last (`:Cases recent`). A sidecar comes as a blob (its bytes, read as a log is read); one
 --- that is no text shows nothing.
----@param p table  `{ found = { { area, state, name, meta? = blob, files? = { { path, ms } } } }, n? }`
+---@param p table  `{ found = { { area, state, name, meta? = blob, files? = { { path, ms } }, out?, bin? } }, n? }`; `out` is
+---  the text of the mark of a given-up original, `bin` the names in the trash folder of the same case and state
 ---@param blobs string[]
 ---@return table
 local function cases_of(p, blobs)
@@ -1837,7 +1839,33 @@ local function cases_of(p, blobs)
   if n ~= nil and (type(n) ~= "number" or n < 0) then
     bad("params.n must be a number of cases")
   end
-  local found = {}
+  local cases = require("casedesk.web.cases")
+  local trash = require("casedesk.web.files").TRASH
+
+  --- Whether `f` is what a decided move into the trash of its area left behind: its mark names that folder, and the
+  --- case stands there (not an undecided copy). The list does not read the trash, so `scan` cannot see this itself.
+  local function left_by_trash_move(f)
+    if type(f.bin) ~= "table" or #f.bin == 0 or type(f.out) ~= "string" then
+      return false
+    end
+    for _, name in ipairs(f.bin) do
+      if name == cases.MOVE_IN then
+        return false
+      end
+    end
+    local ok, mark = pcall(vim.json.decode, f.out)
+    if
+      not ok
+      or type(mark) ~= "table"
+      or mark.role ~= "outgoing"
+      or type(mark.to) ~= "table"
+    then
+      return false
+    end
+    return mark.to[#mark.to - 1] == trash and mark.to[#mark.to] == f.state
+  end
+
+  local found, left = {}, 0
   for i, f in ipairs(p.found) do
     if type(f) ~= "table" then
       bad(("found[%d] must be { area, state, name }"):format(i))
@@ -1846,15 +1874,19 @@ local function cases_of(p, blobs)
     if f.meta ~= nil and f.meta ~= vim.NIL then
       meta = blob(blobs, f.meta, "found[" .. i .. "].meta", true)
     end
-    found[i] = {
-      area = f.area,
-      state = f.state,
-      name = f.name,
-      meta = meta,
-      files = type(f.files) == "table" and f.files or nil,
-    }
+    if left_by_trash_move(f) then
+      left = left + 1
+    else
+      found[#found + 1] = {
+        area = f.area,
+        state = f.state,
+        name = f.name,
+        meta = meta,
+        files = type(f.files) == "table" and f.files or nil,
+      }
+    end
   end
-  local r = require("casedesk.web.cases").scan(found, n and math.floor(n) or nil)
+  local r = cases.scan(found, n and math.floor(n) or nil)
   local areas = {}
   for i, a in ipairs(r.areas) do
     local groups = {}
@@ -1876,8 +1908,8 @@ local function cases_of(p, blobs)
     schema = M.SCHEMA,
     areas = areas,
     recent = recent,
-    skipped = r.skipped,
-    moving = r.moving,
+    skipped = r.skipped + left,
+    moving = r.moving + left,
   }
 end
 
