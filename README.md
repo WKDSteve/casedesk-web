@@ -218,6 +218,22 @@ The view only reads. Which folders it shows, what it leaves out and how a copy i
 (`casedesk.web.knowledge`); `:Case clipboard` fills a wording by the same rule. What was looked for stays in the
 page's memory.
 
+### Looking things up
+
+*Nachschlagen …* (menu *Datei*) is a page to look up the user commands of casedesk.nvim (`:Case`, `:Cases`, `:Tricentis`
+with their arguments) and the cheat sheets, use cases and workflows around them. Nothing of it is packed into the page:
+every text is read at run time from folders you pick, and stays in the page's memory (only the folder handles are kept,
+in IndexedDB).
+
+| Folder | What is read |
+| --- | --- |
+| a checkout of casedesk.nvim | `docs/commands.md`, `CHEATSHEET.md`, `docs/logview-cheatsheet.md`, `docs/WORKFLOW.md`, `docs/workflows/` |
+| the tasks vault | `casedesk.nvim/Backlog/CHEATSHEETS/` |
+| the nvim configuration | `docs/NOTES/{Casedesk,LogViewer,TESTING-WORKFLOW}/` |
+
+The page says which folder or file is missing. The search takes all words typed, over commands and sections alike; a
+command is copied with one click; a section is drawn when opened, or shown as its source with *Gerendert* off.
+
 ### The numbers of the monthly goal
 
 With the cases read, the start page shows **Dieser Monat**: how many cases count this month against the band of the
