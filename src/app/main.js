@@ -263,7 +263,8 @@ function layout() {
     }
   });
   d.addEventListener('close', () => {
-    dialogDirty = null;
+    // the event of a dialog closed just before comes after the next one opened: that one keeps its guard
+    if (!d.open) dialogDirty = null;
   });
 }
 
@@ -2048,7 +2049,7 @@ async function openWorkDoc(path, anchor = '') {
   body.append(target);
   draw(st.settings.mdRendered);
   dialog(h('span', { translate: 'no' }, path), body);
-  $('dialog').addEventListener('close', pictures.free, { once: true });
+  onDialogClose(pictures.free);
   // Markdown shown as its source has no headings to jump to; a text file says that it has none
   if (anchor && !(view && !st.settings.mdRendered)) jumpToAnchor(body, anchor);
   else body.focus?.();
@@ -2097,8 +2098,8 @@ async function openFileWindow(e, section, { entries = null, copy, note: under = 
     return say(`${e.name}: im Fenster nur Markdown, Text und Bilder`);
   }
   dialog(h('span', { translate: 'no' }, e.path), body);
-  if (url) $('dialog').addEventListener('close', () => URL.revokeObjectURL(url), { once: true });
-  if (pictures) $('dialog').addEventListener('close', pictures.free, { once: true });
+  if (url) onDialogClose(() => URL.revokeObjectURL(url));
+  if (pictures) onDialogClose(pictures.free);
 }
 
 /** A picture: shown once its bytes are there, else a note with its name. */
@@ -3989,7 +3990,7 @@ async function editFileDialog(e, section) {
   );
   dialog(h('span', {}, 'Bearbeiten: ', h('span', { translate: 'no' }, path)), form, () => text.value !== start);
   $('dialog').classList.add('wide');
-  $('dialog').addEventListener('close', pictures.free, { once: true });
+  onDialogClose(pictures.free);
   text.focus();
   text.setSelectionRange(0, 0);
 }
@@ -4179,7 +4180,7 @@ function undoKeys(d, undoBtn, redoBtn, act = null) {
     else if (!btn.disabled) btn.click();
   };
   d.addEventListener('keydown', onKey);
-  d.addEventListener('close', () => d.removeEventListener('keydown', onKey), { once: true });
+  onDialogClose(() => d.removeEventListener('keydown', onKey));
 }
 
 /** Draw one mark on a canvas context (the units are the picture's pixels). */
@@ -4369,7 +4370,7 @@ async function openMarkup(e, section, file) {
   const d = $('dialog');
   d.classList.add('wide', 'full');
   undoKeys(d, undoBtn, redoBtn);
-  d.addEventListener('close', () => URL.revokeObjectURL(url), { once: true });
+  onDialogClose(() => URL.revokeObjectURL(url));
   redraw();
 }
 
@@ -4884,7 +4885,7 @@ async function supplyTime(channel, d) {
       h('div', { class: 'buttons' }, allow, deny),
     ),
   );
-  $('dialog').addEventListener('close', () => settle({ type: 'answer', ok: false, error: { code: 'refused', message: 'the person did not allow it' } }), { once: true });
+  onDialogClose(() => settle({ type: 'answer', ok: false, error: { code: 'refused', message: 'the person did not allow it' } }));
 }
 
 /** One request to tasks-web; its answer (`{ ok, data }` or `{ ok: false, error }`), however long the person takes. */
@@ -4954,16 +4955,16 @@ async function withTasksWeb(then) {
   );
   const c = handoffChannel();
   const arrived = await new Promise((resolve) => {
+    let off = null;
     const done = (h2) => {
-      $('dialog').removeEventListener('close', gone);
+      off();
       resolve(h2);
     };
-    const gone = () => {
+    c.hereWaiters.add(done);
+    off = onDialogClose(() => {
       c.hereWaiters.delete(done);
       resolve(null);
-    };
-    c.hereWaiters.add(done);
-    $('dialog').addEventListener('close', gone, { once: true });
+    });
   });
   if (!arrived) return;
   if ($('dialog').open) $('dialog').close();
@@ -6916,6 +6917,7 @@ function dialog(title, body, dirty) {
   const d = $('dialog');
   d.className = 'dialog';
   dialogDirty = dirty ?? null;
+  if (!d.open) dialogOpenings++;
   // closedby is new: a browser without it sends `cancel` for Esc, which the handler of layout() turns into the same question
   if (dirty) d.setAttribute('closedby', 'none');
   else d.removeAttribute('closedby');
@@ -6924,6 +6926,27 @@ function dialog(title, body, dirty) {
     body,
   );
   d.showModal();
+}
+
+/** How often the dialog was opened: tells the opening a `close` listener belongs to from a later one. */
+let dialogOpenings = 0;
+
+/**
+ * Run `fn` once, when the dialog that is open now has closed; returns the function that takes it back. The `close`
+ * event is queued: the one of a dialog closed just before arrives while the next one is open, and is not for that one.
+ */
+function onDialogClose(fn) {
+  const d = $('dialog');
+  const opening = dialogOpenings;
+  const on = () => {
+    // still open, and not opened anew since: the event of an earlier dialog
+    if (d.open && opening === dialogOpenings) return;
+    off();
+    fn();
+  };
+  const off = () => d.removeEventListener('close', on);
+  d.addEventListener('close', on);
+  return off;
 }
 
 // ── keys ─────────────────────────────────────────────────────────────────────────────────────────────────────────
