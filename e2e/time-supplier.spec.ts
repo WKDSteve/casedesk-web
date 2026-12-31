@@ -128,8 +128,21 @@ test('asked by tasks-web: here only with a worklog folder; delivered after Erlau
     const root = await (window as unknown as { showDirectoryPicker(): Promise<FileSystemDirectoryHandle> }).showDirectoryPicker();
     await root.removeEntry('2026-12_host.jsonl');
   });
+  // the `close` event of the dialog before is queued and may arrive only now: it does not answer this request
+  await page.locator('#dialog').dispatchEvent('close');
   await page.locator('#supply-allow').click();
   expect(await tw.answer('r8')).toMatchObject({ ok: false, error: { code: 'failed' } });
+
+  // denied, and the next dialog opened before the `close` event of this one arrives: refused all the same, at once
+  await tw.ask({ ...READ, id: 'r9' });
+  await expect(dlg).toBeVisible();
+  await page.evaluate(() => {
+    document.getElementById('supply-deny')!.click();
+    for (const key of ['g', '?']) document.body.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
+  });
+  await expect(dlg).toBeVisible();
+  await expect(page.locator('#supply-allow')).toHaveCount(0);
+  expect(await tw.answer('r9')).toMatchObject({ ok: false, error: { code: 'refused' } });
 
   expect(watch.requests, 'requests that left the page').toEqual([]);
   expect(watch.errors, 'errors of the page').toEqual([]);
