@@ -6,7 +6,7 @@
 import { readFileSync } from 'node:fs';
 import AxeBuilder from '@axe-core/playwright';
 import { expect, type Page, test } from '@playwright/test';
-import { fakeCase, pageUrl, violations, watchPage } from './page';
+import { caseRead, fakeCase, pageUrl, violations, watchPage } from './page';
 
 const WEBM = `base64:${readFileSync(new URL('fixtures/recording.webm', import.meta.url)).toString('base64')}`;
 const VTT = 'WEBVTT\n\n00:00.000 --> 00:08.000\nBegrüßung\n\n00:08.000 --> 00:20.000\nDer Fehler\n';
@@ -30,6 +30,7 @@ async function openCase(page: Page, opts: { tree?: Record<string, string>; writa
   await page.goto(pageUrl('casedesk.html'));
   await expect(page.locator('body')).toHaveAttribute('data-state', 'ready', { timeout: 30_000 });
   await page.locator('#pick').click();
+  await caseRead(page);
   await page.locator('#menubutton-case').click();
   await page.getByRole('menuitem', { name: /Assets/ }).click();
   return watch;
@@ -176,7 +177,8 @@ test('the chapters go along to the trash and back; they stay when another record
   await page.locator('#tab-trash').click();
   await file(page, 'meeting.webm').click();
   await page.locator('#as-restore').click();
-  await expect(page.locator('#status')).toContainText('mit den Kapiteln');
+  // the status of the removal names the chapters too: wait for the one of the way back
+  await expect(page.locator('#status')).toContainText(/meeting\.webm ist zurück: .*mit den Kapiteln/);
   expect(await files()).toEqual(before);
 
   await remove('twice.webm');

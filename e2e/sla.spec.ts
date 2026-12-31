@@ -4,6 +4,9 @@
 // the same bundle); the comparison with Neovim itself is test/engine.test.mjs. Also: the view's settings and keys, the
 // clock moving on, no request, nothing of a case in the browser's storage; the notifications and the title of the tab.
 
+import { mkdir, writeFile } from 'node:fs/promises';
+import { dirname } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { expect, test } from '@playwright/test';
 import { LuaFactory } from 'wasmoon';
 import { bundle, slaRequests } from '../build/bundle.mjs';
@@ -21,10 +24,15 @@ process.env.TZ = 'Europe/Vienna';
 
 // the cases of the fixture are SAP cases, reckoned with SAP's levels; the page counts by Gold unless told otherwise
 // (casedesk.nvim's default area CS). A test that keeps settings of its own names the profile itself.
-test.beforeEach(async ({ page }) => {
-  await page.addInitScript(() => {
-    if (window.localStorage.getItem('casedesk-web.sla') === null) window.localStorage.setItem('casedesk-web.sla', JSON.stringify({ profile: 'sap' }));
-  });
+// Written from a page, not from an init script: an init script that touches localStorage makes Chrome lose, now and
+// then, what the page kept there when it is reloaded.
+test.beforeEach(async ({ page }, testInfo) => {
+  // an empty file of the same origin (file://), so that nothing of a page of the build runs
+  const blank = testInfo.outputPath('seed.html');
+  await mkdir(dirname(blank), { recursive: true });
+  await writeFile(blank, '<!doctype html><title>seed</title>');
+  await page.goto(pathToFileURL(blank).href);
+  await page.evaluate(() => window.localStorage.setItem('casedesk-web.sla', JSON.stringify({ profile: 'sap' })));
 });
 
 const REQUESTS = slaRequests();
